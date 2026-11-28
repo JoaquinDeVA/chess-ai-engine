@@ -1,8 +1,8 @@
 //! Rules of the game for the search: a position with the history that repetitions need.
 //!
-//! The terminal test is the one of `python-chess`' `board.outcome(claim_draw=True)`: checkmate,
-//! stalemate, insufficient material, the fifty-move claim and the threefold-repetition claim
-//! (a position that has occurred three times, or a move that reaches one that has occurred twice).
+//! The terminal test: checkmate, stalemate, insufficient material, a hundred halfmoves without a
+//! capture or pawn move, and a position that has occurred three times. A move that would reach a
+//! third occurrence ends nothing by itself: it is optional, and the search values it as any other.
 //! Legal moves are listed in the order shakmaty generates them; among moves of equal value the
 //! search plays the first.
 
@@ -243,18 +243,6 @@ impl GameState {
     ///
     /// `None`: not over. `Some(None)`: a draw. `Some(Some(color))`: `color` won.
     pub fn outcome(&self, moves: &[Move]) -> Option<Winner> {
-        self.outcome_inner(moves, true)
-    }
-
-    /// Whether the game is over at the search root.
-    ///
-    /// A claim by making the next move is optional at the root, so the search must evaluate the
-    /// legal moves instead of treating the position as an already claimed draw.
-    pub fn outcome_at_root(&self, moves: &[Move]) -> Option<Winner> {
-        self.outcome_inner(moves, false)
-    }
-
-    fn outcome_inner(&self, moves: &[Move], claim_by_move: bool) -> Option<Winner> {
         if moves.is_empty() {
             return Some(if self.pos.is_check() {
                 Some(!self.pos.turn())
@@ -265,31 +253,21 @@ impl GameState {
         if self.pos.is_insufficient_material() {
             return Some(None);
         }
-        if self.pos.halfmoves() >= 100 || self.can_claim_threefold(moves, claim_by_move) {
+        if self.pos.halfmoves() >= 100 || self.occurred_three_times() {
             return Some(None);
         }
         None
     }
 
-    /// The current position occurred three times, or some legal move reaches one that occurred
-    /// twice (impossible unless some position has repeated).
-    fn can_claim_threefold(&self, moves: &[Move], claim_by_move: bool) -> bool {
-        // Without a repeated position nothing can occur three times or reach one that occurred twice.
+    /// Whether the current position has occurred three times.
+    fn occurred_three_times(&self) -> bool {
+        // Without a repeated position nothing can occur three times.
         if !self.has_repeated {
             return false;
         }
+        let current = self.key();
         let history = &self.keys[self.irreversible_from..];
-        let current = *history.last().expect("the history is never empty");
-        if history.iter().filter(|&&k| k == current).count() >= 3 {
-            return true;
-        }
-        if !claim_by_move {
-            return false;
-        }
-        moves.iter().any(|m| {
-            let key = zobrist_after(&self.pos, current, m);
-            history.iter().filter(|&&k| k == key).count() >= 2
-        })
+        history.iter().filter(|&&k| k == current).count() >= 3
     }
 }
 
@@ -369,15 +347,17 @@ mod tests {
     }
 
     #[test]
-    fn threefold_repetition_is_claimable_after_the_third_occurrence() {
+    fn threefold_repetition_ends_the_game_at_the_third_occurrence() {
         let shuffle: Vec<String> = "g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8"
             .split(' ')
             .map(String::from)
             .collect();
         let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
         let after_seven = GameState::from_moves(start, &shuffle[..7]).unwrap();
-        // the position after 7 plies occurred twice, and f6g8 reaches the start (twice before)
-        assert_eq!(outcome_of(&after_seven), Some(None));
+        // f6g8 would reach the start a third time, but until it is played the game goes on
+        assert_eq!(outcome_of(&after_seven), None);
+        let after_eight = GameState::from_moves(start, &shuffle).unwrap();
+        assert_eq!(outcome_of(&after_eight), Some(None));
         let after_four = GameState::from_moves(start, &shuffle[..4]).unwrap();
         assert_eq!(outcome_of(&after_four), None);
     }
@@ -395,7 +375,7 @@ mod tests {
         let moves = legal_moves(s.pos());
         assert!(
             s.outcome(&moves).is_none(),
-            "two occurrences are not yet a claim"
+            "two occurrences are not yet a draw"
         );
         s.undo();
         s.undo();

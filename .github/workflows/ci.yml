@@ -58,4 +58,5 @@ jobs:
           cache: pip
       - run: rustup show
       - run: pip install -e ".[dev]"
-      - run: pytest tests/test_docs.py
+      # sin el extra ml: conftest.py importa chess_lab (pandas) y estas pruebas no usan sus fixtures
+      - run: pytest --noconftest tests/test_docs.py

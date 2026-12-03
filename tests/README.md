@@ -5,12 +5,12 @@ The folders mirror the source: a test sits where the code it checks sits.
 | Folder | Checks | Source |
 |---|---|---|
 | `app/test_uci.py` | the UCI client: the limits it sends and the moves of the binary | `src/chess_engine/uci.py` |
-| `lab/models/` | model definitions, cards, saved files and tagged specs, the shipped models through the core, feature extractors, target representation and the export to the binary | `src/chess_lab/models/` |
+| `lab/models/` | the network definition, cards, saved files and tagged specs, the shipped model through the core, target representation and the export to the binary | `src/chess_lab/models/` |
 | `app/gui/`, `app/test_uci.py` | the window (the widgets are skipped without PySide6), the UCI client | `src/chess_engine/{gui,uci.py}` |
-| `core/` | the Rust core against the dense Python reference and the training graph (`test_parity.py`) | `rust/` |
+| `core/` | the Rust core against the Python reference of its inputs (`reference.py`) and the training graph (`test_parity.py`, `test_encoder_parity.py`) | `rust/` |
 | `lab/datasets/` | raw Lichess shards, perspective, sidecars, split, opening book and openings | `src/chess_lab/datasets/` |
 | `lab/training/` | fitting the networks, effort, cache, the training command | `src/chess_lab/training/` |
-| `lab/measure/` | judge, model evaluation, models table and the round robin | `src/chess_lab/measure/` |
+| `lab/measure/` | judge, model evaluation, models table, ranking, leakage and the round robin | `src/chess_lab/measure/` |
 | `lab/test_pipeline.py`, `lab/test_screenshots.py` | the pipeline script and the window captures | `src/chess_lab/{pipeline.sh,screenshots.py}` |
 | `test_docs.py` | links, commands and script paths quoted in the docs exist | `README.md`, `docs/RESULTS.md`, `docs/MEASUREMENT.md` |
 

@@ -4,11 +4,11 @@
 #
 # Steps (STEPS, in this order): sidecars train evaluate report.
 # Each step runs once and writes $STATE_DIR/<step>.done; a step with a .done file is skipped
-# unless FORCE=1. A failing step is logged and stops the pipeline (non-zero exit), except model
-# training: a failed model is logged and the loop continues. Per-model training logs go to
+# unless FORCE=1. A failing step is logged and stops the pipeline (non-zero exit). In train and
+# evaluate a failed model does not stop the others: the step fails after them. Per-model training logs go to
 # $STATE_DIR/logs/. DRY_RUN=1 prints every command (one per line, prefixed "+ ") and writes nothing.
 #
-# Variables (defaults): RAW and SIDECAR (chess_lab.defaults), EFFORT (30), MODELS (every registered model, from chess_lab.models.definitions),
+# Variables (defaults): RAW and SIDECAR (chess_lab.defaults), EFFORT (100), MODELS (every registered model, from chess_lab.models.definitions),
 # STEPS (all of the above), FORCE (0), DRY_RUN (0), STATE_DIR (data/results/pipeline),
 # PYTHON (.venv/bin/python if it exists, else python).
 #
@@ -17,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-EFFORT="${EFFORT:-30}"
+EFFORT="${EFFORT:-100}"
 STEPS="${STEPS:-sidecars train evaluate report}"
 FORCE="${FORCE:-0}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -65,7 +65,7 @@ step_sidecars() {
 }
 
 step_train() {
-  local model
+  local model failed=0
   [ "$DRY_RUN" = 1 ] || mkdir -p "$STATE_DIR/logs"
   for model in $MODELS; do
     if [ "$DRY_RUN" != 1 ] && ! registered "$model"; then log "skip train $model: not registered"; continue; fi
@@ -75,17 +75,20 @@ step_train() {
     elif ! "$PYTHON" -m chess_lab.training.train --model "$model" --effort "$EFFORT" \
         --raw "$RAW" --sidecar "$SIDECAR" > "$STATE_DIR/logs/train_$model.log" 2>&1; then
       log "FAILED train $model (log: $STATE_DIR/logs/train_$model.log); the other models continue"
+      failed=1
     fi
   done
+  return $failed
 }
 
 step_evaluate() {
-  local model
+  local model failed=0
   for model in $(present_models); do
     log "evaluate $model"
     run "$PYTHON" -m chess_lab.measure.evaluate --model "$model@e$EFFORT" \
-      --raw "$RAW" --sidecar "$SIDECAR"
+      --raw "$RAW" --sidecar "$SIDECAR" || { log "FAILED evaluate $model"; failed=1; }
   done
+  return $failed
 }
 
 step_report() {

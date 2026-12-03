@@ -7,7 +7,8 @@ Runs on the worker (standard library only), from ``~/chessai/roundrobin`` where 
 Each turn resumes one match for ``--chunk-rounds`` rounds (or the ``chunk_rounds`` of the job) (2 games per round) and appends a line to
 ``results/<name>/llr.csv``. A match leaves the queue when fastchess ends its SPRT (H0 or H1 accepted) or when it reaches
 ``max_rounds`` (no verdict). The queue file is read again before every pass, so jobs can be added while it runs; a job removed from it
-loses its next turn.
+loses its next turn, and while it cannot be read the last one read stands. To close a job without a verdict, set ``"status": "stopped"``
+(and a ``reason``) in its ``state.json``: it gets no more turns, even if it is being played.
 ``touch results/STOP`` finishes the current turn and exits; SIGTERM does the same at once (fastchess gets SIGINT, which
 keeps the state of its SPRT: never kill it with SIGKILL).
 
@@ -158,6 +159,20 @@ class Queue:
         self.concurrency = concurrency
         self.child: Optional[subprocess.Popen] = None
         self.stopping = False
+        self.last_jobs: Optional[List[Dict[str, Any]]] = None
+
+    def jobs(self) -> List[Dict[str, Any]]:
+        """Jobs of the queue file; the last ones read while it cannot be read.
+
+        :raises OSError: If it was never read; ``ValueError`` or ``KeyError`` if it was never valid.
+        """
+        try:
+            self.last_jobs = json.loads(self.queue_file.read_text())["jobs"]
+        except (OSError, ValueError, KeyError) as error:
+            if self.last_jobs is None:
+                raise
+            self.log(f"unreadable queue, keeping the last one read: {error!r}")
+        return self.last_jobs
 
     def state_file(self, name: str) -> Path:
         """``state.json`` of a job."""
@@ -191,7 +206,6 @@ class Queue:
             directory / "match.pgn",
             directory / "match.log",
         )
-        state = self.state(name)
         max_rounds = job.get("max_rounds", DEFAULT_MAX_ROUNDS)
         resume = config.exists()
         played = rounds_played(json.loads(config.read_text())) if resume else 0
@@ -210,6 +224,7 @@ class Queue:
             )
             code = self.child.wait()
         self.child = None
+        state = self.state(name)  # read after the match: it may have been closed meanwhile
         tail = log.read_bytes()[-200_000:].decode("utf-8", "replace")
         found = parse_log(tail)
         played_now = rounds_played(json.loads(config.read_text())) if config.exists() else played
@@ -249,18 +264,14 @@ class Queue:
         """Turns until every job has left the queue or a stop is asked."""
         stop_file = self.root / "results" / "STOP"
         while not self.stopping and not stop_file.exists():
-            jobs = json.loads(self.queue_file.read_text())["jobs"]
-            pending = [job for job in jobs if self.state(job["name"])["status"] == "running"]
+            pending = [job for job in self.jobs() if self.state(job["name"])["status"] == "running"]
             if not pending:
                 self.log("queue finished")
                 return
             for job in pending:
                 if self.stopping or stop_file.exists():
                     break
-                names = {
-                    queued["name"] for queued in json.loads(self.queue_file.read_text())["jobs"]
-                }
-                if job["name"] in names:
+                if job["name"] in {queued["name"] for queued in self.jobs()}:
                     self.turn(job)
         self.log("stopped")
 

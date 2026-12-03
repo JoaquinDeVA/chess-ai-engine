@@ -193,7 +193,9 @@ A queue of SPRTs on one worker is played in turns by `src/chess_lab/measure/roun
 saves, and so on until every match is closed. After each turn it appends the games, LLR, Elo and error to
 `results/<name>/llr.csv`. A match leaves the queue when fastchess accepts H0 or H1 (the LLR left `[−2.94, 2.94]`) or when
 it reaches `max_rounds` (6,000 by default) without a verdict. `queue.json` is read again before every turn, so matches
-can be added while it runs; `touch results/STOP` or SIGTERM stops it cleanly. The queue is `src/chess_lab/measure/queue.json`; each job names its binary in `uci` (`bin/<hash>/uci`,
+can be added while it runs, and a match whose `state.json` says `stopped` gets no more turns; `touch results/STOP` or
+SIGTERM stops it cleanly. The queue is a JSON file kept on the compute node, outside git (its format is in the
+script); each job names its binary in `uci` (`bin/<hash>/uci`,
 installed once per hash on the compute node), so a long SPRT keeps its binary when a new one arrives. The
 round robin of 2026-11-06 to 2026-11-09 played the removal of each default technique and the addition of the two that
 were off (`[−5, 0]`), and the models in steps, each against the one below it (`[0, 5]`, since the question is whether

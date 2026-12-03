@@ -23,10 +23,6 @@ impl Search<'_> {
         // narrowed below by the table and by the moves.
         let original_window = (alpha, beta);
         self.nodes += 1;
-        #[cfg(feature = "search-summary")]
-        {
-            self.seldepth = self.seldepth.max(ply);
-        }
 
         let in_check = self.state.pos().is_check();
         let depth_remaining = if in_check && depth_remaining > 0 {
@@ -39,7 +35,7 @@ impl Search<'_> {
         if let Some(cut) = probe.cut {
             return cut;
         }
-        let repetitions_before = self.memory.diagnostics.repetition_draws();
+        let repetitions_before = self.memory.diagnostics.repetition_draws;
 
         // Inner nodes out of check with no repetition: the draws that need no moves now, the
         // legal moves (and stalemate) only after reverse futility and the null move.

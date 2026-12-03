@@ -19,7 +19,7 @@ fn the_root_only_searches_the_moves_it_is_given() {
             &mut Memory::default(),
             &options,
             2,
-            &control(f64::INFINITY, &no_time),
+            &Control::new(&limits(f64::INFINITY), &no_time),
         )
         .best
         .as_ref()
@@ -50,7 +50,7 @@ fn a_table_entry_does_not_bring_back_a_move_the_root_list_excludes() {
             memory,
             &options,
             3,
-            &control(f64::INFINITY, &no_time),
+            &Control::new(&limits(f64::INFINITY), &no_time),
         )
         .best
         .as_ref()

@@ -56,19 +56,9 @@ pub(super) fn no_time() -> f64 {
     0.0
 }
 
-/// A control of one search with no stop flag and no helpers.
-pub(super) fn control(hard_limit: f64, clock: Clock<'_>) -> Control<'_> {
-    Control {
-        start: 0.0,
-        hard_limit,
-        dynamic_hard_limit: None,
-        dynamic_soft_limit: None,
-        dynamic_budget_start: None,
-        clock,
-        stop: None,
-        main_depth: None,
-        rotation: 0,
-    }
+/// A hard limit and no soft one.
+pub(super) fn limits(hard: f64) -> TimeLimits {
+    TimeLimits::new(f64::INFINITY, hard)
 }
 
 pub(super) fn state(fen: &str) -> GameState {
@@ -90,16 +80,15 @@ pub(super) fn run(
         clock.advance(tick);
         clock.now()
     };
+    let limits = TimeLimits::new(soft_limit, hard_limit);
     let (best, stats) = iterative_deepening(
         &mut state(fen),
         &material(),
         &mut Memory::default(),
         options,
         max_depth,
-        soft_limit,
-        &control(hard_limit, &now),
-    )
-    .unwrap();
+        &Control::new(&limits, &now),
+    );
     (best.as_ref().map(uci_string), stats)
 }
 
@@ -115,7 +104,7 @@ pub(super) fn search(fen: &str, depth: i32, quiescence_plies: u32) -> SearchResu
         &mut Memory::default(),
         &options,
         depth,
-        &control(f64::INFINITY, &no_time),
+        &Control::new(&limits(f64::INFINITY), &no_time),
     )
 }
 

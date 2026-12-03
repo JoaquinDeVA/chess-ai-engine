@@ -20,11 +20,12 @@ fn a_quicker_win_is_worth_more_than_a_slower_one() {
 }
 
 #[test]
-#[cfg(feature = "search-summary")]
-fn check_extends_the_search_by_one_ply() {
+fn a_check_is_searched_a_ply_further() {
+    // Depth 1 extended to 2: the replies to the evasion are searched too.
+    let evasions = ids("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", &["e1e2", "e1d1", "e1f1"]).len();
     let result = fixed("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", 1);
     assert!(result.best.is_some());
-    assert!(result.report.seldepth >= 2);
+    assert!(result.nodes as usize > 1 + evasions, "{}", result.nodes);
 }
 
 #[test]
@@ -52,7 +53,7 @@ fn an_entry_that_the_fifty_move_clock_could_change_is_not_stored() {
             &mut memory,
             &Options::default(),
             4,
-            &control(f64::INFINITY, &no_time),
+            &Control::new(&limits(f64::INFINITY), &no_time),
         );
         memory.table.probe(&key).is_some()
     };
@@ -75,7 +76,7 @@ fn the_state_is_restored_after_every_search() {
         &mut Memory::default(),
         &options,
         3,
-        &control(f64::INFINITY, &no_time),
+        &Control::new(&limits(f64::INFINITY), &no_time),
     );
     assert_eq!(game.key(), before);
 }
@@ -114,7 +115,8 @@ fn a_table_filled_by_a_search_of_one_colour_serves_the_other() {
     let mut game = state(fen);
     let mut look = |game: &mut _, depth| {
         let options = Options::default();
-        let control = control(f64::INFINITY, &no_time);
+        let limits = limits(f64::INFINITY);
+        let control = Control::new(&limits, &no_time);
         alpha_beta(game, &material(), &mut memory, &options, depth, &control)
     };
     let black = look(&mut game, 7);

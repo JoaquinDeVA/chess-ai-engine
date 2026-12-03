@@ -18,11 +18,10 @@ impl StopReason {
     }
 }
 
-/// One iteration of the deepening: depth, seconds, nodes and whether the clock cut it.
+/// One iteration of the deepening: depth, nodes and whether it was cut.
 #[derive(Clone, Copy, Debug)]
 pub struct IterationInfo {
     pub depth: usize,
-    pub seconds: f64,
     pub nodes: u64,
     pub truncated: bool,
 }
@@ -31,20 +30,9 @@ pub struct IterationInfo {
 #[derive(Clone, Debug)]
 pub struct Stats {
     pub nodes_visited: u64,
-    #[cfg(feature = "search-summary")]
-    pub cutoffs: u64,
-    #[cfg(feature = "search-summary")]
-    pub seldepth: i32,
+    /// Whether the search was cut before it had any move.
     pub truncated: bool,
     pub completed_depth: usize,
     pub iterations: Vec<IterationInfo>,
     pub stop_reason: StopReason,
-}
-
-/// Optional per-iteration measurements that do not affect the selected move.
-#[cfg(feature = "search-summary")]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SearchReport {
-    pub cutoffs: u64,
-    pub seldepth: i32,
 }

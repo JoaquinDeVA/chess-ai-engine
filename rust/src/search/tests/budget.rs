@@ -1,58 +1,27 @@
 //! The clock and the budget: limits, scaling and when an iteration is started.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use crate::search::*;
 
 use super::helpers::*;
 
 #[test]
-fn dynamic_limits_are_visible_to_an_active_search() {
-    let hard = AtomicU64::new(f64::INFINITY.to_bits());
-    let soft = AtomicU64::new(f64::INFINITY.to_bits());
-    let control = Control {
-        start: 0.0,
-        hard_limit: f64::INFINITY,
-        dynamic_hard_limit: Some(&hard),
-        dynamic_soft_limit: Some(&soft),
-        dynamic_budget_start: None,
-        clock: &no_time,
-        stop: None,
-        main_depth: None,
-        rotation: 0,
-    };
-    hard.store(2.0f64.to_bits(), Ordering::Release);
-    soft.store(1.0f64.to_bits(), Ordering::Release);
-    assert_eq!(control.current_hard_limit(), 2.0);
-    assert_eq!(control.current_soft_limit(f64::INFINITY), 1.0);
+fn a_budget_given_while_searching_is_visible() {
+    let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
+    limits.start_budget(0.0, 1.0, 2.0);
+    assert_eq!((limits.soft(), limits.hard()), (1.0, 2.0));
 }
 
 #[test]
 fn the_scale_applies_to_the_budget_and_not_to_the_time_before_it() {
-    let hard = AtomicU64::new(f64::INFINITY.to_bits());
-    let soft = AtomicU64::new(3.8f64.to_bits());
-    let begin = AtomicU64::new(2.3f64.to_bits());
-    let control = Control {
-        start: 0.0,
-        hard_limit: f64::INFINITY,
-        dynamic_hard_limit: Some(&hard),
-        dynamic_soft_limit: Some(&soft),
-        dynamic_budget_start: Some(&begin),
-        clock: &no_time,
-        stop: None,
-        main_depth: None,
-        rotation: 0,
-    };
     // Budget 1.5 s from second 2.3.
-    assert!((control.scaled_soft_limit(f64::INFINITY, 1.0) - 3.8).abs() < 1e-9);
-    assert!((control.scaled_soft_limit(f64::INFINITY, 2.0) - 5.3).abs() < 1e-9);
-    assert!((control.scaled_soft_limit(f64::INFINITY, 0.5) - 3.05).abs() < 1e-9);
+    let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
+    limits.start_budget(2.3, 1.5, f64::INFINITY);
+    assert!((limits.scaled_soft(1.0) - 3.8).abs() < 1e-9);
+    assert!((limits.scaled_soft(2.0) - 5.3).abs() < 1e-9);
+    assert!((limits.scaled_soft(0.5) - 3.05).abs() < 1e-9);
     // Without a start the whole limit is the budget.
-    let plain = Control {
-        dynamic_budget_start: None,
-        ..control
-    };
-    assert!((plain.scaled_soft_limit(f64::INFINITY, 0.5) - 1.9).abs() < 1e-9);
+    let plain = TimeLimits::new(3.8, f64::INFINITY);
+    assert!((plain.scaled_soft(0.5) - 1.9).abs() < 1e-9);
 }
 
 #[test]
@@ -64,7 +33,7 @@ fn a_search_cut_by_the_clock_stores_nothing() {
         &mut memory,
         &Options::default(),
         3,
-        &control(-1.0, &no_time),
+        &Control::new(&limits(-1.0), &no_time),
     );
     assert!(result.truncated && result.best.is_none());
     assert!(memory.table.is_empty());

@@ -13,23 +13,20 @@ use crate::search::memory::Memory;
 use crate::search::options::*;
 use crate::search::stats::*;
 
+/// The deepening of one thread. Besides the move and the statistics it returns the value of the
+/// last completed iteration, for the vote.
 pub(super) fn deepen(
     state: &mut GameState,
     net: &Net,
     memory: &mut Memory,
     options: &Options,
     max_depth: usize,
-    soft_limit: f64,
     control: &Control,
-) -> Result<(Option<Move>, Stats, Option<i32>), String> {
+) -> (Option<Move>, Stats, Option<i32>) {
     let clock = control.clock;
-    let start = clock();
     let mut best_move: Option<Move> = None;
     let mut total_nodes = 0u64;
-    #[cfg(feature = "search-summary")]
-    let (mut total_cutoffs, mut seldepth) = (0u64, 0i32);
     let mut completed_depth = 0usize;
-    let mut last_truncated = false;
     let mut iterations: Vec<IterationInfo> = Vec::new();
     let mut stop_reason = StopReason::MaxDepth;
     let mut stable_iterations = 0usize;
@@ -44,23 +41,15 @@ pub(super) fn deepen(
         let seconds = clock() - iteration_start;
         iterations.push(IterationInfo {
             depth,
-            seconds,
             nodes: result.nodes,
             truncated: result.truncated,
         });
         total_nodes += result.nodes;
-        #[cfg(feature = "search-summary")]
-        {
-            total_cutoffs += result.report.cutoffs;
-            seldepth = seldepth.max(result.report.seldepth);
-        }
-        last_truncated = result.truncated;
 
         // A cut iteration is discarded: its value comes from a search that stopped half way.
         if result.truncated {
-            if best_move.is_none() && result.best.is_some() {
-                best_move = result.best; // better a partial answer than none at all
-            }
+            // Better a partial answer than none at all.
+            best_move = best_move.or(result.best);
             stop_reason = StopReason::Truncated;
             break;
         }
@@ -73,40 +62,29 @@ pub(super) fn deepen(
         best_move = result.best;
         completed_depth = depth;
         // Clock policy: never stop before `min_depth`, so the move always comes from a minimum of
-        // real search; after it, the soft limit scaled by how settled the best move is.
-        let soft = control.scaled_soft_limit(
-            soft_limit,
-            soft_scale(depth, stable_iterations, result.best_share),
-        );
-        if depth >= options.min_depth && clock() - start >= soft {
-            stop_reason = StopReason::Budget;
-            break;
-        }
-        // An iteration the hard limit would cut, or that would end far past the soft limit, is not
-        // started.
-        if depth >= options.min_depth
-            && !next_iteration_fits(
-                clock() - control.start,
-                seconds,
-                control.current_hard_limit(),
-                soft,
-            )
-        {
-            stop_reason = StopReason::Budget;
-            break;
+        // real search; after it, the soft limit scaled by how settled the best move is. Neither
+        // is an iteration started that the hard limit would cut, or that would end far past the
+        // soft one.
+        if depth >= options.min_depth {
+            let soft =
+                control
+                    .limits
+                    .scaled_soft(soft_scale(depth, stable_iterations, result.best_share));
+            if clock() >= soft
+                || !next_iteration_fits(clock(), seconds, control.limits.hard(), soft)
+            {
+                stop_reason = StopReason::Budget;
+                break;
+            }
         }
     }
 
     let stats = Stats {
         nodes_visited: total_nodes,
-        #[cfg(feature = "search-summary")]
-        cutoffs: total_cutoffs,
-        #[cfg(feature = "search-summary")]
-        seldepth,
-        truncated: last_truncated && best_move.is_none(),
+        truncated: stop_reason == StopReason::Truncated && best_move.is_none(),
         completed_depth,
         iterations,
         stop_reason,
     };
-    Ok((best_move, stats, last_value))
+    (best_move, stats, last_value)
 }

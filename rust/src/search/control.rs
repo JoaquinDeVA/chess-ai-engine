@@ -1,52 +1,81 @@
-//! How a search is controlled from outside: the clock and the switches that stop it.
+//! The time limits and switches of one running search.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-/// A clock: seconds since some fixed instant.
+/// Seconds on the clock of the search.
 pub type Clock<'a> = &'a (dyn Fn() -> f64 + Sync);
 
-/// How a search is controlled from outside: the clock, the hard limit and, for the helper
-/// threads, the flag that tells them to stop.
-pub struct Control<'a> {
-    /// Time (in the units of `clock`) the elapsed time is measured from.
-    pub start: f64,
-    /// Elapsed time after which the search is cut.
-    pub hard_limit: f64,
-    /// Optional shared hard limit, in clock seconds encoded as an atomic `f64`.
-    pub dynamic_hard_limit: Option<&'a AtomicU64>,
-    /// Optional shared soft limit, in clock seconds encoded as an atomic `f64`.
-    pub dynamic_soft_limit: Option<&'a AtomicU64>,
-    /// Optional clock second at which the real budget began (the `ponderhit`); 0 when it began with
-    /// the search.
-    pub dynamic_budget_start: Option<&'a AtomicU64>,
-    pub clock: Clock<'a>,
-    pub stop: Option<&'a AtomicBool>,
-    /// Depth the main thread is searching, written by it and read by the helpers.
-    pub main_depth: Option<&'a AtomicUsize>,
-    /// Helper threads rotate the moves of the root by this much, so that they do not all start with
-    /// the same one.
-    pub rotation: usize,
+/// Soft and hard time limits, in seconds on the clock of the search (infinite: none). They can
+/// change while the search runs: a pondering one gets its budget on `ponderhit`.
+pub struct TimeLimits {
+    soft: AtomicU64,
+    hard: AtomicU64,
+    /// Second at which the budget began: only what comes after it is scaled.
+    budget_start: AtomicU64,
 }
 
-impl Control<'_> {
-    pub fn current_hard_limit(&self) -> f64 {
-        self.dynamic_hard_limit.map_or(self.hard_limit, |limit| {
-            f64::from_bits(limit.load(Ordering::Acquire))
-        })
+fn load(bits: &AtomicU64) -> f64 {
+    f64::from_bits(bits.load(Ordering::Acquire))
+}
+
+fn store(bits: &AtomicU64, seconds: f64) {
+    bits.store(seconds.to_bits(), Ordering::Release);
+}
+
+impl TimeLimits {
+    pub fn new(soft: f64, hard: f64) -> TimeLimits {
+        TimeLimits {
+            soft: AtomicU64::new(soft.to_bits()),
+            hard: AtomicU64::new(hard.to_bits()),
+            budget_start: AtomicU64::new(0.0_f64.to_bits()),
+        }
     }
 
-    pub fn current_soft_limit(&self, fallback: f64) -> f64 {
-        self.dynamic_soft_limit.map_or(fallback, |limit| {
-            f64::from_bits(limit.load(Ordering::Acquire))
-        })
+    /// Gives a running search `soft` and `hard` seconds counted from second `now`.
+    pub fn start_budget(&self, now: f64, soft: f64, hard: f64) {
+        // The start goes first: whoever sees the new soft limit also sees it.
+        store(&self.budget_start, now);
+        store(&self.soft, now + soft);
+        store(&self.hard, now + hard);
     }
 
-    /// The soft limit with `scale` applied to the budget only: the time spent before the budget
-    /// began (pondering) is not scaled.
-    pub fn scaled_soft_limit(&self, fallback: f64, scale: f64) -> f64 {
-        let begin = self
-            .dynamic_budget_start
-            .map_or(0.0, |start| f64::from_bits(start.load(Ordering::Acquire)));
-        begin + (self.current_soft_limit(fallback) - begin) * scale
+    pub fn soft(&self) -> f64 {
+        load(&self.soft)
+    }
+
+    pub fn hard(&self) -> f64 {
+        load(&self.hard)
+    }
+
+    /// The soft limit with its budget (what comes after its start) scaled by `scale`.
+    pub fn scaled_soft(&self, scale: f64) -> f64 {
+        let soft = self.soft();
+        let start = load(&self.budget_start);
+        start + (soft - start) * scale
+    }
+}
+
+/// What steers one search from outside: its limits, its clock and the switch that cuts it.
+#[derive(Clone, Copy)]
+pub struct Control<'a> {
+    pub limits: &'a TimeLimits,
+    pub clock: Clock<'a>,
+    pub stop: Option<&'a AtomicBool>,
+    /// Depth the main thread is searching, for the helpers of Lazy SMP.
+    pub(crate) main_depth: Option<&'a AtomicUsize>,
+    /// How far a helper rotates the moves of the root (0: the main thread).
+    pub(crate) rotation: usize,
+}
+
+impl<'a> Control<'a> {
+    /// A search of one thread with no stop switch.
+    pub fn new(limits: &'a TimeLimits, clock: Clock<'a>) -> Control<'a> {
+        Control {
+            limits,
+            clock,
+            stop: None,
+            main_depth: None,
+            rotation: 0,
+        }
     }
 }

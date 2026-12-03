@@ -22,8 +22,6 @@ use super::memory::Memory;
 use super::options::Options;
 use super::ordering::piece_to;
 use super::scores::{INFINITE, MATE};
-#[cfg(feature = "search-summary")]
-use super::stats::SearchReport;
 use crate::board::{legal_moves, move_id, GameState};
 use crate::eval::{Net, NetState};
 
@@ -52,10 +50,6 @@ struct Search<'a> {
     root_player: Color,
     max_depth: i32,
     nodes: u64,
-    #[cfg(feature = "search-summary")]
-    cutoffs: u64,
-    #[cfg(feature = "search-summary")]
-    seldepth: i32,
     truncated: bool,
     /// Node count from which the clock is read again (it is read every `CLOCK_EVERY_NODES`).
     next_clock_check: u64,
@@ -124,13 +118,11 @@ pub struct SearchResult {
     pub truncated: bool,
     /// Share of the nodes spent under the best move of the root (0 without one).
     pub best_share: f64,
-    #[cfg(feature = "search-summary")]
-    pub report: SearchReport,
 }
 
 /// One alpha-beta search of exactly `max_depth` plies.
 ///
-/// The search is cut when the elapsed time passes `control.hard_limit` or `control.stop` is raised:
+/// The search is cut when the elapsed time passes the hard limit of `control` or `control.stop` is raised:
 /// it is then flagged as truncated and stores nothing in the table from then on.
 pub fn alpha_beta(
     state: &mut GameState,
@@ -150,10 +142,6 @@ pub fn alpha_beta(
         root_player,
         max_depth,
         nodes: 0,
-        #[cfg(feature = "search-summary")]
-        cutoffs: 0,
-        #[cfg(feature = "search-summary")]
-        seldepth: 0,
         truncated: false,
         next_clock_check: 0,
         net_state: NetState::new(net, &root),
@@ -175,10 +163,5 @@ pub fn alpha_beta(
         nodes: search.nodes,
         truncated: search.truncated,
         best_share,
-        #[cfg(feature = "search-summary")]
-        report: SearchReport {
-            cutoffs: search.cutoffs,
-            seldepth: search.seldepth,
-        },
     }
 }

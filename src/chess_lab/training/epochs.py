@@ -15,6 +15,7 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from concurrent.futures import Executor, ProcessPoolExecutor
 from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -26,15 +27,46 @@ from chess_lab.models.target import Representation, target
 
 from .cache import EncodedFrame, load_frame, save_frame
 
-#: Hyper-parameters used when the training configuration leaves a key out.
-DEFAULT_FIT_CONFIG: Dict[str, Any] = {
-    "l2": 1e-6,
-    "lr": 0.01,
-    "batch_size": 4096,
-    "max_epochs": 20,
-    "patience": 3,
-    "workers": 1,
-}
+
+@dataclass(frozen=True)
+class FitConfig:
+    """Configuration of one fit; the defaults are the recipe of every training run.
+
+    An epoch without validation improvement multiplies the learning rate by ``lr_decay``; the fit
+    stops when the rate falls below ``min_lr``, after ``patience`` such epochs in a row, or at
+    ``max_epochs``.
+    """
+
+    l2: float = 1e-6
+    lr: float = 0.01
+    batch_size: int = 4096
+    max_epochs: int = 100
+    patience: int = 3
+    workers: int = 1
+    lr_decay: float = 0.5
+    min_lr: float = 1e-5
+
+    @classmethod
+    def from_saved(cls, saved: Dict[str, Any]) -> "FitConfig":
+        """The configuration stored in a checkpoint; keys that are not fields are ignored."""
+        return cls(**{f.name: saved[f.name] for f in fields(cls) if f.name in saved})
+
+
+@dataclass
+class LoopState:
+    """Progress of the epoch loop: what a checkpoint keeps to resume it."""
+
+    best_loss: float = math.inf
+    best_epoch: int = 0
+    bad_epochs: int = 0
+    train_losses: List[float] = field(default_factory=list)
+    val_losses: List[float] = field(default_factory=list)
+    lr_history: List[float] = field(default_factory=list)
+    train_rows: int = 0
+    seconds: float = 0.0
+    stopped: bool = False
+
+
 #: Thread-count variables pinned to 1 in the featurization workers (the BLAS threads of
 #: numpy would otherwise oversubscribe the cores).
 _THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -86,7 +118,7 @@ def encoded_frames(
 
 def run_epochs(
     *,
-    cfg: Dict[str, Any],
+    cfg: FitConfig,
     started: float,
     frames: Callable[[Optional[Executor]], Iterable[EncodedFrame]],
     train_batch: Callable[[EncodedFrame], Tuple[float, int]],
@@ -99,15 +131,12 @@ def run_epochs(
     resume: Optional[Dict[str, Any]] = None,
     save: Optional[Callable[[Dict[str, Any], Any], None]] = None,
 ) -> Tuple[Dict[str, Any], Any]:
-    """Epoch loop shared by the models: encoded frames, decay or patience, best-epoch state.
+    """Epoch loop of a fit: encoded frames, rate decay and early stopping, best-epoch state.
 
-    Each model supplies how an encoded frame is trained and how the validation loss is computed.
-    With ``lr_decay`` in ``cfg`` an epoch without improvement multiplies the learning rate and the
-    run stops when it falls below ``min_lr`` (or, with ``decay_patience``, after ``patience``
-    epochs in a row without improvement); otherwise it stops after more than ``patience``
-    epochs without improvement.
+    The model supplies how an encoded frame is trained and how the validation loss is computed.
+    See :class:`FitConfig` for when the loop stops.
 
-    :param cfg: Fit configuration (``max_epochs``, ``workers``, ``patience``, ``lr_decay``...).
+    :param cfg: Fit configuration.
     :param started: ``time.perf_counter()`` at the start of the fit, for ``seconds``.
     :param frames: Given the pool (or None), the encoded frames of one epoch.
     :param train_batch: Trains on one prepared frame; returns ``(loss_sum, rows)``.
@@ -121,92 +150,78 @@ def run_epochs(
         for them.
     :param resume: The state that ``save`` was last given by a run cut short; the loop goes on
         after its last epoch, with ``initial_best`` as the best state so far.
-    :param save: Called at the end of every epoch with the state of the loop and the best state,
-        so that a cut run can be resumed.
+    :param save: Called at the end of every epoch with the state of the loop (a dictionary) and
+        the best state, so that a cut run can be resumed.
     :return: ``(summary, best_state)``; the summary has ``epochs``, ``best_epoch``,
-        ``train_losses``, ``val_losses``, ``lr_history``, ``train_rows``, ``seconds``, ``config``.
+        ``train_losses``, ``val_losses``, ``lr_history``, ``train_rows`` and ``seconds``.
     :raises ValueError: If an epoch yields no rows or a validation loss is not finite.
     """
-    loop = resume or {}
+    saved = resume or {}
+    state = LoopState(**{f.name: saved[f.name] for f in fields(LoopState) if f.name in saved})
     best_state = initial_best
-    best_loss, best_epoch = loop.get("best_loss", math.inf), loop.get("best_epoch", 0)
-    train_losses: List[float] = list(loop.get("train_losses", []))
-    val_losses: List[float] = list(loop.get("val_losses", []))
-    lr_history: List[float] = list(loop.get("lr_history", []))
-    bad_epochs = loop.get("bad_epochs", 0)
-    train_rows = loop.get("train_rows", 0)
-    started -= loop.get("seconds", 0.0)
-    lr_decay = cfg.get("lr_decay")
-    min_lr = float(cfg.get("min_lr", 1e-5))
-    first_epoch = int(cfg["max_epochs"]) + 1 if loop.get("stopped") else len(train_losses) + 1
+    started -= state.seconds
+    first_epoch = cfg.max_epochs + 1 if state.stopped else len(state.train_losses) + 1
 
-    with _featurization_pool(int(cfg["workers"])) as executor:
-        for epoch in range(first_epoch, int(cfg["max_epochs"]) + 1):
+    with _featurization_pool(cfg.workers) as executor:
+        for epoch in range(first_epoch, cfg.max_epochs + 1):
             epoch_started = time.perf_counter()
-            loss_sum, rows_seen = 0.0, 0
-            lr_history.append(get_lr())
-            for prepared in _prefetched(frames(executor), prepare):
-                frame_loss, frame_rows = train_batch(prepared)
-                loss_sum += frame_loss
-                rows_seen += frame_rows
-            if rows_seen == 0:
-                raise ValueError("batches yielded no rows; pass a re-iterable collection")
-            train_rows = rows_seen
-            train_losses.append(loss_sum / rows_seen)
-
+            state.lr_history.append(get_lr())
+            train_loss, state.train_rows = _train_epoch(frames(executor), prepare, train_batch)
+            state.train_losses.append(train_loss)
             val_loss = validation_loss()
             if not math.isfinite(val_loss):
                 raise ValueError(f"validation loss is not finite at epoch {epoch}: {val_loss}")
-            val_losses.append(val_loss)
+            state.val_losses.append(val_loss)
             print(
-                f"epoch {epoch}/{int(cfg['max_epochs'])}: train {train_losses[-1]:.5f} "
-                f"val {val_loss:.5f} lr {lr_history[-1]:.2e} "
+                f"epoch {epoch}/{cfg.max_epochs}: train {train_loss:.5f} "
+                f"val {val_loss:.5f} lr {state.lr_history[-1]:.2e} "
                 f"in {time.perf_counter() - epoch_started:.0f} s",
                 flush=True,
             )
-            stop = False
-            if val_loss < best_loss:
-                best_loss, best_epoch, best_state = val_loss, epoch, snapshot()
-                bad_epochs = 0
-            elif lr_decay is not None:
-                bad_epochs += 1
-                lr = get_lr() * float(lr_decay)
-                stop = lr < min_lr or bool(
-                    cfg.get("decay_patience") and bad_epochs >= int(cfg["patience"])
-                )
-                if not stop:
-                    set_lr(lr)
+            if val_loss < state.best_loss:
+                state.best_loss, state.best_epoch, state.bad_epochs = val_loss, epoch, 0
+                best_state = snapshot()
             else:
-                bad_epochs += 1
-                stop = bad_epochs > int(cfg["patience"])
+                state.bad_epochs += 1
+                lr = get_lr() * cfg.lr_decay
+                state.stopped = lr < cfg.min_lr or state.bad_epochs >= cfg.patience
+                if not state.stopped:
+                    set_lr(lr)
             if save is not None:
-                state = {
-                    "best_loss": best_loss,
-                    "best_epoch": best_epoch,
-                    "bad_epochs": bad_epochs,
-                    "train_losses": train_losses,
-                    "val_losses": val_losses,
-                    "lr_history": lr_history,
-                    "train_rows": train_rows,
-                    "seconds": time.perf_counter() - started,
-                    "stopped": stop,
-                    "config": cfg,
-                }
-                save(state, best_state)
-            if stop:
+                state.seconds = time.perf_counter() - started
+                save(asdict(state), best_state)
+            if state.stopped:
                 break
 
     summary = {
-        "epochs": len(train_losses),
-        "best_epoch": best_epoch,
-        "train_losses": train_losses,
-        "val_losses": val_losses,
-        "lr_history": lr_history,
-        "train_rows": train_rows,
+        "epochs": len(state.train_losses),
+        "best_epoch": state.best_epoch,
+        "train_losses": state.train_losses,
+        "val_losses": state.val_losses,
+        "lr_history": state.lr_history,
+        "train_rows": state.train_rows,
         "seconds": round(time.perf_counter() - started, 3),
-        "config": cfg,
     }
     return summary, best_state
+
+
+def _train_epoch(
+    frames: Iterable[EncodedFrame],
+    prepare: Callable[[EncodedFrame], Any],
+    train_batch: Callable[[Any], Tuple[float, int]],
+) -> Tuple[float, int]:
+    """Train on every frame once; the mean loss and the rows seen.
+
+    :raises ValueError: If there are no rows.
+    """
+    loss_sum, rows = 0.0, 0
+    for prepared in _prefetched(frames, prepare):
+        frame_loss, frame_rows = train_batch(prepared)
+        loss_sum += frame_loss
+        rows += frame_rows
+    if rows == 0:
+        raise ValueError("batches yielded no rows; pass a re-iterable collection")
+    return loss_sum / rows, rows
 
 
 def _prefetched(frames: Iterable[EncodedFrame], prepare: Callable[[EncodedFrame], Any]) -> Iterator:

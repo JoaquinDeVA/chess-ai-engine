@@ -70,7 +70,7 @@ def _run(val_losses, **cfg):
         state["epoch"] += 1
         return next(losses)
 
-    config = {"max_epochs": len(val_losses), "workers": 1, "patience": 0, **cfg}
+    config = epochs.FitConfig(**{"max_epochs": len(val_losses), "patience": 99, **cfg})
     return epochs.run_epochs(
         cfg=config,
         started=time.perf_counter(),
@@ -86,16 +86,14 @@ def _run(val_losses, **cfg):
 
 def test_lr_decay_keeps_training_with_a_smaller_rate_until_max_epochs():
     summary, best = _run([0.5, 0.6, 0.4, 0.45, 0.3, 0.35], lr_decay=0.5, min_lr=1e-9)
-    assert summary["epochs"] == 6  # patience 0 does not cut the run
+    assert summary["epochs"] == 6
     # An epoch without improvement halves the rate for the next one; one that improves keeps it.
     assert summary["lr_history"] == pytest.approx([0.1, 0.1, 0.05, 0.05, 0.025, 0.025])
     assert best == summary["best_epoch"] == 5
 
 
-def test_decay_patience_stops_after_that_many_epochs_in_a_row_without_improvement():
-    summary, _ = _run(
-        [0.5, 0.6, 0.4, 0.45, 0.46, 0.3], patience=2, decay_patience=True, lr_decay=0.5
-    )
+def test_it_stops_after_patience_epochs_in_a_row_without_improvement():
+    summary, _ = _run([0.5, 0.6, 0.4, 0.45, 0.46, 0.3], patience=2)
     assert summary["epochs"] == 5  # epochs 4 and 5 do not improve: two in a row
 
 
@@ -113,13 +111,6 @@ def test_each_epoch_line_ends_with_its_seconds(capsys):
     assert all(re.search(r" lr \S+ in \d+ s$", line) for line in lines)
 
 
-def test_without_lr_decay_patience_stops_and_the_rate_is_constant():
-    summary, best = _run([0.5, 0.6, 0.7, 0.4], patience=1)
-    assert summary["epochs"] == 3  # best at 1, no improvement at 2 and 3 (> patience)
-    assert summary["lr_history"] == [0.1, 0.1, 0.1]
-    assert best == 1
-
-
 def test_a_non_finite_validation_loss_is_refused():
     with pytest.raises(ValueError, match="not finite"):
         _run([0.5, float("nan")])
@@ -128,7 +119,7 @@ def test_a_non_finite_validation_loss_is_refused():
 def test_an_epoch_without_rows_is_refused():
     with pytest.raises(ValueError, match="no rows"):
         epochs.run_epochs(
-            cfg={"max_epochs": 1, "workers": 1, "patience": 0},
+            cfg=epochs.FitConfig(max_epochs=1),
             started=time.perf_counter(),
             frames=lambda executor: [],
             train_batch=lambda encoded: (0.0, 0),

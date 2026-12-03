@@ -15,6 +15,7 @@ from chess_lab.training import effort
 from chess_lab.training.effort import (
     MIN_POSITIONS,
     TRIAL_MAX_ROWS,
+    Plan,
     Timing,
     effort_config,
     estimated_seconds,
@@ -40,19 +41,19 @@ def write_fixture_shards(raw: Path, side: Path, count: int, seed: int) -> list[s
 
 
 def test_effort_bounds():
-    assert effort_config(0, 10**9)["positions"] == MIN_POSITIONS
-    assert effort_config(100, 10**9)["positions"] == 10**9
+    assert effort_config(0, 10**9).positions == MIN_POSITIONS
+    assert effort_config(100, 10**9).positions == 10**9
 
 
 def test_effort_is_a_percentage_of_the_available_rows():
-    assert effort_config(30, 200_000_000)["positions"] == 60_000_000
-    assert effort_config(70, 200_000_000)["positions"] == 140_000_000
-    assert effort_config(100, 200_000_000)["positions"] == 200_000_000
+    assert effort_config(30, 200_000_000).positions == 60_000_000
+    assert effort_config(70, 200_000_000).positions == 140_000_000
+    assert effort_config(100, 200_000_000).positions == 200_000_000
 
 
 def test_effort_floors_positions_at_the_minimum():
-    assert effort_config(0, 10**9)["positions"] == MIN_POSITIONS
-    assert effort_config(1, 10**8)["positions"] == MIN_POSITIONS
+    assert effort_config(0, 10**9).positions == MIN_POSITIONS
+    assert effort_config(1, 10**8).positions == MIN_POSITIONS
 
 
 def test_effort_is_monotonic():
@@ -61,21 +62,21 @@ def test_effort_is_monotonic():
         config = effort_config(effort_level, 10**9)
         if previous is not None:
             for key in ("positions", "trials"):
-                assert config[key] >= previous[key], (effort_level, key)
+                assert getattr(config, key) >= getattr(previous, key), (effort_level, key)
         previous = config
 
 
 def test_effort_caps_positions_at_available_rows():
-    assert effort_config(0, 5_000)["positions"] == 5_000
-    assert effort_config(100, 5_000)["positions"] == 5_000
+    assert effort_config(0, 5_000).positions == 5_000
+    assert effort_config(100, 5_000).positions == 5_000
 
 
 def test_effort_fixed_settings():
     low, high = effort_config(0, 10**9), effort_config(100, 10**9)
-    assert low["trials"] == 0 and high["trials"] == 5
+    assert low.trials == 0 and high.trials == 5
     for plan in (low, effort_config(50, 10**9), high):  # effort does not change the recipe
-        assert (plan["max_epochs"], plan["patience"]) == (100, 3)
-    assert low["batch_size"] == high["batch_size"] == 4096
+        assert (plan.max_epochs, plan.patience) == (100, 3)
+    assert low.batch_size == high.batch_size == 4096
 
 
 def test_trial_rows_are_a_tenth_capped():
@@ -105,12 +106,12 @@ def test_count_rows_counts_exact_train_rows_from_sidecars(tmp_path):
 def test_estimate_formula_on_fixed_timing():
     timing = Timing(seconds_per_position=1e-3, encode_seconds=2.0, score_seconds=0.5)
     # Final fit only: 1000 positions * 1 epoch * 1e-3 s, plus encode 2.0 and one score of 0.5.
-    no_trials = {"positions": 1000, "max_epochs": 1, "trials": 0}
+    no_trials = Plan(1000, 1, patience=2, trials=0, batch_size=4096)
     assert estimated_seconds(no_trials, timing) == pytest.approx(1.0 + 2.0 + 0.5)
     # Two random trials and the defaults, each on 10% of 10000 positions: training
     # (1 + 0.3) * 10000 * 3 * 1e-3 = 39 s; four fits each with encode 2.0 and 3 epochs of
     # 0.5 s scoring: 4 * (2.0 + 1.5) = 14 s.
-    with_trials = {"positions": 10_000, "max_epochs": 3, "trials": 2}
+    with_trials = Plan(10_000, 3, patience=2, trials=2, batch_size=4096)
     assert estimated_seconds(with_trials, timing) == pytest.approx(39.0 + 14.0)
 
 
@@ -118,26 +119,24 @@ def test_search_keeps_the_trial_with_the_lowest_validation_loss(monkeypatch):
     calls = []
     losses = iter([0.9, 0.4, 0.6, 0.5])
 
-    def fake_fit(
-        model_class, rep, raw_dir, sidecar_dir, validation, positions, config, quiet=False
-    ):
+    def fake_fit(model_class, rep, raw_dir, sidecar_dir, validation, positions, config):
         calls.append(config)
         return None, {"val_losses": [next(losses)]}
 
     monkeypatch.setattr(effort, "fit", fake_fit)
-    plan = {"positions": 1000, "max_epochs": 1, "patience": 2, "trials": 3, "batch_size": 4096}
+    plan = Plan(1000, 1, patience=2, trials=3, batch_size=4096)
     best = search(NeuralEvalModel, Representation(), Path("."), Path("."), None, plan,
                   log=lambda line: None)  # fmt: skip
     assert len(calls) == 4  # the defaults and three random candidates
-    assert (calls[0]["l2"], calls[0]["lr"]) == (1e-6, 0.01)
-    assert best == {"l2": calls[1]["l2"], "lr": calls[1]["lr"]}
-    assert all(1e-7 <= c["l2"] <= 1e-3 and 1e-3 <= c["lr"] <= 3e-2 for c in calls[1:])
+    assert (calls[0].l2, calls[0].lr) == (1e-6, 0.01)
+    assert best == {"l2": calls[1].l2, "lr": calls[1].lr}
+    assert all(1e-7 <= c.l2 <= 1e-3 and 1e-3 <= c.lr <= 3e-2 for c in calls[1:])
 
 
 def test_search_keeps_the_defaults_when_the_only_draw_is_worse(monkeypatch):
     losses = iter([0.3, 0.8])
     monkeypatch.setattr(effort, "fit", lambda *a, **k: (None, {"val_losses": [next(losses)]}))
-    plan = {"positions": 1000, "max_epochs": 1, "patience": 2, "trials": 1, "batch_size": 4096}
+    plan = Plan(1000, 1, patience=2, trials=1, batch_size=4096)
     best = search(NeuralEvalModel, Representation(), Path("."), Path("."), None, plan,
                   log=lambda line: None)  # fmt: skip
     assert best == {"l2": 1e-6, "lr": 0.01}
@@ -148,7 +147,7 @@ def test_trial_path_reads_only_the_train_split(tmp_path, monkeypatch):
     write_fixture_shards(raw, side, 900, seed=4)
     validation = load_sample(raw, side, VALIDATION, 500, seed=42)
     plan = effort_config(40, count_rows(raw, side, TRAIN))
-    assert plan["trials"] == 1
+    assert plan.trials == 1
 
     splits = []
     real_iter_batches = effort.iter_batches
@@ -157,7 +156,7 @@ def test_trial_path_reads_only_the_train_split(tmp_path, monkeypatch):
         splits.append(split)
         return real_iter_batches(raw_dir, sidecar_dir, split, *args, **kwargs)
 
-    def reading_fit_stream(model, batches, validation, config, cache_dir=None, checkpoint=None):
+    def reading_fit_stream(model, batches, validation, config, **kwargs):
         list(batches)  # reads the stream as the fit would, without training
         return {"val_losses": [0.5]}
 

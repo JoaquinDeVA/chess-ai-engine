@@ -12,6 +12,7 @@ from chess_lab import atomic
 from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.target import Representation
 from chess_lab.training import neural
+from chess_lab.training.epochs import FitConfig
 from chess_lab.training.neural import checkpoint_config, fit_stream, new_model, warm_layers
 from tests.conftest import SmallModel, random_net, random_positions, white_score_of
 from tests.lab.models.positions import frame
@@ -53,7 +54,7 @@ def test_mirror_complement_holds_for_random_weights():
 def test_fit_stream_rejects_empty_validation():
     model = new_model(SmallModel, Representation())
     with pytest.raises(ValueError, match="validation set is empty"):
-        fit_stream(model, [frame(random_positions(10, seed=1))], frame([]), {})
+        fit_stream(model, [frame(random_positions(10, seed=1))], frame([]), FitConfig())
 
 
 class CutAfterOneEpoch:
@@ -73,7 +74,7 @@ class CutAfterOneEpoch:
 def test_a_fit_cut_after_an_epoch_resumes_as_if_it_had_not_stopped(tmp_path, model_class):
     boards = random_positions(64, seed=21)
     training, validation = [frame(boards[:48])], frame(boards[48:])
-    config = {"max_epochs": 2, "lr_decay": 0.5, "patience": 5, "batch_size": 16}
+    config = FitConfig(max_epochs=2, patience=5, batch_size=16)
     whole = new_model(model_class, Representation())
     expected = fit_stream(whole, training, validation, config)
 

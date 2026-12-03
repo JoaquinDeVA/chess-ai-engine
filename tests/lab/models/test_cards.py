@@ -67,3 +67,8 @@ def test_current_commit_marks_a_dirty_tree_and_is_unknown_outside_git(tmp_path, 
     assert cards.current_commit() == clean + "+dirty"
     monkeypatch.setattr(cards, "ROOT", tmp_path / "nowhere")
     assert cards.current_commit() == "unknown"
+
+
+def test_current_commit_is_the_one_given_for_a_copy_outside_git(monkeypatch):
+    monkeypatch.setenv("CHESS_LAB_COMMIT", "abc1234+dirty")
+    assert cards.current_commit() == "abc1234+dirty"

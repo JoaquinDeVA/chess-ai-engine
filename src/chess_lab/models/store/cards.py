@@ -5,6 +5,7 @@ them in; ``measure.report`` renders them into ``RESULTS.md``.
 """
 
 import json
+import os
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -110,8 +111,13 @@ def load_all_cards() -> List[Dict[str, Any]]:
 def current_commit() -> str:
     """Short hash of the code revision, with ``+dirty`` if the working tree has changes.
 
+    ``CHESS_LAB_COMMIT`` replaces it, for a copy of the code that is not a git checkout (the one on
+    the compute node).
+
     :return: The hash, or ``"unknown"`` outside a git checkout.
     """
+    if given := os.environ.get("CHESS_LAB_COMMIT"):
+        return given
     try:
         commit = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],

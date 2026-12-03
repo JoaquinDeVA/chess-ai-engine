@@ -19,7 +19,6 @@ from chess_lab.datasets.sidecar import iter_batches
 from chess_lab.datasets.split import TRAIN
 from chess_lab.defaults import SAMPLE_SEED
 from chess_lab.models.definitions import Layer, NeuralEvalModel
-from chess_lab.models.features import features_of
 from chess_lab.models.target import (
     Representation,
 )
@@ -216,7 +215,7 @@ def calibrate(
     )
 
     started = time.perf_counter()
-    encode_frame(features_of(model_class), rep, validation)
+    encode_frame(rep, validation)
     encode_seconds = time.perf_counter() - started
     evaluator = model.evaluator()
     started = time.perf_counter()

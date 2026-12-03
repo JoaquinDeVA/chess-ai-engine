@@ -6,7 +6,7 @@ any other file with ``setoption name Model value <file>.json``.
 Example::
 
     python -m chess_lab.models.export_uci --model net_pst_threats_w128_ob8_both@e100-lr1e-3
-    python -m chess_lab.models.export_uci --model net_pst_w64_both@e30 --out /tmp/models
+    python -m chess_lab.models.export_uci --model net_pst_threats_w128_ob8_both@e100 --out /tmp/models
 """
 
 import argparse
@@ -64,8 +64,6 @@ def export_payload(model: NeuralEvalModel, name: str, source_sha256: str) -> Dic
         "layers": layers,
         "perspective": "both",
     }
-    if model.families:
-        payload["families"] = list(model.families)
     return payload
 
 

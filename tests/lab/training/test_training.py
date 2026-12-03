@@ -24,7 +24,7 @@ class TestEffortCommandLine:
     def test_unknown_representation_field_exits_cleanly(self, isolated_cards, tmp_path, capsys):
         code = train_cli.main(
             [
-                "--model", "net_pst_w64_both", "--effort", "0",
+                "--model", "net_pst_threats_w128_ob8_both", "--effort", "0",
                 "--raw", str(tmp_path), "--sidecar", str(tmp_path),
                 "--representation", '{"bogus": 1}',
             ]
@@ -77,17 +77,35 @@ class TestMateKeepGuards:
         write_mate_shards(raw, side)
         shards = ["--raw", str(raw), "--sidecar", str(side)]
 
-        flag = ["--model", "net_pst_w64_both", "--effort", "0", "--mate-keep", "0.05", *shards]
+        flag = [
+            "--model",
+            "net_pst_threats_w128_ob8_both",
+            "--effort",
+            "0",
+            "--mate-keep",
+            "0.05",
+            *shards,
+        ]
         assert train_cli.main(flag) == 2
-        full = ["--model", "net_pst_w64_both", "--effort", "0", "--mate-keep", "1.0", *shards]
+        full = [
+            "--model",
+            "net_pst_threats_w128_ob8_both",
+            "--effort",
+            "0",
+            "--mate-keep",
+            "1.0",
+            *shards,
+        ]
         assert train_cli.main(full) == 2  # 100 % also requires --tag
         representation = [
-            "--model", "net_pst_w64_both", "--effort", "0", "--representation",
+            "--model", "net_pst_threats_w128_ob8_both", "--effort", "0", "--representation",
             '{"mate_keep": 0.05}', *shards,
         ]  # fmt: skip
         assert train_cli.main(representation) == 2
-        assert not list(tmp_path.glob("net_pst_w64_both*.npz"))
-        assert cards.load_card("net_pst_w64_both") == {"name": "net_pst_w64_both"}
+        assert not list(tmp_path.glob("net_pst_threats_w128_ob8_both*.npz"))
+        assert cards.load_card("net_pst_threats_w128_ob8_both") == {
+            "name": "net_pst_threats_w128_ob8_both"
+        }
 
 
 class FakeModel:
@@ -124,7 +142,7 @@ class TestCommandLineWithDoubles:
     def train(self, *extra):
         argv = [
             "--model",
-            "net_pst_w64_both",
+            "net_pst_threats_w128_ob8_both",
             "--effort",
             "40",
             "--raw",
@@ -137,7 +155,7 @@ class TestCommandLineWithDoubles:
 
     def test_training_writes_the_card_with_its_training_section(self, fake_training, capsys):
         assert self.train() == 0
-        card = cards.load_card("net_pst_w64_both@e40")
+        card = cards.load_card("net_pst_threats_w128_ob8_both@e40")
         assert card["status"] == "current" and card["parameters"] == 7
         training = card["training"]
         assert training["effort"] == 40 and training["train_samples"] == 900
@@ -147,12 +165,12 @@ class TestCommandLineWithDoubles:
 
     def test_init_needs_a_tag(self, fake_training):
         with pytest.raises(SystemExit):
-            self.train("--init", "net_pst_w64_both@e15")
+            self.train("--init", "net_pst_threats_w128_ob8_both@e15")
 
     def test_init_starts_the_fit_from_the_source_and_names_it_in_the_card(
         self, fake_training, monkeypatch
     ):
-        source = new_model(definitions.get_model_class("net_pst_w64_both"))
+        source = new_model(definitions.get_model_class("net_pst_threats_w128_ob8_both"))
         monkeypatch.setattr(train_cli, "load_model", lambda spec: source)
         calls = []
 
@@ -161,11 +179,11 @@ class TestCommandLineWithDoubles:
             return FakeModel(), {"train_rows": 900, "seconds": 5.0, "config": {}}
 
         monkeypatch.setattr(train_cli, "fit", recording_fit)
-        assert self.train("--init", "net_pst_w64_both@e15", "--tag", "warm") == 0
+        assert self.train("--init", "net_pst_threats_w128_ob8_both@e15", "--tag", "warm") == 0
         start = calls[0]["initial"]
         assert all((a == b).all() for (a, _), (b, _) in zip(start, source.layers, strict=True))
-        assert cards.load_card("net_pst_w64_both@e40-warm")["training"]["init"] == (
-            "net_pst_w64_both@e15"
+        assert cards.load_card("net_pst_threats_w128_ob8_both@e40-warm")["training"]["init"] == (
+            "net_pst_threats_w128_ob8_both@e15"
         )
 
     def test_lr_and_l2_options_replace_the_searched_values_in_the_final_fit(
@@ -190,7 +208,7 @@ class TestCommandLineWithDoubles:
     ):
         assert self.train() == 0
         assert "  max_epochs: 100" in capsys.readouterr().out
-        training = cards.load_card("net_pst_w64_both@e40")["training"]
+        training = cards.load_card("net_pst_threats_w128_ob8_both@e40")["training"]
         assert training["effort_config"]["patience"] == 3
         assert training["recipe"]["effort"] == 40 and training["recipe"]["init"] is None
         assert training["data"]["shards"] == 0 and "environment" in training
@@ -199,14 +217,17 @@ class TestCommandLineWithDoubles:
     def test_trials_option_replaces_the_trials_of_the_effort(self, fake_training, capsys):
         assert self.train("--trials", "12") == 0
         assert "  trials: 12" in capsys.readouterr().out
-        assert cards.load_card("net_pst_w64_both@e40")["training"]["recipe"]["trials"] == 12
+        assert (
+            cards.load_card("net_pst_threats_w128_ob8_both@e40")["training"]["recipe"]["trials"]
+            == 12
+        )
 
     def test_a_resumed_fit_counts_the_setup_before_the_cut(self, fake_training, monkeypatch):
         plan = effort_config(40, 1000)
         config = {**fit_config(plan, 1e-3, 1e-2), "setup_seconds": 2.0, "recipe": self.recipe()}
         monkeypatch.setattr(train_cli, "checkpoint_config", lambda path: config)
         assert self.train("--checkpoint", "c.npz") == 0
-        assert cards.load_card("net_pst_w64_both@e40")["training"]["seconds"] == 7.0
+        assert cards.load_card("net_pst_threats_w128_ob8_both@e40")["training"]["seconds"] == 7.0
 
     def test_a_checkpoint_of_another_recipe_is_refused(self, fake_training, monkeypatch, capsys):
         plan = effort_config(40, 1000)
@@ -214,12 +235,12 @@ class TestCommandLineWithDoubles:
         monkeypatch.setattr(train_cli, "checkpoint_config", lambda path: config)
         assert self.train("--checkpoint", "c.npz", "--lr", "5e-4") == 2
         assert "recipe.lr" in capsys.readouterr().out
-        assert cards.load_card("net_pst_w64_both@e40").get("training") is None
+        assert cards.load_card("net_pst_threats_w128_ob8_both@e40").get("training") is None
 
     def recipe(self):
         """The recipe that ``self.train()`` resolves (1000 TRAIN rows available, no shards)."""
         return {
-            "model": "net_pst_w64_both", "effort": 40, "positions": 1000, "seed": 42,
+            "model": "net_pst_threats_w128_ob8_both", "effort": 40, "positions": 1000, "seed": 42,
             "representation": Representation().to_dict(), "init": None, "lr": None, "l2": None, "trials": 1,
             "data": {"shards": 0, "sha12": data_fingerprint(Path("r"), Path("s"))["sha12"]},
         }  # fmt: skip
@@ -227,24 +248,24 @@ class TestCommandLineWithDoubles:
     def test_the_artifact_and_card_carry_the_effort_and_a_variant_goes_after_it(
         self, fake_training
     ):
-        cards.update_card("net_pst_w64_both@e40", status="current", parameters=99)
+        cards.update_card("net_pst_threats_w128_ob8_both@e40", status="current", parameters=99)
         assert self.train("--tag", "x") == 0
-        assert (fake_training / "artifacts" / "net_pst_w64_both@e40-x.npz").exists()
-        assert cards.load_card("net_pst_w64_both@e40-x")["training"]["effort"] == 40
-        assert cards.load_card("net_pst_w64_both@e40") == {
-            "name": "net_pst_w64_both@e40", "status": "current", "parameters": 99
+        assert (fake_training / "artifacts" / "net_pst_threats_w128_ob8_both@e40-x.npz").exists()
+        assert cards.load_card("net_pst_threats_w128_ob8_both@e40-x")["training"]["effort"] == 40
+        assert cards.load_card("net_pst_threats_w128_ob8_both@e40") == {
+            "name": "net_pst_threats_w128_ob8_both@e40", "status": "current", "parameters": 99
         }  # fmt: skip
 
     def test_retraining_drops_the_measurements_of_the_previous_model(self, fake_training):
         cards.update_card(
-            "net_pst_w64_both@e40",
+            "net_pst_threats_w128_ob8_both@e40",
             status="current",
             training={"effort": 15, "old_key": 1},
             accuracy=ACCURACY,
             cost={"us_per_eval": 5.0},
         )
         assert self.train() == 0
-        card = cards.load_card("net_pst_w64_both@e40")
+        card = cards.load_card("net_pst_threats_w128_ob8_both@e40")
         assert not {"accuracy", "cost"} & set(card)
         assert card["training"]["effort"] == 40 and "old_key" not in card["training"]
         assert card["parameters"] == 7
@@ -253,5 +274,7 @@ class TestCommandLineWithDoubles:
 @pytest.mark.parametrize("value", ["0", "-1e-3"])
 def test_lr_not_positive_exits_with_code_2(value):
     with pytest.raises(SystemExit) as exit_info:
-        train_cli.parse_args(["--model", "net_pst_w64_both", "--effort", "0", "--lr", value])
+        train_cli.parse_args(
+            ["--model", "net_pst_threats_w128_ob8_both", "--effort", "0", "--lr", value]
+        )
     assert exit_info.value.code == 2

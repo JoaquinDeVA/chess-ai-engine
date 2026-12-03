@@ -6,7 +6,7 @@ import subprocess
 from tests.paths import ROOT
 
 SCRIPT = ROOT / "src" / "chess_lab" / "pipeline.sh"
-PIPELINE_MODELS = "net_pst_w64_both net_pst_threats_w64_both"
+PIPELINE_MODELS = "net_pst_threats_w128_ob8_both"
 
 
 def test_pipeline_is_valid_bash():

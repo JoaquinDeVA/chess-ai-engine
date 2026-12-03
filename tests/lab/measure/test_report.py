@@ -9,7 +9,7 @@ from tests.conftest import ACCURACY
 def test_report_renders_the_columns(isolated_cards):
     representation = Representation().to_dict()
     cards.update_card(
-        "net_pst_w64_both",
+        "net_pst_threats_w128_ob8_both",
         status="current",
         architecture="PST",
         parameters=1234,
@@ -28,7 +28,7 @@ def test_report_renders_the_columns(isolated_cards):
         "Excess (nats) | Best move, all / non-quiet | µs per eval |"
     )
     row = (
-        f"| `net_pst_w64_both` | 1,234 | {Representation().name} | 40 | 29.3 | 40 | 0.912 | 0.083 | "
+        f"| `net_pst_threats_w128_ob8_both` | 1,234 | {Representation().name} | 40 | 29.3 | 40 | 0.912 | 0.083 | "
         "0.0123 | 34.5% / 28.0% | 12.5 |"
     )
     assert header in text and row in text

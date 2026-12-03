@@ -3,23 +3,24 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::board::{position_from_fen, uci_string, GameState};
-use crate::eval::{Families, FeatureSet, Layer, Net};
+use crate::eval::{Layer, Net, INPUTS};
 use crate::search::*;
 
 /// A network that sees only material: the side to move's expected score is
 /// `sigmoid((own - opponent) / 20)`, with pawn 1, knight and bishop 3, rook 5 and queen 9.
 pub(super) fn material() -> Net {
     let value = |role: usize| [1.0, 3.0, 3.0, 5.0, 9.0, 0.0][role];
-    // First layer 768 -> 8 (the width is a multiple of 8): unit 0 adds the material of the side
+    // First layer INPUTS -> 8 (the width is a multiple of 8): unit 0 adds the material of the side
     // to move, unit 1 the opponent's (inputs 0..384 and 384..768, 64 squares per piece type),
     // divided by 40 to stay below the clip at 1; the other six units stay at 0.
-    let mut weights = vec![0.0; 768 * 8];
+    // the threat inputs have no weight
+    let mut weights = vec![0.0; INPUTS * 8];
     for input in 0..768 {
         let (unit, role) = (input / 384, (input % 384) / 64);
         weights[input * 8 + unit] = value(role) / 40.0;
     }
     let first = Layer {
-        fan_in: 768,
+        fan_in: INPUTS,
         fan_out: 8,
         weights,
         bias: vec![0.0; 8],
@@ -33,7 +34,7 @@ pub(super) fn material() -> Net {
         weights: output,
         bias: vec![0.0],
     };
-    Net::new(FeatureSet::PstCtx(Families::default()), vec![first, last]).unwrap()
+    Net::new(first, last).unwrap()
 }
 
 #[derive(Default)]

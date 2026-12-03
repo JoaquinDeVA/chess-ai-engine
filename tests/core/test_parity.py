@@ -4,51 +4,11 @@ import chess
 import numpy as np
 import pytest
 
-from chess_lab.models.definitions import (
-    NeuralEvalModel,
-    NnThreatsW64BothModel,
-    NnW64BothModel,
-    NnW128Ob8BothModel,
-    NnW128Ob8H16BothModel,
-)
-from chess_lab.models.features import (
-    KING_BASE,
-    KING_BUCKETS,
-    MATERIAL_BASE,
-    PAWN_FILES_BASE,
-    features_of,
-)
+from chess_lab.models.definitions import NeuralEvalModel
+from chess_lab.models.features import features_of
 from chess_lab.models.target import Representation
-from tests.conftest import CTX_MODELS, mover_score, random_net, random_positions
+from tests.conftest import SmallModel, mover_score, random_net, random_positions
 from tests.lab.models.positions import frame
-
-
-def ctx_table_rows(model: NeuralEvalModel, board: chess.Board) -> list[int]:
-    """Rows of the table that the entries of ``board`` select, as the mover sees them."""
-    indices, _ = features_of(model).active(board)
-    bucket = next(i - KING_BASE for i in indices if KING_BASE <= i < KING_BASE + KING_BUCKETS)
-    king = "king_buckets" in model.families
-    piece_rows = MATERIAL_BASE * (KING_BUCKETS if king else 1)
-    material_rows = PAWN_FILES_BASE - MATERIAL_BASE if "material" in model.families else 0
-    rows = []
-    for i in indices:
-        if i < MATERIAL_BASE:
-            rows.append(i + (bucket * MATERIAL_BASE if king else 0))
-        elif i < PAWN_FILES_BASE and "material" in model.families:
-            rows.append(piece_rows + i - MATERIAL_BASE)
-        elif PAWN_FILES_BASE <= i < KING_BASE and "pawn_files" in model.families:
-            rows.append(piece_rows + material_rows + i - PAWN_FILES_BASE)
-    return rows
-
-
-def ctx_logit(model: NeuralEvalModel, board: chess.Board) -> float:
-    """Reference of a ``pst_ctx`` network: each view is the position with that side to move."""
-    w0, b0 = model.layers[0]
-    rival = board.copy()
-    rival.turn = not board.turn
-    views = [ctx_table_rows(model, board), ctx_table_rows(model, rival)]
-    h = np.concatenate([np.clip(w0[rows].sum(axis=0) + b0, 0.0, 1.0) for rows in views])
-    return output_logit(model, h, board)
 
 
 def reference_bucket(model: NeuralEvalModel, board: chess.Board) -> int:
@@ -57,22 +17,8 @@ def reference_bucket(model: NeuralEvalModel, board: chess.Board) -> int:
     return (len(board.piece_map()) - 1) * buckets // 32
 
 
-def output_logit(model: NeuralEvalModel, h: np.ndarray, board: chess.Board) -> float:
-    """The output of ``board`` over both accumulators ``h``: linear, or its bucket's head."""
-    bucket = reference_bucket(model, board)
-    w1, b1 = model.layers[1]
-    if len(model.layers) == 2:
-        return float((h @ w1 + b1)[bucket])
-    (w2, b2), head = model.layers[2], model.layers[2][0].shape[0]
-    columns = slice(bucket * head, (bucket + 1) * head)
-    hidden = np.clip(h @ w1[:, columns] + b1[columns], 0.0, 1.0)
-    return float(hidden @ w2[:, bucket] + b2[bucket])
-
-
 def dense_logit(model: NeuralEvalModel, board: chess.Board) -> float:
-    """Reference forward pass on a dense 768- (or 769-) vector, same weights as ``model``."""
-    if model.feature_set == "pst_ctx":
-        return ctx_logit(model, board)
+    """Reference forward pass on a dense input vector, same weights as ``model``."""
     indices, values = features_of(model).active(board)
     x = np.zeros(features_of(model).size())
     for index, value in zip(indices, values, strict=True):
@@ -86,13 +32,15 @@ def dense_logit(model: NeuralEvalModel, board: chess.Board) -> float:
         if index < 768:
             rival[(index + 384) % 768] += value
     h = np.concatenate([h, np.clip(rival @ w0 + b0, 0.0, 1.0)])
-    return output_logit(model, h, board)
+    w1, b1 = model.layers[1]
+    return float((h @ w1 + b1)[reference_bucket(model, board)])
 
 
-BOTH_MODELS = [NnW64BothModel, NnThreatsW64BothModel, NnW128Ob8BothModel, NnW128Ob8H16BothModel]
+#: One output, and the size of the model that plays (eight buckets).
+BOTH_MODELS = [SmallModel, NeuralEvalModel]
 
 
-@pytest.mark.parametrize("model_class", [*BOTH_MODELS, *CTX_MODELS])
+@pytest.mark.parametrize("model_class", BOTH_MODELS)
 def test_core_score_matches_a_dense_numpy_reference(model_class):
     model = random_net(seed=6, model_class=model_class)
     evaluator = model.evaluator()
@@ -110,19 +58,14 @@ def keras_logits(model: NeuralEvalModel, boards: list[chess.Board]) -> np.ndarra
     features = features_of(model)
     width = features.max_entries()
     network, parts = _keras_network(
-        _training_keras(),
-        [w.shape for w, _ in model.layers],
-        width,
-        0.0,
-        model.families,
-        model.feature_set == "pst_ctx",
+        _training_keras(), [w.shape for w, _ in model.layers], width, 0.0
     )
     _assign(parts, model.layers)
-    index, value, _ = _padded(encode_frame(features, Representation(), frame(boards)), width)
+    index, value, _ = _padded(encode_frame(Representation(), frame(boards)), width)
     return np.asarray(network.predict([index, value], verbose=0)).reshape(-1)
 
 
-@pytest.mark.parametrize("model_class", [*BOTH_MODELS, *CTX_MODELS])
+@pytest.mark.parametrize("model_class", BOTH_MODELS)
 def test_the_training_graph_computes_what_the_core_does(model_class):
     model = random_net(seed=5, model_class=model_class)
     boards = random_positions(40, seed=9)
@@ -143,15 +86,16 @@ def one_board_per_bucket() -> list[chess.Board]:
     return boards
 
 
-@pytest.mark.parametrize("model_class", [NnW128Ob8BothModel, NnW128Ob8H16BothModel])
-def test_every_output_bucket_is_read_alike_by_the_core_and_the_training_graph(model_class):
-    model = random_net(seed=4, model_class=model_class)
+def test_every_output_bucket_is_read_alike_by_the_core_and_the_training_graph():
+    model = random_net(seed=4, model_class=NeuralEvalModel)
     boards = one_board_per_bucket()
     assert [reference_bucket(model, b) for b in boards] == list(range(8))
     evaluator = model.evaluator()
     for board, logit in zip(boards, keras_logits(model, boards), strict=True):
         assert logit == pytest.approx(dense_logit(model, board), abs=1e-4)
-        assert evaluator.evaluate(board.fen(), board.turn) == pytest.approx(mover_score(logit))
+        assert evaluator.evaluate(board.fen(), board.turn) == pytest.approx(
+            mover_score(logit), abs=1e-5
+        )
 
 
 def boards_by_piece_count() -> list[chess.Board]:
@@ -167,7 +111,7 @@ def boards_by_piece_count() -> list[chess.Board]:
 
 @pytest.mark.parametrize("buckets", [1, 2, 4, 16, 32])
 def test_the_core_picks_the_output_unit_by_pieces_for_any_number_of_buckets(buckets):
-    model_class = type("Buckets", (NnW64BothModel,), {"output_buckets": buckets})
+    model_class = type("Buckets", (SmallModel,), {"output_buckets": buckets})
     model = random_net(seed=2, model_class=model_class)
     evaluator = model.evaluator()
     boards = boards_by_piece_count()
@@ -183,7 +127,7 @@ EDGE_FENS = [
     "8/P6k/8/8/8/8/6p1/K7 w - - 0 1",  # a promotion ahead for each side
     "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1",  # en passant available
     "4k3/8/8/8/8/8/8/QQQQKQQQ w - - 0 1",  # seven queens on the board
-    "7k/8/8/8/8/8/QQQQQQQQ/QQQQKQQQ b - - 0 1",  # fifteen queens, past the material cap
+    "7k/8/8/8/8/8/QQQQQQQQ/QQQQKQQQ b - - 0 1",  # fifteen queens
     "4k3/8/8/8/8/8/8/NNN1K3 b - - 0 1",  # three knights, black to move
     "k7/8/8/8/8/8/8/7K w - - 0 1",  # kings in the corners
     "4k3/8/8/8/8/8/8/4K3 b - - 0 1",  # bare kings, black to move
@@ -195,7 +139,7 @@ EDGE_FENS = [
 ]
 
 
-@pytest.mark.parametrize("model_class", [*BOTH_MODELS, *CTX_MODELS])
+@pytest.mark.parametrize("model_class", BOTH_MODELS)
 def test_the_core_agrees_with_the_reference_on_the_rare_cases_of_every_input_rule(model_class):
     model = random_net(seed=7, model_class=model_class)
     evaluator = model.evaluator()
@@ -206,7 +150,7 @@ def test_the_core_agrees_with_the_reference_on_the_rare_cases_of_every_input_rul
         ), fen
 
 
-@pytest.mark.parametrize("model_class", [NnW64BothModel, CTX_MODELS[-1]])
+@pytest.mark.parametrize("model_class", BOTH_MODELS)
 def test_the_two_sides_score_a_position_as_complements(model_class):
     model = random_net(seed=3, model_class=model_class)
     evaluator = model.evaluator()

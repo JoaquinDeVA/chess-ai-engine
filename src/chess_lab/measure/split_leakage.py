@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure whether near-duplicates in train flatter the models.
 
-python -m chess_lab.measure.split_leakage --models net_pst_w128_both,net_pst_w64_both
+python -m chess_lab.measure.split_leakage --models net_pst_threats_w128_ob8_both@e100,net_pst_threats_w128_ob8_both@e100-lr1e-3
 
 Judges each model on the fixed test sample of ``measure.evaluate`` twice, on the positions that have
 a child in train and on those that have none, and prints the Spearman correlation and the error of

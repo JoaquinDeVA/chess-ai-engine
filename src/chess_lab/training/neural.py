@@ -3,7 +3,7 @@
 The first weight layer is the accumulator: the rows of the active features are summed, and the
 sum is clipped to ``[0, 1]``. The output is a linear layer over the accumulators of both sides,
 of which each position reads the unit of its piece count (one unit unless the model has output
-buckets); with a head, every bucket first has its own hidden layer, clipped to ``[0, 1]``.
+buckets).
 Keras (imported lazily by :func:`fit_stream`) trains the network and its weights are exported
 to NumPy arrays, which are what the saved model stores.
 """
@@ -19,17 +19,7 @@ import pandas as pd
 
 from chess_lab.atomic import atomic_path
 from chess_lab.models.definitions import MAX_OUTPUT_BUCKETS, Layer, NeuralEvalModel
-from chess_lab.models.features import (
-    KING_BASE,
-    KING_BUCKETS,
-    MATERIAL_BASE,
-    MATERIAL_PER_SIDE,
-    OPPONENT_PIECE_BLOCK,
-    PAWN_FILES_BASE,
-    PAWN_FILES_PER_SIDE,
-    PIECE_INPUTS,
-    features_of,
-)
+from chess_lab.models.features import OPPONENT_PIECE_BLOCK, PIECE_INPUTS, features_of
 from chess_lab.models.target import Representation
 
 from .epochs import (
@@ -47,7 +37,6 @@ _ACCUMULATOR_STD = 0.05
 _INIT_SEED = 0
 #: Intra-op threads of the training process; the other cores feed the featurization pool.
 _INTRA_OP_THREADS = 2
-#: Inputs of one side of the slotted features, and the offset between the two sides' blocks.
 #: Rows per call of the validation forward pass.
 _PREDICT_BATCH = 4096
 
@@ -78,40 +67,20 @@ def _initial_layers(shapes: Sequence[Tuple[int, int]]) -> List[Layer]:
 
 
 def warm_layers(source: NeuralEvalModel, model_class: type) -> List[Layer]:
-    """Initial layers of ``model_class`` that give exactly the output of a trained ``source``.
-
-    The same class copies its layers (the control continues itself). Otherwise the source is a
-    ``pst_slotted`` network of the same width with one output unit, and the target reads the same
-    768 piece rows: copied into every king bucket with ``king_buckets``, the material and
-    pawn-file rows at 0, and the output column replicated into every output bucket.
+    """The layers of a trained ``source`` as the initial weights of ``model_class``.
 
     :param source: The trained network to start from.
     :param model_class: A concrete :class:`NeuralEvalModel` subclass, the network to train.
-    :return: One ``(weights, bias)`` pair per layer, of the shapes of ``model_class``.
-    :raises ValueError: If the pair is not one of those.
+    :return: Copies of the ``(weights, bias)`` pairs of ``source``.
+    :raises ValueError: If ``source`` does not have the shapes of ``model_class``.
     """
-    if type(source) is model_class:
-        return [(weights.copy(), bias.copy()) for weights, bias in source.layers]
-    if (
-        source.feature_set != "pst_slotted"
-        or model_class.feature_set not in ("pst_slotted", "pst_ctx")
-        or source.output_buckets != 1
-        or source.hidden != model_class.hidden
-        or model_class.head
-    ):
+    shapes = [weights.shape for weights, _ in source.layers]
+    if shapes != model_class.layer_shapes():
         raise ValueError(
-            f"cannot start {model_class.name} from {source.name}: the source must be a pst_slotted "
-            "network of the same width with one output unit, and the target have no head"
+            f"cannot start {model_class.name} from a network of shapes {shapes}: "
+            f"it has {model_class.layer_shapes()}"
         )
-    (weights, bias), (output_weights, output_bias) = source.layers
-    table = np.zeros((model_class.input_rows(), weights.shape[1]))
-    copies = KING_BUCKETS if "king_buckets" in model_class.families else 1
-    table[: copies * MATERIAL_BASE] = np.tile(weights, (copies, 1))
-    buckets = model_class.output_buckets
-    return [
-        (table, bias.copy()),
-        (np.tile(output_weights, (1, buckets)), np.tile(output_bias, buckets)),
-    ]
+    return [(weights.copy(), bias.copy()) for weights, bias in source.layers]
 
 
 def _padded(encoded: EncodedFrame, width: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -192,18 +161,9 @@ def _accumulator_class(keras: Any) -> type:
     class SparseAccumulator(keras.layers.Layer):
         """Value-weighted sum of the rows of a table, clipped to ``[0, 1]``."""
 
-        def __init__(
-            self,
-            rows: int,
-            units: int,
-            l2: float,
-            families: Sequence[str] = (),
-            ctx: bool = False,
-            **kwargs: Any,
-        ):
+        def __init__(self, rows: int, units: int, l2: float, **kwargs: Any):
             super().__init__(**kwargs)
             self.rows, self.units, self.l2 = rows, units, l2
-            self.families, self.ctx = tuple(families), ctx
 
         def build(self, _input_shape: Any) -> None:
             # L2(c) penalises c * sum(w**2); half the coefficient gives gradient l2 * w.
@@ -220,64 +180,8 @@ def _accumulator_class(keras: Any) -> type:
             total = keras.ops.sum(rows * keras.ops.expand_dims(value, -1), axis=1)
             return keras.ops.clip(total + self.bias, 0.0, 1.0)
 
-        def _ctx_rows(self, index: Any, value: Any, bucket: Any, swap: bool) -> Tuple[Any, Any]:
-            """Table rows and values of one side's view of ``pst_ctx`` entries.
-
-            Piece entries read ``bucket * 768 + piece`` with king buckets, else the piece; the
-            material and pawn-file entries read their own rows after the pieces, or nothing when
-            their family is off; the bucket entries have no row. ``swap`` gives the rival's view:
-            the two sides' blocks of every family exchange places.
-
-            :param index: Feature ``i`` as ``i + 1``, ``0`` for padding.
-            :param value: Values of the entries.
-            :param bucket: King bucket of the side the view belongs to, shape ``(rows,)``.
-            :param swap: Whether this is the rival's view.
-            :return: ``(index, value)`` for :meth:`_sum`, with ``0`` where an entry is dropped.
-            """
-            ops = keras.ops
-            feature = index - 1
-            valid = index > 0
-            is_piece = ops.logical_and(valid, feature < MATERIAL_BASE)
-            is_material = ops.logical_and(
-                ops.logical_and(valid, feature >= MATERIAL_BASE), feature < PAWN_FILES_BASE
-            )
-            is_pawn = ops.logical_and(
-                ops.logical_and(valid, feature >= PAWN_FILES_BASE), feature < KING_BASE
-            )
-            piece, material, pawn = feature, feature - MATERIAL_BASE, feature - PAWN_FILES_BASE
-            if swap:
-                piece = ops.mod(piece + MATERIAL_BASE // 2, MATERIAL_BASE)
-                material = ops.mod(material + MATERIAL_PER_SIDE, 2 * MATERIAL_PER_SIDE)
-                pawn = ops.mod(pawn + PAWN_FILES_PER_SIDE, 2 * PAWN_FILES_PER_SIDE)
-            king = "king_buckets" in self.families
-            if king:
-                piece = piece + ops.expand_dims(bucket, -1) * MATERIAL_BASE
-            piece_rows = MATERIAL_BASE * (KING_BUCKETS if king else 1)
-            material_rows = 2 * MATERIAL_PER_SIDE if "material" in self.families else 0
-            row = ops.where(is_piece, piece, -1)
-            if "material" in self.families:
-                row = ops.where(is_material, piece_rows + material, row)
-            if "pawn_files" in self.families:
-                row = ops.where(is_pawn, piece_rows + material_rows + pawn, row)
-            kept = row >= 0
-            return ops.where(kept, row + 1, 0), ops.where(kept, value, 0.0)
-
-        def _ctx_call(self, index: Any, value: Any) -> Any:
-            ops = keras.ops
-            feature = index - 1
-            in_buckets = ops.logical_and(index > 0, feature >= KING_BASE)
-            own = ops.logical_and(in_buckets, feature < KING_BASE + KING_BUCKETS)
-            rival = ops.logical_and(in_buckets, feature >= KING_BASE + KING_BUCKETS)
-            own_bucket = ops.sum(ops.where(own, feature - KING_BASE, 0), axis=1)
-            rival_bucket = ops.sum(ops.where(rival, feature - KING_BASE - KING_BUCKETS, 0), axis=1)
-            mover = self._sum(*self._ctx_rows(index, value, own_bucket, False))
-            rival_view = self._sum(*self._ctx_rows(index, value, rival_bucket, True))
-            return ops.concatenate([mover, rival_view], axis=-1)
-
         def call(self, inputs: Any) -> Any:
             index, value = inputs
-            if self.ctx:
-                return self._ctx_call(index, value)
             mover = self._sum(index, value)
             # The rival's view of a piece is the other block of the same square; the dense entries
             # (past the pieces) have no rival view. Feature ``i`` is index ``i + 1`` and index 0
@@ -292,100 +196,51 @@ def _accumulator_class(keras: Any) -> type:
     return SparseAccumulator
 
 
-def _heads_class(keras: Any) -> type:
-    """The layer of the bucket heads, defined once Keras is imported.
-
-    :param keras: The ``keras`` module.
-    :return: A Keras layer class.
-    """
-
-    class BucketHeads(keras.layers.Layer):
-        """One linear unit per bucket over that bucket's block of ``head`` hidden units."""
-
-        def __init__(self, head: int, buckets: int, **kwargs: Any):
-            super().__init__(**kwargs)
-            self.head, self.buckets = head, buckets
-
-        def build(self, _input_shape: Any) -> None:
-            self.kernel = self.add_weight(
-                name="kernel", shape=(self.head, self.buckets), initializer="he_normal"
-            )
-            self.bias = self.add_weight(name="bias", shape=(self.buckets,), initializer="zeros")
-
-        def call(self, hidden: Any) -> Any:
-            # Hidden unit ``b * head + k`` is unit ``k`` of bucket ``b``.
-            blocks = keras.ops.reshape(hidden, (-1, self.buckets, self.head))
-            return keras.ops.einsum("nbk,kb->nb", blocks, self.kernel) + self.bias
-
-    return BucketHeads
-
-
 def _keras_network(
-    keras: Any,
-    shapes: Sequence[Tuple[int, int]],
-    width: int,
-    l2: float,
-    families: Sequence[str] = (),
-    ctx: bool = False,
+    keras: Any, shapes: Sequence[Tuple[int, int]], width: int, l2: float
 ) -> Tuple[Any, List[Any]]:
-    """The training network: the accumulator and the output layers of ``shapes``.
+    """The training network: the accumulator and the output layer of ``shapes``.
 
     With several output units, each row keeps the one of its bucket: its pieces are the entries
-    below ``MATERIAL_BASE`` (the same 768 in every feature set), as the core counts them. Three
-    layers are a head per bucket: every bucket's hidden units and output are computed, and the
-    row keeps its bucket's.
+    below ``PIECE_INPUTS``, as the core counts them.
 
     :param keras: The ``keras`` module.
     :param shapes: ``(fan_in, fan_out)`` of the weight layers, accumulator first (see
         :meth:`~chess_lab.models.definitions.NeuralEvalModel.layer_shapes`).
     :param width: Slots per input row.
     :param l2: Weight decay of the accumulator.
-    :param families: Families of the ``pst_ctx`` inputs the network reads.
-    :param ctx: Whether the inputs are those of ``pst_ctx``.
     :return: The model (inputs: indices, values; output: logit) and its weight layers in order.
     """
     accumulator = _accumulator_class(keras)(
-        rows=shapes[0][0] + 1,
-        units=shapes[0][1],
-        l2=l2,
-        families=families,
-        ctx=ctx,
-        name="accumulator",
+        rows=shapes[0][0] + 1, units=shapes[0][1], l2=l2, name="accumulator"
     )
     index_in = keras.Input(shape=(width,), dtype="int32")
     value_in = keras.Input(shape=(width,), dtype="float32")
-    x = accumulator([index_in, value_in])
     buckets = shapes[-1][1]
-    output = keras.layers.Dense(shapes[1][1], kernel_initializer="he_normal", name="dense1")
-    parts = [accumulator, output]
-    logits = output(x)
-    if len(shapes) == 3:
-        heads = _heads_class(keras)(head=shapes[2][0], buckets=buckets, name="heads")
-        parts.append(heads)
-        logits = heads(keras.ops.clip(logits, 0.0, 1.0))
+    output = keras.layers.Dense(buckets, kernel_initializer="he_normal", name="dense1")
+    logits = output(accumulator([index_in, value_in]))
     if buckets > 1:
         ops = keras.ops
-        piece = ops.logical_and(index_in > 0, index_in - 1 < MATERIAL_BASE)
+        piece = ops.logical_and(index_in > 0, index_in - 1 < PIECE_INPUTS)
         pieces = ops.sum(ops.cast(piece, "int32"), axis=1)
         bucket = ops.minimum((pieces - 1) * buckets // MAX_OUTPUT_BUCKETS, buckets - 1)
         logits = ops.take_along_axis(logits, ops.expand_dims(bucket, -1), axis=1)
     model = keras.Model([index_in, value_in], logits)
-    return model, parts
+    return model, [accumulator, output]
 
 
 def _assign(parts: Sequence[Any], layers: Sequence[Layer]) -> None:
     """Copy NumPy weights into the Keras weight layers (accumulator table without padding row).
 
-    :param parts: The accumulator and the output layers.
+    :param parts: The accumulator and the output layer.
     :param layers: ``(weights, bias)`` per layer, same order.
     """
-    (accumulator, *outputs), ((weights, bias), *output_layers) = parts, layers
+    (accumulator, output), ((weights, bias), (output_weights, output_bias)) = parts, layers
     table = np.vstack([np.zeros((1, weights.shape[1])), weights])
     accumulator.table.assign(table.astype(np.float32))
     accumulator.bias.assign(bias.astype(np.float32))
-    for output, (output_weights, output_bias) in zip(outputs, output_layers, strict=True):
-        output.kernel.assign(output_weights.astype(np.float32))
-        output.bias.assign(output_bias.astype(np.float32))
+    output.kernel.assign(output_weights.astype(np.float32))
+    output.bias.assign(output_bias.astype(np.float32))
 
 
 def _export(parts: Sequence[Any]) -> List[Layer]:
@@ -394,9 +249,11 @@ def _export(parts: Sequence[Any]) -> List[Layer]:
     :param parts: The accumulator and the output layers.
     :return: ``(weights, bias)`` per layer, in float64.
     """
-    accumulator, *outputs = parts
-    layers = [(np.asarray(accumulator.table)[1:], np.asarray(accumulator.bias))]
-    layers += [(np.asarray(output.kernel), np.asarray(output.bias)) for output in outputs]
+    accumulator, output = parts
+    layers = [
+        (np.asarray(accumulator.table)[1:], np.asarray(accumulator.bias)),
+        (np.asarray(output.kernel), np.asarray(output.bias)),
+    ]
     return [(np.asarray(w, dtype=np.float64), np.asarray(b, dtype=np.float64)) for w, b in layers]
 
 
@@ -480,24 +337,19 @@ def fit_stream(
     started = time.perf_counter()
     if len(validation) == 0:
         raise ValueError("validation set is empty; early stopping needs validation rows")
-    features, rep = features_of(model), Representation.from_dict(model.rep)
+    rep = Representation.from_dict(model.rep)
     keras = _training_keras()
-    width = features.max_entries()
+    width = features_of(model).max_entries()
     batch_size = int(cfg["batch_size"])
     network, parts = _keras_network(
-        keras,
-        [w.shape for w, _ in model.layers],
-        width,
-        float(cfg["l2"]),
-        model.families,
-        model.feature_set == "pst_ctx",
+        keras, [w.shape for w, _ in model.layers], width, float(cfg["l2"])
     )
     _assign(parts, model.layers)
     network.compile(
         optimizer=keras.optimizers.Adam(learning_rate=float(cfg["lr"])),
         loss=keras.losses.BinaryCrossentropy(from_logits=True),
     )
-    val_index, val_value, val_y = _padded(encode_frame(features, rep, validation), width)
+    val_index, val_value, val_y = _padded(encode_frame(rep, validation), width)
     resume, initial_best = None, model.layers
     if checkpoint is not None and Path(checkpoint).exists():
         resume, initial_best = _load_checkpoint(Path(checkpoint), network)
@@ -523,7 +375,7 @@ def fit_stream(
         cfg=cfg,
         started=started,
         frames=lambda executor: encoded_frames(
-            features, rep, batches, int(cfg["workers"]), executor, cache_dir
+            rep, batches, int(cfg["workers"]), executor, cache_dir
         ),
         train_batch=train_batch,
         prepare=lambda encoded: _padded(encoded, width),

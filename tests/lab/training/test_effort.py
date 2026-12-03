@@ -9,7 +9,7 @@ import pytest
 from chess_lab.datasets.raw_shards import shard_path, write_shard
 from chess_lab.datasets.sidecar import build_sidecar, count_rows, load_sample
 from chess_lab.datasets.split import TRAIN, VALIDATION, assign_split
-from chess_lab.models.definitions import NnW64BothModel
+from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.target import Representation
 from chess_lab.training import effort
 from chess_lab.training.effort import (
@@ -126,7 +126,7 @@ def test_search_keeps_the_trial_with_the_lowest_validation_loss(monkeypatch):
 
     monkeypatch.setattr(effort, "fit", fake_fit)
     plan = {"positions": 1000, "max_epochs": 1, "patience": 2, "trials": 3, "batch_size": 4096}
-    best = search(NnW64BothModel, Representation(), Path("."), Path("."), None, plan,
+    best = search(NeuralEvalModel, Representation(), Path("."), Path("."), None, plan,
                   log=lambda line: None)  # fmt: skip
     assert len(calls) == 4  # the defaults and three random candidates
     assert (calls[0]["l2"], calls[0]["lr"]) == (1e-6, 0.01)
@@ -138,7 +138,7 @@ def test_search_keeps_the_defaults_when_the_only_draw_is_worse(monkeypatch):
     losses = iter([0.3, 0.8])
     monkeypatch.setattr(effort, "fit", lambda *a, **k: (None, {"val_losses": [next(losses)]}))
     plan = {"positions": 1000, "max_epochs": 1, "patience": 2, "trials": 1, "batch_size": 4096}
-    best = search(NnW64BothModel, Representation(), Path("."), Path("."), None, plan,
+    best = search(NeuralEvalModel, Representation(), Path("."), Path("."), None, plan,
                   log=lambda line: None)  # fmt: skip
     assert best == {"l2": 1e-6, "lr": 0.01}
 
@@ -164,7 +164,7 @@ def test_trial_path_reads_only_the_train_split(tmp_path, monkeypatch):
     monkeypatch.setattr(effort, "iter_batches", recording_iter_batches)
     monkeypatch.setattr(effort, "fit_stream", reading_fit_stream)
     lines = []
-    search(NnW64BothModel, Representation(), raw, side, validation, plan, log=lines.append)
+    search(NeuralEvalModel, Representation(), raw, side, validation, plan, log=lines.append)
     assert splits and set(splits) == {TRAIN}
     assert len(lines) == 2 and lines[1].startswith("trial 2/2")
 

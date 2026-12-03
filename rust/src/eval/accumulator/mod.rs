@@ -7,11 +7,9 @@ mod logit;
 
 pub use logit::EVAL_LIMIT;
 
-use shakmaty::{Board, Chess, Color, Move, Position, Role};
+use shakmaty::{Board, Chess, Color, Move, Position};
 
-use super::features::{
-    entry_edits, input_index, king_bucket_at, piece_offset, view_rows, Families,
-};
+use super::features::input_index;
 use super::net::Net;
 use changes::changes;
 
@@ -55,13 +53,11 @@ const STACK_PLIES: usize = 128;
 pub struct NetState<'a> {
     net: &'a Net,
     width: usize,
-    /// The input families of a `pst_ctx` network (none for `pst_threats`), which `apply` follows.
-    families: Families,
     /// One frame of `2 * width` sums per ply, the white mover's accumulator first.
     stack: Vec<f32>,
     /// Frame of the current position.
     top: usize,
-    /// The mover's accumulator with the dense inputs added, for an evaluation that has them.
+    /// The mover's accumulator with the dense inputs added.
     with_dense: Vec<f32>,
 }
 
@@ -72,7 +68,6 @@ impl<'a> NetState<'a> {
         let mut state = NetState {
             net,
             width,
-            families: net.features().families(),
             stack: vec![0.0; 2 * width * STACK_PLIES],
             top: 0,
             with_dense: vec![0.0; width],
@@ -89,13 +84,14 @@ impl<'a> NetState<'a> {
         &mut self.stack[start..start + self.width]
     }
 
-    /// Rebuild the accumulator of `mover` from the bias and every row `board` reads.
+    /// Build the accumulator of `mover` from the bias and the row of every piece of `board`.
     fn refresh(&mut self, mover: Color, board: &Board) {
         let net = self.net;
         self.acc(mover).copy_from_slice(net.first_bias());
-        view_rows(self.families, board, mover, |row| {
-            add_row(self.acc(mover), net.first_row(row), 1.0)
-        });
+        for (square, piece) in board.clone() {
+            let row = input_index(mover, piece.color, piece.role, square);
+            add_row(self.acc(mover), net.first_row(row), 1.0);
+        }
     }
 
     /// Step up one frame, copying the current one into it.
@@ -111,46 +107,16 @@ impl<'a> NetState<'a> {
 }
 
 impl NetState<'_> {
-    /// The side to move in `pos` (the position before the move) plays `m`. Each view adds the
-    /// rows of the pieces that change and, with the families of `pst_ctx`, of the material and
-    /// pawn-file entries whose count changes; a view whose own king changes bucket is rebuilt from
-    /// the board after the move instead (all its piece rows move).
+    /// The side to move in `pos` (the position before the move) plays `m`: each view adds the
+    /// rows of the pieces that change.
     pub fn apply(&mut self, pos: &Chess, m: &Move) {
         let (pieces, count) = changes(pos.turn(), m);
-        let pieces = &pieces[..count];
-        let families = self.families;
-        let mover = pos.turn();
-        let board = pos.board();
         self.push();
-        let mut rebuilt = false;
-        if families.king_buckets {
-            let king = |put| pieces.iter().find(|p| p.0.role == Role::King && p.2 == put);
-            if let (Some(&(_, from, _)), Some(&(_, to, _))) = (king(false), king(true)) {
-                if king_bucket_at(from, mover) != king_bucket_at(to, mover) {
-                    let mut after = pos.clone();
-                    after.play_unchecked(*m);
-                    self.refresh(mover, after.board());
-                    rebuilt = true;
-                }
-            }
-        }
-        let (edits, edit_count) = entry_edits(families, board, pieces);
         let net = self.net;
         for view in [Color::White, Color::Black] {
-            if rebuilt && view == mover {
-                continue;
-            }
-            let offset = piece_offset(families, board, view);
-            for &(piece, square, put) in pieces {
-                let row = offset + input_index(view, piece.color, piece.role, square);
+            for &(piece, square, put) in &pieces[..count] {
+                let row = input_index(view, piece.color, piece.role, square);
                 add_row(self.acc(view), net.first_row(row), sign(put));
-            }
-            for edit in &edits[..edit_count] {
-                add_row(
-                    self.acc(view),
-                    net.first_row(edit.row(families, view)),
-                    edit.sign,
-                );
             }
         }
     }
@@ -170,8 +136,7 @@ impl NetState<'_> {
 mod tests {
     use super::*;
     use crate::board::{legal_moves, position_from_fen};
-    use crate::eval::net::dummy::{heads_net, net};
-    use crate::eval::FeatureSet;
+    use crate::eval::net::dummy::net;
 
     /// The incremental and the full sums add the same `f32` terms in another order.
     const TOLERANCE: f32 = 1e-4;
@@ -231,34 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn incremental_equals_full_threats() {
-        check_net(&net(FeatureSet::PstThreats));
-    }
-
-    #[test]
-    fn incremental_equals_full_with_a_head_per_bucket() {
-        check_net(&heads_net(FeatureSet::PstThreats));
-    }
-
-    /// Every combination of the families, alone and together.
-    fn ctx_nets() -> Vec<Net> {
-        let mut nets = Vec::new();
-        for bits in 0..8u8 {
-            let families = Families {
-                material: bits & 1 != 0,
-                pawn_files: bits & 2 != 0,
-                king_buckets: bits & 4 != 0,
-            };
-            let features = FeatureSet::PstCtx(families);
-            nets.push(net(features));
-        }
-        nets
-    }
-
-    #[test]
-    fn incremental_equals_full_ctx() {
-        for net in ctx_nets() {
-            check_net(&net);
-        }
+    fn incremental_equals_full() {
+        check_net(&net());
     }
 }

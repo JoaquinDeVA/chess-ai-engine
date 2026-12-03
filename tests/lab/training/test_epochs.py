@@ -14,7 +14,7 @@ from chess_lab.training import epochs
 from tests.conftest import random_positions
 from tests.lab.models.positions import frame
 
-FEATURES = FEATURE_SETS["pst_slotted"]
+FEATURES = FEATURE_SETS["pst_threats"]
 
 
 def _batches():
@@ -24,9 +24,7 @@ def _batches():
 
 def _encoded(batches, workers=1, cache_dir=None):
     with epochs._featurization_pool(workers) as executor:
-        return list(
-            epochs.encoded_frames(FEATURES, Representation(), batches, workers, executor, cache_dir)
-        )
+        return list(epochs.encoded_frames(Representation(), batches, workers, executor, cache_dir))
 
 
 def _same(a, b):
@@ -35,11 +33,11 @@ def _same(a, b):
 
 def test_encode_frame_gives_one_target_per_row_and_sorted_rows():
     rows, cols, values, targets = epochs.encode_frame(
-        FEATURES, Representation(), frame(random_positions(10, seed=3))
+        Representation(), frame(random_positions(10, seed=3))
     )
     assert len(targets) == 10
     assert np.all(np.diff(rows) >= 0) and rows.max() == 9
-    assert cols.max() < FEATURES.size() and np.all(values == 1.0)
+    assert cols.max() < FEATURES.size() and np.all(values[cols < 768] == 1.0)
 
 
 def test_the_cache_gives_the_same_frames_and_a_second_run_does_not_encode(tmp_path, monkeypatch):

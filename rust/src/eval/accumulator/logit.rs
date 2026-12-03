@@ -6,6 +6,7 @@
 use shakmaty::{Chess, Color, Position};
 
 use super::{slot, NetState};
+use crate::eval::features::dense_inputs;
 
 /// Distance of the lowest and highest expected score from 0 and 1, to stay clear of the terminal
 /// values 0 and 1.
@@ -65,11 +66,8 @@ impl NetState<'_> {
         let own = &self.stack[own..own + width];
         let rival = &self.stack[rival..rival + width];
         let pieces = pos.board().occupied().count();
-        let Some(dense) = net.features().dense_inputs(pos) else {
-            return net.output(own, rival, pieces);
-        };
         self.with_dense.copy_from_slice(own);
-        for (row, value) in dense {
+        for (row, value) in dense_inputs(pos) {
             if value == 0.0 {
                 continue;
             }

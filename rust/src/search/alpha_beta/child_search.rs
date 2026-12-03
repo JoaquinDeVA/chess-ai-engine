@@ -20,12 +20,7 @@ impl Search<'_> {
         late_quiet: Option<bool>,
     ) -> i32 {
         let ply = context.ply;
-        let maximizing = context.maximizing;
-        let (low, high) = if maximizing {
-            (alpha, alpha + NULL_WINDOW_WIDTH)
-        } else {
-            (beta - NULL_WINDOW_WIDTH, beta)
-        };
+        let null_window = (alpha, alpha + NULL_WINDOW_WIDTH);
         let has_full_window = beta - alpha > NULL_WINDOW_WIDTH;
         if index > 0 && depth_remaining >= 2 {
             // A late quiet move that gives no check is searched shallower first; if even so it
@@ -37,23 +32,23 @@ impl Search<'_> {
                 _ => 0,
             };
             if reduction_plies > 0 {
-                let (shallow, _) = self.node(
-                    low,
-                    high,
-                    depth_remaining - 1 - reduction_plies,
-                    ply + 1,
-                    true,
-                );
-                if (shallow <= alpha && maximizing) || (shallow >= beta && !maximizing) {
+                let shallow =
+                    self.child_value(null_window, depth_remaining - 1 - reduction_plies, ply + 1);
+                if shallow <= alpha {
                     return shallow;
                 }
             }
-            let (scout, _) = self.node(low, high, depth_remaining - 1, ply + 1, true);
+            let scout = self.child_value(null_window, depth_remaining - 1, ply + 1);
             if scout > alpha && scout < beta && !self.truncated && has_full_window {
-                return self.node(alpha, beta, depth_remaining - 1, ply + 1, true).0;
+                return self.child_value((alpha, beta), depth_remaining - 1, ply + 1);
             }
             return scout;
         }
-        self.node(alpha, beta, depth_remaining - 1, ply + 1, true).0
+        self.child_value((alpha, beta), depth_remaining - 1, ply + 1)
+    }
+
+    /// Value of the child just played for the side that played it, inside that side's window.
+    fn child_value(&mut self, (alpha, beta): (i32, i32), depth_remaining: i32, ply: i32) -> i32 {
+        -self.node(-beta, -alpha, depth_remaining, ply, true).0
     }
 }

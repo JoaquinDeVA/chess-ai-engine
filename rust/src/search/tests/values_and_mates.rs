@@ -106,7 +106,6 @@ fn see_keeps_the_obvious_capture() {
 }
 
 #[test]
-#[ignore = "the table stores values of the root player: fixed by negamax"]
 fn a_table_filled_by_a_search_of_one_colour_serves_the_other() {
     // White is a queen up. Black searches first, then White searches the position after Black's
     // move with the same table.

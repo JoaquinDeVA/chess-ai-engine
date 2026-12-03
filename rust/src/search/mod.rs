@@ -1,6 +1,6 @@
 //! Alpha-beta search with iterative deepening.
 //!
-//! The values are integer scores of the root player: the evaluation of the network in centipawns
+//! The values are integer scores of the side to move: the evaluation of the network in centipawns
 //! of the logistic scale, within `±EVAL_LIMIT`, and a mate `n` plies away as `±(MATE - n)`, so
 //! that quicker wins and slower losses are preferred; a draw is 0. The search keeps a lock-free
 //! transposition table, killers and history between iterations and between the moves of a game, and

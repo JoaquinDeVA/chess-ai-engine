@@ -33,15 +33,10 @@ fn sigmoid(z: f64) -> f64 {
 }
 
 impl NetState<'_> {
-    /// Score of `player` in `pos`, the position the state is following: the logit of the side to
-    /// move in centipawns, clipped to `±EVAL_LIMIT`.
-    pub fn score(&mut self, pos: &Chess, player: Color) -> i32 {
-        let score = centipawns(self.logit(pos));
-        if pos.turn() == player {
-            score
-        } else {
-            -score
-        }
+    /// Score of the side to move in `pos`, the position the state is following: its logit in
+    /// centipawns, clipped to `±EVAL_LIMIT`.
+    pub fn score(&mut self, pos: &Chess) -> i32 {
+        centipawns(self.logit(pos))
     }
 
     /// Expected score of `player` in `pos`, in `[0.01, 0.99]`.

@@ -25,6 +25,7 @@ pub enum Bound {
 /// One entry of the table.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
+    /// Value for the side to move of the position.
     pub value: i32,
     /// Identity of the best move (see `board::move_id`), if any.
     pub best: Option<u32>,

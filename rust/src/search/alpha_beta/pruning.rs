@@ -39,9 +39,7 @@ impl Search<'_> {
         {
             let value = self.cached_static_value(static_cache);
             let margin = RFP_MARGIN_PER_PLY * depth_remaining;
-            if (context.maximizing && value - beta >= margin)
-                || (!context.maximizing && alpha - value >= margin)
-            {
+            if value - beta >= margin {
                 return Some(value);
             }
         }
@@ -56,7 +54,7 @@ impl Search<'_> {
         &mut self,
         context: &NodeContext,
         depth_remaining: i32,
-        (alpha, beta): (i32, i32),
+        beta: i32,
         allow_null: bool,
         static_cache: &mut Option<i32>,
     ) -> Option<NodeResult> {
@@ -69,34 +67,22 @@ impl Search<'_> {
             return None;
         }
         let value = self.cached_static_value(static_cache);
-        let margin = if context.maximizing {
-            value - beta
-        } else {
-            alpha - value
-        };
-        if margin < 0 {
+        if value < beta {
             return None;
         }
         // If passing the turn already cuts, playing a move will too: prune.
         let reduction = null_move_reduction(depth_remaining);
-        let (low, high) = if context.maximizing {
-            (beta - NULL_WINDOW_WIDTH, beta)
-        } else {
-            (alpha, alpha + NULL_WINDOW_WIDTH)
-        };
         self.apply_null();
-        let (value, _) = self.node(
-            low,
-            high,
+        let (reply, _) = self.node(
+            -beta,
+            -beta + NULL_WINDOW_WIDTH,
             depth_remaining - 1 - reduction,
             context.ply + 1,
             false,
         );
         self.undo();
-        if !self.truncated
-            && ((context.maximizing && value >= beta) || (!context.maximizing && value <= alpha))
-        {
-            return Some((if context.maximizing { beta } else { alpha }, None));
+        if !self.truncated && -reply >= beta {
+            return Some((beta, None));
         }
         None
     }
@@ -121,19 +107,13 @@ impl Search<'_> {
     /// window that a move cannot bring it back, and the move gives no check.
     pub(super) fn is_futile(
         &self,
-        context: &NodeContext,
         m: &Move,
         static_value: i32,
         depth_remaining: i32,
-        (alpha, beta): (i32, i32),
+        alpha: i32,
     ) -> bool {
         let margin = FUTILITY_MARGIN_PER_PLY * depth_remaining;
-        let hopeless = if context.maximizing {
-            alpha - static_value >= margin
-        } else {
-            static_value - beta >= margin
-        };
-        if !hopeless {
+        if alpha - static_value < margin {
             return false;
         }
         // A move that gives check is never skipped.

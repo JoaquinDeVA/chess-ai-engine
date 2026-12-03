@@ -1,5 +1,8 @@
 //! Alpha-beta search of a position to a fixed depth.
 //!
+//! The search is a negamax: every value and window is that of the side to move at the node, so a
+//! parent searches a child inside `(-beta, -alpha)` and negates what it returns.
+//!
 //! `Search` holds the state of one search; the stages of a node live in one file each:
 //! `node.rs` (the order of the stages), `table_access.rs`, `budget.rs`, `move_list.rs`,
 //! `pruning.rs` and `reductions.rs` (the techniques), `move_loop.rs` and `child_search.rs`
@@ -36,8 +39,6 @@ struct NodeContext {
     ply: i32,
     in_check: bool,
     mover: Color,
-    /// Whether the mover is the root player (the value is then to be maximized).
-    maximizing: bool,
     /// Piece-and-target of the move that led here (`None` at the root and after a pass).
     previous_piece_to: Option<usize>,
 }
@@ -47,7 +48,6 @@ struct Search<'a> {
     memory: &'a mut Memory,
     options: &'a Options,
     control: &'a Control<'a>,
-    root_player: Color,
     max_depth: i32,
     nodes: u64,
     truncated: bool,
@@ -62,18 +62,19 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// Value of a finished game for the root player: a mate counts the plies to it, so that
+    /// Value of a finished game for the side to move: a mate counts the plies to it, so that
     /// quicker wins and slower losses are preferred.
     fn terminal_value(&self, winner: Option<Color>, ply: i32) -> i32 {
         match winner {
-            Some(color) if color == self.root_player => MATE - ply,
+            Some(color) if color == self.state.turn() => MATE - ply,
             Some(_) => ply - MATE,
             None => 0,
         }
     }
 
+    /// Static value of the position for the side to move.
     fn static_value(&mut self) -> i32 {
-        self.net_state.score(self.state.pos(), self.root_player)
+        self.net_state.score(self.state.pos())
     }
 
     /// The static value of the node, evaluated once for all the techniques that ask for it.
@@ -132,14 +133,12 @@ pub fn alpha_beta(
     max_depth: i32,
     control: &Control,
 ) -> SearchResult {
-    let root_player = state.turn();
     let root = state.pos().clone();
     let mut search = Search {
         state,
         memory,
         options,
         control,
-        root_player,
         max_depth,
         nodes: 0,
         truncated: false,

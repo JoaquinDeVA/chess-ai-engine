@@ -3,7 +3,8 @@
 import chess
 import chess.engine
 
-from chess_lab.datasets.build_move_ranking import eligible, label_position
+from chess_lab.datasets.build_move_ranking import eligible
+from chess_lab.datasets.stockfish import label_position
 
 MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1"
 

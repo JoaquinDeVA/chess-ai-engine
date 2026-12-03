@@ -4,6 +4,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from typing import Callable, Iterator, Optional, TypeVar
 
+import chess
 import chess.engine
 
 T = TypeVar("T")
@@ -44,6 +45,26 @@ def cp_mate(score: chess.engine.Score) -> tuple[float, float]:
     if mate is not None:
         return float("nan"), float(mate)
     return float(score.score()), float("nan")
+
+
+def label_position(
+    engine: chess.engine.SimpleEngine, fen: str, depth: int
+) -> list[tuple[str, float, float]]:
+    """Stockfish score of every legal move of a position.
+
+    :param engine: Open UCI engine.
+    :param fen: Position to analyse.
+    :param depth: Fixed search depth.
+    :return: One ``(move, cp, mate)`` per legal move, from the mover's point of view; ``cp`` is NaN on
+        a mate score and ``mate`` is NaN otherwise (positive when the mover mates).
+    """
+    board = chess.Board(fen)
+    count = board.legal_moves.count()
+    infos = engine.analyse(board, chess.engine.Limit(depth=depth), multipv=count)
+    rows = []
+    for info in infos:
+        rows.append((info["pv"][0].uci(), *cp_mate(info["score"].pov(board.turn))))
+    return rows
 
 
 def _label_chunk(args: tuple[str, int, list[str], Callable]) -> list[tuple[str, object]]:

@@ -18,8 +18,6 @@ from chess_lab.defaults import SPLIT_SEED
 #: Slope of the Lichess win-probability curve (``1 / (1 + exp(-k * cp))``).
 LICHESS_K = 0.00368208
 
-_SCALES = ("winprob",)
-_SCORE_EPS = 1e-6
 #: Salt of the hash that picks the mates kept by :func:`keep_mate_rows`.
 _MATE_SALT = "mate-keep"
 
@@ -63,7 +61,7 @@ class Representation:
     mate_keep: float = DEFAULT_MATE_KEEP
 
     def __post_init__(self) -> None:
-        if self.scale not in _SCALES:
+        if self.scale != "winprob":
             raise ValueError(f"unknown scale: {self.scale!r}")
         validate_mate_keep(self.mate_keep)
 

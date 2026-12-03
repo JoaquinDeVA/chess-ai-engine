@@ -203,7 +203,7 @@ def load_sample(
     :param seed: Seed of the sample; the same seed gives the same rows.
     :param quiet_only: Sample only quiet positions.
     :param mate_keep: Share of the mate positions that are eligible (see
-        :func:`~.representation.keep_mate_rows`); ``n`` counts the rows after this filter.
+        :func:`~chess_lab.models.target.keep_mate_rows`); ``n`` counts the rows after this filter.
     :return: DataFrame with columns :data:`SAMPLE_COLUMNS`.
     :raises ValueError: If a sidecar is missing or misaligned with its shard, or ``mate_keep``
         is outside ``(0, 1]``.
@@ -291,7 +291,6 @@ def iter_batches(
         yield buffer.iloc[:remaining].reset_index(drop=True)
 
 
-#: Rows of the test sample that the accuracy and the move ranking are measured on.
 def data_fingerprint(raw_dir: Path, sidecar_dir: Path) -> dict[str, int | str]:
     """Identity of the data a model is trained on: the shards and their sidecars.
 
@@ -308,6 +307,7 @@ def data_fingerprint(raw_dir: Path, sidecar_dir: Path) -> dict[str, int | str]:
     return {"shards": len(shards), "sha12": digest.hexdigest()[:12]}
 
 
+#: Rows of the test sample that the accuracy and the move ranking are measured on.
 TEST_SAMPLE_ROWS = 200_000
 
 

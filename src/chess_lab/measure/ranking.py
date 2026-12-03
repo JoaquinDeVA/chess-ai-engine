@@ -12,11 +12,16 @@ compared with Stockfish's scores of the same moves:
 Positions are split by the quiet flag of the sidecar, as in :mod:`~chess_lab.measure.judge`.
 """
 
+import argparse
+from pathlib import Path
+
 import chess
+import chess.engine
 import numpy as np
 import pandas as pd
 
-from chess_lab.datasets.stockfish import open_engine
+from chess_lab.datasets.stockfish import label_position, open_engine
+from chess_lab.defaults import MOVE_RANKING_TABLE
 from chess_lab.measure.judge import by_quiet, move_scores
 from chess_lab.models.target import Representation, white_score
 
@@ -87,17 +92,12 @@ def judge_scorer(scorer, table: pd.DataFrame) -> dict:
 
 def main() -> int:
     """Judge Stockfish at a low depth as a reference on the move-ranking test set."""
-    import argparse
-    from pathlib import Path
-
-    import chess.engine
-
-    from chess_lab.datasets.build_move_ranking import OUT, label_position
-
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("--engine", required=True, help="path of Stockfish")
     parser.add_argument("--depth", type=int, default=1, help="search depth of the reference")
-    parser.add_argument("--ranking", type=Path, default=OUT, help="move-ranking test set")
+    parser.add_argument(
+        "--ranking", type=Path, default=MOVE_RANKING_TABLE, help="move-ranking test set"
+    )
     args = parser.parse_args()
     table = pd.read_parquet(args.ranking)
     with open_engine(args.engine) as engine:

@@ -18,9 +18,9 @@ from pathlib import Path
 import numpy as np
 
 from chess_engine.paths import ROOT
-from chess_lab.datasets.check_split_leakage import has_train_child, load_index
 from chess_lab.datasets.sidecar import load_sample
 from chess_lab.datasets.split import TEST
+from chess_lab.datasets.split_index import has_train_child, load_index
 from chess_lab.defaults import RAW_DIR, SAMPLE_SEED, SIDECAR_DIR
 from chess_lab.measure.judge import judge
 from chess_lab.models.definitions import load_evaluator

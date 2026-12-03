@@ -14,6 +14,8 @@ SPLIT_SEED = 42
 #: Raw Lichess shards and their sidecars, absolute so that any working directory finds them.
 RAW_DIR = ROOT / "data" / "LichessPositions" / "raw"
 SIDECAR_DIR = ROOT / "data" / "LichessPositions" / "sidecar"
+#: Move-ranking test set: written by ``datasets.build_move_ranking``, read by ``measure``.
+MOVE_RANKING_TABLE = ROOT / "data" / "LichessPositions" / "move_ranking" / "test.parquet"
 #: Cache of encoded training batches, absolute like the rest.
 CACHE_ROOT = ROOT / "data" / "cache"
 

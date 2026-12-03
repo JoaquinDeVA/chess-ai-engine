@@ -12,29 +12,20 @@ impl Search<'_> {
     pub(super) fn quiescence(
         &mut self,
         mut alpha: i32,
-        mut beta: i32,
+        beta: i32,
         plies_left: u32,
         ply: i32,
         moves: &MoveList,
     ) -> i32 {
         let in_check = self.state.pos().is_check();
-        let maximizing = self.state.turn() == self.root_player;
         let mut best_value = if in_check {
-            if maximizing {
-                -INFINITE
-            } else {
-                INFINITE
-            }
+            -INFINITE
         } else {
             let value = self.static_value();
             if plies_left == 0 {
                 return value;
             }
-            if maximizing {
-                alpha = alpha.max(value);
-            } else {
-                beta = beta.min(value);
-            }
+            alpha = alpha.max(value);
             if alpha >= beta {
                 return value;
             }
@@ -55,24 +46,19 @@ impl Search<'_> {
             self.nodes += 1;
             self.memory.diagnostics.quiescence_node();
             let child_moves = legal_moves(self.state.pos());
-            let value = match self.state.outcome(&child_moves) {
+            let value = -match self.state.outcome(&child_moves) {
                 Some(winner) => self.terminal_value(winner, ply + 1),
                 None => self.quiescence(
-                    alpha,
-                    beta,
+                    -beta,
+                    -alpha,
                     plies_left.saturating_sub(1),
                     ply + 1,
                     &child_moves,
                 ),
             };
             self.undo();
-            if maximizing {
-                best_value = best_value.max(value);
-                alpha = alpha.max(best_value);
-            } else {
-                best_value = best_value.min(value);
-                beta = beta.min(best_value);
-            }
+            best_value = best_value.max(value);
+            alpha = alpha.max(best_value);
             if alpha >= beta {
                 break;
             }

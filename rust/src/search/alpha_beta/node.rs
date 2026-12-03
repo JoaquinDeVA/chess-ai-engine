@@ -72,7 +72,7 @@ impl Search<'_> {
         if let Some(cut) = self.null_move_cut(
             &context,
             depth_remaining,
-            (alpha, beta),
+            beta,
             allow_null,
             &mut static_cache,
         ) {
@@ -145,7 +145,6 @@ impl Search<'_> {
             ply,
             in_check,
             mover,
-            maximizing: mover == self.root_player,
             previous_piece_to,
         }
     }

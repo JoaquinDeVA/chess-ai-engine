@@ -14,7 +14,7 @@ impl Search<'_> {
         &mut self,
         context: &NodeContext,
         node_moves: NodeMoves,
-        (mut alpha, mut beta): (i32, i32),
+        (mut alpha, beta): (i32, i32),
         depth_remaining: i32,
         table_move: Option<u32>,
         futility_value: Option<i32>,
@@ -25,8 +25,8 @@ impl Search<'_> {
             killer_count,
         } = node_moves;
         let killers = &killer_ids[..killer_count];
-        let (ply, mover, maximizing) = (context.ply, context.mover, context.maximizing);
-        let mut best_value = if maximizing { -INFINITE } else { INFINITE };
+        let (ply, mover) = (context.ply, context.mover);
+        let mut best_value = -INFINITE;
         let mut best_move = None;
         // Quiet moves searched without a cut, to be penalized when a later move cuts.
         let mut failed = MoveList::new();
@@ -41,7 +41,7 @@ impl Search<'_> {
                 .then(|| self.memory.history.score(mover, &m) > 0);
             if index > 0 && !is_noisy(&m) && !killers.contains(&id) {
                 if let Some(value) = futility_value {
-                    if self.is_futile(context, &m, value, depth_remaining, (alpha, beta)) {
+                    if self.is_futile(&m, value, depth_remaining, alpha) {
                         continue;
                     }
                 }
@@ -53,16 +53,10 @@ impl Search<'_> {
             if ply == 0 {
                 self.root_nodes.push((id, self.nodes - nodes_before));
             }
-            if maximizing {
-                if child > best_value {
-                    best_value = child;
-                    best_move = Some(id);
-                    alpha = alpha.max(best_value);
-                }
-            } else if child < best_value {
+            if child > best_value {
                 best_value = child;
                 best_move = Some(id);
-                beta = beta.min(best_value);
+                alpha = alpha.max(best_value);
             }
             if alpha >= beta {
                 self.memory

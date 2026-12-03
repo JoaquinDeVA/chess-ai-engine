@@ -13,38 +13,12 @@ import argparse
 from pathlib import Path
 
 import chess
-import chess.engine
 import pandas as pd
 
-from chess_engine.paths import ROOT
 from chess_lab.atomic import atomic_path
 from chess_lab.datasets.sidecar import load_test_sample
-from chess_lab.datasets.stockfish import cp_mate, label_parallel
-from chess_lab.defaults import RAW_DIR, SIDECAR_DIR
-
-#: Rows of the test sample the positions are drawn from (the same sample as ``measure.evaluate``).
-#: Default output file.
-OUT = ROOT / "data" / "LichessPositions" / "move_ranking" / "test.parquet"
-
-
-def label_position(
-    engine: chess.engine.SimpleEngine, fen: str, depth: int
-) -> list[tuple[str, float, float]]:
-    """Stockfish score of every legal move of a position.
-
-    :param engine: Open UCI engine.
-    :param fen: Position to analyse.
-    :param depth: Fixed search depth.
-    :return: One ``(move, cp, mate)`` per legal move, from the mover's point of view; ``cp`` is NaN on
-        a mate score and ``mate`` is NaN otherwise (positive when the mover mates).
-    """
-    board = chess.Board(fen)
-    count = board.legal_moves.count()
-    infos = engine.analyse(board, chess.engine.Limit(depth=depth), multipv=count)
-    rows = []
-    for info in infos:
-        rows.append((info["pv"][0].uci(), *cp_mate(info["score"].pov(board.turn))))
-    return rows
+from chess_lab.datasets.stockfish import label_parallel, label_position
+from chess_lab.defaults import MOVE_RANKING_TABLE, RAW_DIR, SIDECAR_DIR
 
 
 def eligible(fens: list[str], rows: int) -> list[str]:
@@ -68,7 +42,7 @@ def main() -> None:
     parser.add_argument("--jobs", type=int, default=4, help="engine processes")
     parser.add_argument("--raw", type=Path, default=RAW_DIR)
     parser.add_argument("--sidecar", type=Path, default=SIDECAR_DIR)
-    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--out", type=Path, default=MOVE_RANKING_TABLE)
     args = parser.parse_args()
 
     sample = load_test_sample(args.raw, args.sidecar)

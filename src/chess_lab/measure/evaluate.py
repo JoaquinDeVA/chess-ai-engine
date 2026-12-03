@@ -23,9 +23,8 @@ from typing import Any, Dict, Iterable, List, Optional
 import pandas as pd
 
 from chess_engine import _core
-from chess_lab.datasets.build_move_ranking import OUT as RANKING_TABLE
 from chess_lab.datasets.sidecar import load_test_sample
-from chess_lab.defaults import RAW_DIR, SAMPLE_SEED, SIDECAR_DIR
+from chess_lab.defaults import MOVE_RANKING_TABLE, RAW_DIR, SAMPLE_SEED, SIDECAR_DIR
 from chess_lab.measure.judge import by_quiet, judge, predictions, static_metrics
 from chess_lab.measure.ranking import judge_ranking
 from chess_lab.models.definitions import available_models, load_model
@@ -157,7 +156,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--ranking",
         type=Path,
-        default=RANKING_TABLE,
+        default=MOVE_RANKING_TABLE,
         help="move-ranking test set (build_move_ranking); skipped when the file does not exist",
     )
     parser.add_argument(

@@ -1,5 +1,6 @@
 """Tests of the training pipeline: targets, dataset split, cards, report and the CLIs."""
 
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -198,10 +199,10 @@ class TestCommandLineWithDoubles:
         monkeypatch.setattr(train_cli, "fit", recording_fit)
         assert self.train("--lr", "5e-4") == 0
         config = calls[0][6]
-        assert config["lr"] == 5e-4 and config["l2"] == 1e-3
+        assert config.lr == 5e-4 and config.l2 == 1e-3
         assert self.train("--l2", "2e-5") == 0
         config = calls[1][6]
-        assert config["lr"] == 1e-2 and config["l2"] == 2e-5
+        assert config.lr == 1e-2 and config.l2 == 2e-5
 
     def test_the_recipe_is_the_same_at_every_effort_and_reaches_the_card(
         self, fake_training, capsys
@@ -224,14 +225,22 @@ class TestCommandLineWithDoubles:
 
     def test_a_resumed_fit_counts_the_setup_before_the_cut(self, fake_training, monkeypatch):
         plan = effort_config(40, 1000)
-        config = {**fit_config(plan, 1e-3, 1e-2), "setup_seconds": 2.0, "recipe": self.recipe()}
+        config = {
+            **asdict(fit_config(plan, 1e-3, 1e-2)),
+            "setup_seconds": 2.0,
+            "recipe": self.recipe(),
+        }
         monkeypatch.setattr(train_cli, "checkpoint_config", lambda path: config)
         assert self.train("--checkpoint", "c.npz") == 0
         assert cards.load_card("net_pst_threats_w128_ob8_both@e40")["training"]["seconds"] == 7.0
 
     def test_a_checkpoint_of_another_recipe_is_refused(self, fake_training, monkeypatch, capsys):
         plan = effort_config(40, 1000)
-        config = {**fit_config(plan, 1e-3, 1e-2), "setup_seconds": 2.0, "recipe": self.recipe()}
+        config = {
+            **asdict(fit_config(plan, 1e-3, 1e-2)),
+            "setup_seconds": 2.0,
+            "recipe": self.recipe(),
+        }
         monkeypatch.setattr(train_cli, "checkpoint_config", lambda path: config)
         assert self.train("--checkpoint", "c.npz", "--lr", "5e-4") == 2
         assert "recipe.lr" in capsys.readouterr().out

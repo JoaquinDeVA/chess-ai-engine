@@ -11,6 +11,7 @@ to NumPy arrays, which are what the saved model stores.
 import json
 import math
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -23,8 +24,8 @@ from chess_lab.models.definitions import MAX_OUTPUT_BUCKETS, Layer, NeuralEvalMo
 from chess_lab.models.target import Representation
 
 from .epochs import (
-    DEFAULT_FIT_CONFIG,
     EncodedFrame,
+    FitConfig,
     encode_frame,
     encoded_frames,
     losses,
@@ -309,9 +310,10 @@ def fit_stream(
     model: NeuralEvalModel,
     batches: Iterable[pd.DataFrame],
     validation: pd.DataFrame,
-    config: Dict[str, Any],
+    config: FitConfig,
     cache_dir: Optional[Path] = None,
     checkpoint: Optional[Path] = None,
+    notes: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Train with Keras (Adam, binary cross-entropy against soft targets).
 
@@ -325,31 +327,29 @@ def fit_stream(
     :param model: The network to train; its layers are replaced by the best epoch.
     :param batches: DataFrames with columns ``fen, cp, mate, white_to_move``.
     :param validation: Same columns, used for early stopping; must not be empty.
-    :param config: Keys ``l2``, ``lr``, ``batch_size``, ``max_epochs``, ``patience``,
-        ``workers``; missing keys take :data:`DEFAULT_FIT_CONFIG`.
+    :param config: Fit configuration.
     :param cache_dir: Directory of the encoded frames, or None for no cache.
     :param checkpoint: File where every epoch leaves the state to resume from, or None. If it
         exists, the fit goes on after its last epoch (with the same ``config``); the caller
         deletes it once the model is saved.
+    :param notes: Entries kept next to the configuration, in the checkpoint and the summary.
     :return: Summary with ``epochs``, ``best_epoch``, ``train_losses``, ``val_losses``,
         ``train_rows``, ``seconds`` and the ``config`` used.
     :raises ValueError: If an epoch yields no rows, the validation set is empty, or a
         validation loss is not finite.
     """
-    cfg = {**DEFAULT_FIT_CONFIG, **config}
+    saved_config = {**asdict(config), **(notes or {})}
     started = time.perf_counter()
     if len(validation) == 0:
         raise ValueError("validation set is empty; early stopping needs validation rows")
     rep = Representation.from_dict(model.rep)
     keras = _training_keras()
     width = _core.MAX_ENTRIES
-    batch_size = int(cfg["batch_size"])
-    network, parts = _keras_network(
-        keras, [w.shape for w, _ in model.layers], width, float(cfg["l2"])
-    )
+    batch_size = config.batch_size
+    network, parts = _keras_network(keras, [w.shape for w, _ in model.layers], width, config.l2)
     _assign(parts, model.layers)
     network.compile(
-        optimizer=keras.optimizers.Adam(learning_rate=float(cfg["lr"])),
+        optimizer=keras.optimizers.Adam(learning_rate=config.lr),
         loss=keras.losses.BinaryCrossentropy(from_logits=True),
     )
     val_index, val_value, val_y = _padded(encode_frame(rep, validation), width)
@@ -375,11 +375,9 @@ def fit_stream(
         return float(np.mean(losses(val_z.astype(np.float64), val_y)))
 
     summary, best_layers = run_epochs(
-        cfg=cfg,
+        cfg=config,
         started=started,
-        frames=lambda executor: encoded_frames(
-            rep, batches, int(cfg["workers"]), executor, cache_dir
-        ),
+        frames=lambda executor: encoded_frames(rep, batches, config.workers, executor, cache_dir),
         train_batch=train_batch,
         prepare=lambda encoded: _padded(encoded, width),
         validation_loss=validation_loss,
@@ -390,8 +388,11 @@ def fit_stream(
         resume=resume,
         save=None
         if checkpoint is None
-        else lambda loop, best: _save_checkpoint(Path(checkpoint), network, loop, best),
+        else lambda loop, best: _save_checkpoint(
+            Path(checkpoint), network, {**loop, "config": saved_config}, best
+        ),
     )
     model.layers = best_layers
     del summary["lr_history"]  # not part of this model's summary
+    summary["config"] = saved_config
     return summary

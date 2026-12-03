@@ -8,10 +8,11 @@ import pytest
 
 from chess_lab.datasets.raw_shards import shard_path, write_shard
 from chess_lab.datasets.sidecar import build_sidecar
-from chess_lab.models.definitions import NnThreatsW64BothModel, NnW64BothModel, NnW128BothModel
+from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.target import Representation
 from chess_lab.training import cache
 from chess_lab.training.cache import cache_path, load_frame, save_frame
+from tests.conftest import SmallModel
 
 
 def record(fen):
@@ -41,7 +42,7 @@ def data(tmp_path):
 
 
 def test_cache_path_changes_with_every_input(data):
-    base = {"model_class": NnW64BothModel, "rep": Representation(mate_keep=0.10)}
+    base = {"model_class": SmallModel, "rep": Representation(mate_keep=0.10)}
     args = {"positions": 1000, "seed": 42, "quiet_only": False, "batch_size": 4096}
     args["raw_dir"], args["sidecar_dir"] = data
     reference = cache_path(**base, **args)
@@ -52,28 +53,26 @@ def test_cache_path_changes_with_every_input(data):
     assert cache_path(**base, **{**args, "quiet_only": True}) != reference
     assert cache_path(**base, **{**args, "batch_size": 2048}) != reference
     assert (
-        cache_path(model_class=NnW64BothModel, rep=Representation(mate_keep=0.5), **args)
-        != reference
+        cache_path(model_class=SmallModel, rep=Representation(mate_keep=0.5), **args) != reference
     )
-    assert cache_path(model_class=NnW64BothModel, rep=Representation(k=0.01), **args) != reference
+    assert cache_path(model_class=SmallModel, rep=Representation(k=0.01), **args) != reference
 
 
 def test_cache_path_depends_on_feature_set_not_on_class(data):
     args = {"rep": Representation(), "positions": 1000, "seed": 42, "quiet_only": True}
     args["batch_size"] = 4096
     args["raw_dir"], args["sidecar_dir"] = data
+    slotted = type("Slotted", (SmallModel,), {"feature_set": "pst_slotted"})
 
-    assert cache_path(model_class=NnW128BothModel, **args) == cache_path(
-        model_class=NnW64BothModel, **args
+    assert cache_path(model_class=NeuralEvalModel, **args) == cache_path(
+        model_class=SmallModel, **args
     )
-    assert cache_path(model_class=NnThreatsW64BothModel, **args) != cache_path(
-        model_class=NnW64BothModel, **args
-    )
+    assert cache_path(model_class=slotted, **args) != cache_path(model_class=SmallModel, **args)
 
 
 def test_cache_path_follows_the_data_and_the_split(data, monkeypatch):
     raw, side = data
-    args = {"model_class": NnW64BothModel, "rep": Representation(), "positions": 1000}
+    args = {"model_class": SmallModel, "rep": Representation(), "positions": 1000}
     args |= {"seed": 42, "quiet_only": False, "batch_size": 4096}
     reference = cache_path(raw_dir=raw, sidecar_dir=side, **args)
 
@@ -90,7 +89,7 @@ def test_cache_path_follows_the_data_and_the_split(data, monkeypatch):
 
 def test_cache_path_changes_when_a_shard_is_rewritten(data):
     raw, side = data
-    args = {"model_class": NnW64BothModel, "rep": Representation(), "positions": 1000}
+    args = {"model_class": SmallModel, "rep": Representation(), "positions": 1000}
     args |= {"seed": 42, "quiet_only": False, "batch_size": 4096}
     reference = cache_path(raw_dir=raw, sidecar_dir=side, **args)
     make_shard(raw, side, 0, 5)  # same name, other rows

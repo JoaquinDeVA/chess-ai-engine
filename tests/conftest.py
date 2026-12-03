@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from chess_lab.measure import report
-from chess_lab.models.definitions import NeuralEvalModel, NnW64BothModel, get_model_class
+from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.store import cards
 from chess_lab.models.target import Representation
 
@@ -93,12 +93,7 @@ MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1"  # 1.Ra8#
 
 
 #: Trained model files (data/models/) that no test may overwrite.
-PROTECTED_ARTIFACTS = (
-    "net_pst_w64_both@e30.npz",
-    "net_pst_threats_w64_both@e30.npz",
-    "net_pst_threats_w64_both@e100.npz",
-    "net_pst_threats_w128_ob8_both@e100-lr1e-3.npz",
-)
+PROTECTED_ARTIFACTS = ("net_pst_threats_w128_ob8_both@e100-lr1e-3.npz",)
 _PROTECTED_HASHES: dict = {}
 
 
@@ -145,6 +140,13 @@ ACCURACY = {
 }
 
 
+class SmallModel(NeuralEvalModel):
+    """The model with a narrow accumulator and one output, for tests that do not need its size."""
+
+    width = 64
+    output_buckets = 1
+
+
 def untrained_model(model_class: type, rep: Representation | None = None) -> NeuralEvalModel:
     """A model with random He-normal layers and zero biases, built without the training package."""
     rng = np.random.default_rng(0)
@@ -156,7 +158,7 @@ def untrained_model(model_class: type, rep: Representation | None = None) -> Neu
 
 
 def random_net(
-    seed: int = 0, rep: Representation | None = None, model_class: type = NnW64BothModel
+    seed: int = 0, rep: Representation | None = None, model_class: type = SmallModel
 ) -> NeuralEvalModel:
     """A network with random layers, so that scores are not trivially 0.5."""
     model = untrained_model(model_class, rep or Representation())
@@ -166,6 +168,3 @@ def random_net(
         for weights, bias in model.layers
     ]
     return model
-
-
-CTX_MODELS = [get_model_class(f"net_ctx_{letters}_w128_both") for letters in ("m", "p", "k", "mpk")]

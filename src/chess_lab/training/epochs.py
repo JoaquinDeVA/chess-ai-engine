@@ -22,7 +22,6 @@ import numpy as np
 import pandas as pd
 
 from chess_engine import _core
-from chess_lab.models.features import SlottedPstFeatures
 from chess_lab.models.target import Representation, target
 
 from .cache import EncodedFrame, load_frame, save_frame
@@ -45,7 +44,6 @@ _PREFETCH_DEPTH = 3
 
 
 def encoded_frames(
-    features: SlottedPstFeatures,
     rep: Representation,
     batches: Iterable[pd.DataFrame],
     workers: int,
@@ -57,7 +55,6 @@ def encoded_frames(
     At most ``2 * workers`` frames are in flight, so memory stays bounded. With a cache, a
     frame already stored is read instead of encoded, and a new one is stored once encoded.
 
-    :param features: Feature set.
     :param rep: Representation of the target.
     :param batches: The frames of one epoch.
     :param workers: Number of workers (``1`` means no pool).
@@ -67,7 +64,7 @@ def encoded_frames(
     """
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
-    encode = functools.partial(encode_frame, features, rep)
+    encode = functools.partial(encode_frame, rep)
     window = 2 * workers
     pending: deque = deque()  # (index, future)
     for index, frame in enumerate(batches):
@@ -266,20 +263,17 @@ def _resolve(item: Tuple[int, Any], cache_dir: Optional[Path]) -> EncodedFrame:
     return encoded
 
 
-def encode_frame(
-    features: SlottedPstFeatures, rep: Representation, frame: pd.DataFrame
-) -> EncodedFrame:
+def encode_frame(rep: Representation, frame: pd.DataFrame) -> EncodedFrame:
     """Sparse features of the rows of a frame, with their soft targets.
 
     The features come from the core (``_core.encode_many``); ``features.py`` is its reference.
     Module-level so that featurization workers can run it.
 
-    :param features: Feature set.
     :param rep: Representation; its scale sets the targets.
     :param frame: Rows with ``fen, cp, mate, white_to_move``.
     :return: ``(rows, cols, values, targets)``; ``rows`` is sorted and indexes ``targets``.
     """
-    rows, cols, vals = _core.encode_many(frame["fen"].tolist(), features.name)
+    rows, cols, vals = _core.encode_many(frame["fen"].tolist())
     y = target(
         np.asarray(frame["cp"], dtype=np.float64),
         np.asarray(frame["mate"], dtype=np.float64),

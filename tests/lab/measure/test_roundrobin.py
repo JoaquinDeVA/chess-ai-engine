@@ -133,3 +133,32 @@ def test_a_job_closed_while_it_plays_stays_stopped(script, tmp_path, monkeypatch
     runner.turn({"name": "x", "uci": "bin/ab12/uci", "elo0": 0, "elo1": 5})
     state = runner.state("x")
     assert state["status"] == "stopped" and state["reason"] == "no gain"
+
+
+def test_a_changed_job_does_not_resume_the_saved_match(script, tmp_path, monkeypatch):
+    runner = script.Queue(tmp_path / "queue.json", tmp_path, chunk=1, concurrency=1)
+    job = {"name": "x", "uci": "bin/ab12/uci", "elo0": 0, "elo1": 5}
+    directory = tmp_path / "results" / "x"
+    directory.mkdir(parents=True)
+    assert script.saved_config(job, directory) is None
+    (directory / "config.json").write_text('{"rounds": 1}')
+    assert script.saved_config({**job, "max_rounds": 9}, directory) == {"rounds": 1}
+    monkeypatch.setattr(script.subprocess, "Popen", lambda *a, **k: pytest.fail("played"))
+    runner.turn({**job, "uci": "bin/cd34/uci"})
+    assert runner.state("x")["status"] == "error"
+
+
+@pytest.mark.parametrize(
+    "files",
+    [{"config.json": "{}"}, {"job.json": "{}", "config.json": '{"rounds": '}],
+    ids=["no job.json", "truncated config"],
+)
+def test_a_match_that_cannot_be_resumed_is_an_error(script, tmp_path, monkeypatch, files):
+    runner = script.Queue(tmp_path / "queue.json", tmp_path, chunk=1, concurrency=1)
+    directory = tmp_path / "results" / "x"
+    directory.mkdir(parents=True)
+    for name, text in files.items():
+        (directory / name).write_text(text)
+    monkeypatch.setattr(script.subprocess, "Popen", lambda *a, **k: pytest.fail("played"))
+    runner.turn({"name": "x"})
+    assert runner.state("x")["status"] == "error"

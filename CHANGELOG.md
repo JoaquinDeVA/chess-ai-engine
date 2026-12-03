@@ -21,6 +21,7 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-03 | `8987aa5` | fix | UCI engine: the end of the input or a new order stops a search that would not end by itself (`go infinite`, pondering without `ponderhit`) instead of waiting for it; a pondering search keeps the moves of the endgame tables | not measurable (protocol behaviour; `rust/tests/uci.rs`) | — | — |
 | 2026-12-03 | `91e98e6` | fix | `roundrobin.py` gives no turn to a match closed as `stopped` while another one of the same pass was being played | not measurable (laboratory) | — | — |
 | 2026-12-03 | `3d485ef` | feat | `CHESS_LAB_COMMIT` gives the commit written in the model cards, for a copy of the code that is not a git checkout | not measurable (card metadata) | — | — |
 | 2026-12-03 | `d899b35` | fix | `roundrobin.py` keeps the last queue it could read and does not turn a `stopped` match back into a running one; `pipeline.sh` trains at effort 100 by default and its `train` and `evaluate` steps fail when a model fails; `queue.json` is no longer in git | not measurable (laboratory) | — | — |

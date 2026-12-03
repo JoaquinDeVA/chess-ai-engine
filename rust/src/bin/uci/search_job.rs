@@ -41,6 +41,8 @@ pub struct RunningSearch {
     handle: JoinHandle<Memory>,
     signals: Arc<Signals>,
     ponder: bool,
+    /// Whether some limit ends the search once it is not pondering.
+    bounded: bool,
     /// What the `ponderhit` gives the search.
     budget: TimeBudget,
 }
@@ -53,7 +55,7 @@ impl RunningSearch {
         limits: SearchLimits,
         root_moves: Option<Vec<u32>>,
     ) -> Self {
-        let (ponder, budget) = (limits.ponder, limits.budget);
+        let (ponder, bounded, budget) = (limits.ponder, limits.bounded(), limits.budget);
         let time = match ponder {
             true => TimeLimits::new(f64::INFINITY, f64::INFINITY),
             false => TimeLimits::new(budget.soft_limit, budget.hard_limit),
@@ -74,6 +76,7 @@ impl RunningSearch {
             handle: std::thread::spawn(move || search_job(memory, net, job)),
             signals,
             ponder,
+            bounded,
             budget,
         }
     }
@@ -94,8 +97,13 @@ impl RunningSearch {
         }
     }
 
-    /// Waits for the thread and returns the memory of the game.
+    /// Waits for the thread and returns the memory of the game. A search that would not end by
+    /// itself (no limits, or pondering without its `ponderhit`) is stopped first: whoever waits
+    /// here no longer reads the orders that could stop it.
     pub fn finish(self) -> Memory {
+        if !self.bounded || (self.ponder && !self.signals.ponder_hit.load(Relaxed)) {
+            self.stop();
+        }
         self.handle.join().expect("search thread panicked")
     }
 }

@@ -266,7 +266,7 @@ def _resolve(item: Tuple[int, Any], cache_dir: Optional[Path]) -> EncodedFrame:
 def encode_frame(rep: Representation, frame: pd.DataFrame) -> EncodedFrame:
     """Sparse features of the rows of a frame, with their soft targets.
 
-    The features come from the core (``_core.encode_many``); ``features.py`` is its reference.
+    The features come from the core (``_core.encode_many``); ``tests/core/reference.py`` is its reference.
     Module-level so that featurization workers can run it.
 
     :param rep: Representation; its scale sets the targets.

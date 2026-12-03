@@ -17,9 +17,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from chess_engine import _core
 from chess_lab.atomic import atomic_path
 from chess_lab.models.definitions import MAX_OUTPUT_BUCKETS, Layer, NeuralEvalModel
-from chess_lab.models.features import OPPONENT_PIECE_BLOCK, PIECE_INPUTS, features_of
 from chess_lab.models.target import Representation
 
 from .epochs import (
@@ -39,6 +39,9 @@ _INIT_SEED = 0
 _INTRA_OP_THREADS = 2
 #: Rows per call of the validation forward pass.
 _PREDICT_BATCH = 4096
+
+#: Piece inputs, the mover's block and then the opponent's; the dense inputs come after.
+PIECE_INPUTS: int = _core.PIECE_INPUTS
 
 
 def new_model(model_class: type, rep: Optional[Representation] = None) -> NeuralEvalModel:
@@ -188,7 +191,7 @@ def _accumulator_class(keras: Any) -> type:
             # is padding.
             feature = index - 1
             piece = keras.ops.logical_and(index > 0, feature < PIECE_INPUTS)
-            swapped = keras.ops.mod(feature + OPPONENT_PIECE_BLOCK, PIECE_INPUTS)
+            swapped = keras.ops.mod(feature + PIECE_INPUTS // 2, PIECE_INPUTS)
             rival_index = keras.ops.where(piece, swapped + 1, 0)
             rival = self._sum(rival_index, keras.ops.where(piece, value, 0.0))
             return keras.ops.concatenate([mover, rival], axis=-1)
@@ -339,7 +342,7 @@ def fit_stream(
         raise ValueError("validation set is empty; early stopping needs validation rows")
     rep = Representation.from_dict(model.rep)
     keras = _training_keras()
-    width = features_of(model).max_entries()
+    width = _core.MAX_ENTRIES
     batch_size = int(cfg["batch_size"])
     network, parts = _keras_network(
         keras, [w.shape for w, _ in model.layers], width, float(cfg["l2"])

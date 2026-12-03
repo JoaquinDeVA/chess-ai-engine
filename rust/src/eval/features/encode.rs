@@ -1,13 +1,13 @@
 //! The active inputs of a position as the laboratory stores them in its caches: one entry per
-//! piece, then the threats, in the index space of `chess_lab/models/features.py`. It is the one
-//! encoder of the laboratory; `features.py` stays as its slow reference in the tests.
+//! piece, then the threats, in the index space of the network. It is the one encoder of the
+//! laboratory; `tests/core/reference.py` is its slow reference.
 
 use shakmaty::{Chess, Position};
 
 use super::{dense_inputs, input_index};
 
-/// Appends the active entries of `pos` (index and value) to `indices` and `values`, in the order of
-/// `features.py`: the pieces from the highest square down (as `piece_map` lists them), then the
+/// Appends the active entries of `pos` (index and value) to `indices` and `values`, in the order of the
+/// reference: the pieces from the highest square down (as `piece_map` lists them), then the
 /// threats.
 pub fn encode(pos: &Chess, indices: &mut Vec<i64>, values: &mut Vec<f32>) {
     let mover = pos.turn();

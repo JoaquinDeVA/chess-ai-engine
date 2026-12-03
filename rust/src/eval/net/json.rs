@@ -3,9 +3,7 @@
 //! `source_sha256` of the file say where it comes from and are not read.
 
 use super::{Layer, Net};
-
-/// The inputs the networks read: the only `features` a file may name.
-const FEATURES: &str = "pst_threats";
+use crate::eval::FEATURES;
 
 /// Version of the file format that this reader knows. A file without `schema`, or with a greater
 /// one, is rejected: the same shapes could mean something else (another bucket rule, another

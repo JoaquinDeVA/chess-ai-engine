@@ -84,3 +84,36 @@ def test_job_removed_from_the_queue_loses_its_turn(script, tmp_path):
     runner.turn = turn
     runner.run()
     assert played == ["first"]
+
+
+def test_an_unreadable_queue_keeps_the_last_one_read(script, tmp_path):
+    queue = tmp_path / "queue.json"
+    queue.write_text('{"jobs": [{"name": "first"}, {"name": "second"}]}')
+    runner = script.Queue(queue, tmp_path, chunk=1, concurrency=1)
+    played = []
+
+    def turn(job):
+        played.append(job["name"])
+        queue.write_text('{"jobs": [')
+        runner.stopping = len(played) == 2
+
+    runner.turn = turn
+    runner.run()
+    assert played == ["first", "second"]
+
+
+def test_a_job_closed_while_it_plays_stays_stopped(script, tmp_path, monkeypatch):
+    runner = script.Queue(tmp_path / "queue.json", tmp_path, chunk=1, concurrency=1)
+
+    class Match:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def wait(self):
+            runner.save_state("x", {"status": "stopped", "reason": "no gain"})
+            return 0
+
+    monkeypatch.setattr(script.subprocess, "Popen", Match)
+    runner.turn({"name": "x", "uci": "bin/ab12/uci", "elo0": 0, "elo1": 5})
+    state = runner.state("x")
+    assert state["status"] == "stopped" and state["reason"] == "no gain"

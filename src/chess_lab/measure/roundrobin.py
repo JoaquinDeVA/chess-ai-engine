@@ -271,7 +271,10 @@ class Queue:
             for job in pending:
                 if self.stopping or stop_file.exists():
                     break
-                if job["name"] in {queued["name"] for queued in self.jobs()}:
+                # removed or closed since the pass began: no turn
+                name = job["name"]
+                queued = {other["name"] for other in self.jobs()}
+                if name in queued and self.state(name)["status"] == "running":
                     self.turn(job)
         self.log("stopped")
 

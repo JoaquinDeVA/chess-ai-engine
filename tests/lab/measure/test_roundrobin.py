@@ -86,6 +86,22 @@ def test_job_removed_from_the_queue_loses_its_turn(script, tmp_path):
     assert played == ["first"]
 
 
+def test_job_closed_before_its_turn_is_not_played(script, tmp_path):
+    queue = tmp_path / "queue.json"
+    queue.write_text('{"jobs": [{"name": "first"}, {"name": "second"}]}')
+    runner = script.Queue(queue, tmp_path, chunk=1, concurrency=1)
+    played = []
+
+    def turn(job):
+        played.append(job["name"])
+        runner.save_state("second", {"status": "stopped"})
+        runner.stopping = len(played) == 2
+
+    runner.turn = turn
+    runner.run()
+    assert played == ["first", "first"]
+
+
 def test_an_unreadable_queue_keeps_the_last_one_read(script, tmp_path):
     queue = tmp_path / "queue.json"
     queue.write_text('{"jobs": [{"name": "first"}, {"name": "second"}]}')

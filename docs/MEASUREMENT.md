@@ -206,12 +206,15 @@ that ends at the round cap without a verdict says the addition is too small for 
 
 `uci` embeds `net_pst_threats_w128_ob8_both@e100-lr1e-3` and loads any other network from a JSON file with
 `setoption name Model value <file>.json` (`setoption name Model value net_pst_threats_w128_ob8_both@e100-lr1e-3` goes back to the embedded one).
-The file is written by `python -m chess_lab.models.export_uci --model net_pst_w64_both --out <folder>`. The command `eval` prints the evaluation of the current position, which equals the
-Python `ModelEvaluator`. Every network is played with an incremental accumulator since 2026-11-09 (commit `75a8071`);
+The file is written by `python -m chess_lab.models.export_uci --model net_pst_threats_w128_ob8_both@e100-lr1e-3 --out <folder>`. The command `eval` prints the evaluation of the current position, which equals the
+score of the same network in Python (`chess_lab.models.definitions.load_evaluator`). Every network is played with an incremental accumulator since 2026-11-09 (commit `75a8071`);
 the threat inputs are computed at every leaf and are the main cost of the networks with threats. A match at a time
 control includes that cost, and a match at fixed nodes leaves it out (`uci bench 5 <file>.json` gives the nodes per
 second of a file). Matches before 2026-11-13 do not compare networks on equal terms: some played without the
 accumulator against networks with it (see [Results](RESULTS.md#retired-models)).
+
+The engine reads only networks with the inputs of the one that plays (the accumulator width and the number of output
+buckets come from the file); the networks of other inputs named in this document need the code before `9aedf7d`.
 
 **Screening a new network.** A lower validation loss is not enough: `net_ctx_mpk_w128_both@e15` beat its base on
 validation loss and lost −104.9 ± 23.7 Elo at 10+0.2 ([Results](RESULTS.md#network-matches)). A new input set or

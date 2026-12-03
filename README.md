@@ -151,7 +151,7 @@ src/chess_engine/
   uci.py        the UCI client the window plays through
   gui/          the window: board, game page, player selection and AI settings
 src/chess_lab/  the laboratory (not needed to play)
-  models/       the learned evaluators, their cards and the export to the binary
+  models/       the network, its cards and the export to the binary
   datasets/     the Lichess shards, their sidecars, the split and the opening book
   training/     fitting the networks and the training command
   measure/      judge, model evaluation, the results table and the round robin of SPRTs

@@ -11,6 +11,8 @@ loses its next turn, and while it cannot be read the last one read stands. To cl
 (and a ``reason``) in its ``state.json``: it gets no more turns, even if it is being played.
 ``touch results/STOP`` finishes the current turn and exits; SIGTERM does the same at once (fastchess gets SIGINT, which
 keeps the state of its SPRT: never kill it with SIGKILL).
+Each result keeps the ``job.json`` it was started with. A job that no longer matches it (or a ``config.json`` without it), and a
+``config.json`` that cannot be read, end as ``error`` with a ``reason``: a changed job needs a new name.
 
 Queue file::
 
@@ -38,6 +40,8 @@ from typing import Any, Dict, List, Optional
 DEFAULT_EACH = ["tc=10+0.1", "proto=uci", "option.Hash=16"]
 DEFAULT_MAX_ROUNDS = 6000
 MAX_FAILURES = 3
+# what a match measures: it cannot change under a started one (cola.py on the node keeps the same list)
+DEFINITION = ("uci", "uci_b", "a", "b", "each", "openings", "elo0", "elo1", "srand")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _LLR = re.compile(r"LLR: (-?[\d.]+) .*\[(-?[\d.]+), (-?[\d.]+)\]")
 _ELO = re.compile(r"(?<!n)Elo: (-?[\d.]+|inf|-inf|nan) \+/- ([\d.]+|inf|nan)")
@@ -144,6 +148,26 @@ def write_atomic(path: Path, text: str) -> None:
     os.replace(temporary, path)
 
 
+def saved_config(job: Dict[str, Any], directory: Path) -> Optional[Dict[str, Any]]:
+    """The ``config.json`` of the match of this job, saving ``job.json`` when it starts.
+
+    :param job: Entry of the queue.
+    :param directory: ``results/<name>``.
+    :return: None when there is no match to resume.
+    :raises ValueError: If the saved match is of another job or cannot be read.
+    """
+    config, saved = directory / "config.json", directory / "job.json"
+    if saved.exists():
+        before = json.loads(saved.read_text())
+        if any(before.get(key) != job.get(key) for key in DEFINITION):
+            raise ValueError("the saved match is of another job (job.json): use a new name")
+    elif config.exists():
+        raise ValueError("config.json without job.json: use a new name")
+    else:
+        write_atomic(saved, json.dumps(job, indent=1))
+    return json.loads(config.read_text()) if config.exists() else None
+
+
 def utcnow() -> datetime:
     """Current UTC time (``datetime.UTC`` does not exist in the Python 3.10 of the worker)."""
     return datetime.now(timezone.utc)  # noqa: UP017
@@ -207,11 +231,16 @@ class Queue:
             directory / "match.log",
         )
         max_rounds = job.get("max_rounds", DEFAULT_MAX_ROUNDS)
-        resume = config.exists()
-        played = rounds_played(json.loads(config.read_text())) if resume else 0
+        try:
+            data = saved_config(job, directory)
+        except ValueError as error:
+            self.save_state(name, {**self.state(name), "status": "error", "reason": str(error)})
+            self.log(f"{name}: {error}")
+            return
+        resume = data is not None
+        played = rounds_played(data) if resume else 0
         target = next_rounds(played, job.get("chunk_rounds", self.chunk), max_rounds)
         if resume:
-            data = json.loads(config.read_text())
             data["rounds"] = target
             write_atomic(config, json.dumps(data))
         with log.open("ab") as out:
@@ -227,7 +256,13 @@ class Queue:
         state = self.state(name)  # read after the match: it may have been closed meanwhile
         tail = log.read_bytes()[-200_000:].decode("utf-8", "replace")
         found = parse_log(tail)
-        played_now = rounds_played(json.loads(config.read_text())) if config.exists() else played
+        try:
+            played_now = (
+                rounds_played(json.loads(config.read_text())) if config.exists() else played
+            )
+        except ValueError as error:
+            played_now = played
+            state.update(status="error", reason=f"unreadable config.json: {error}")
         if code != 0 and played_now == played:
             state["failures"] = state.get("failures", 0) + 1
             if state["failures"] >= MAX_FAILURES:

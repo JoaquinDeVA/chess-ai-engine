@@ -17,4 +17,4 @@ echo "== python-tests"
 pytest -m "not slow"
 
 echo "== docs"
-pytest tests/test_docs.py
+pytest --noconftest tests/test_docs.py

@@ -8,13 +8,11 @@ import time
 import numpy as np
 import pytest
 
-from chess_lab.models.features import FEATURE_SETS
+from chess_engine import _core
 from chess_lab.models.target import Representation
 from chess_lab.training import epochs
 from tests.conftest import random_positions
 from tests.lab.models.positions import frame
-
-FEATURES = FEATURE_SETS["pst_threats"]
 
 
 def _batches():
@@ -37,7 +35,7 @@ def test_encode_frame_gives_one_target_per_row_and_sorted_rows():
     )
     assert len(targets) == 10
     assert np.all(np.diff(rows) >= 0) and rows.max() == 9
-    assert cols.max() < FEATURES.size() and np.all(values[cols < 768] == 1.0)
+    assert cols.max() < _core.INPUTS and np.all(values[cols < _core.PIECE_INPUTS] == 1.0)
 
 
 def test_the_cache_gives_the_same_frames_and_a_second_run_does_not_encode(tmp_path, monkeypatch):

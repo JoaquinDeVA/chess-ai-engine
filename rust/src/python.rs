@@ -68,7 +68,7 @@ impl PyEvaluator {
 
 /// The active inputs of many positions, as the laboratory stores them in its caches.
 ///
-/// Returns `(rows, cols, values)`: the entries of every position, in the order of `features.py`, `rows`
+/// Returns `(rows, cols, values)`: the entries of every position, in the order of [`encode`], `rows`
 /// being the position of the entry in `fens`.
 #[pyfunction]
 #[allow(clippy::type_complexity)]
@@ -115,6 +115,11 @@ mod _core {
         // engine instead of maintaining a second copy.
         module.add("MAX_DEPTH", crate::search::MAX_DEPTH)?;
         module.add("MODEL_SCHEMA", crate::eval::SCHEMA)?;
+        module.add("FEATURES", crate::eval::FEATURES)?;
+        module.add("INPUTS", crate::eval::INPUTS)?;
+        module.add("PIECE_INPUTS", crate::eval::PIECE_INPUTS)?;
+        module.add("MAX_ENTRIES", crate::eval::MAX_ENTRIES)?;
+        module.add("MAX_OUTPUT_BUCKETS", crate::eval::MAX_BUCKETS)?;
         Ok(())
     }
 }

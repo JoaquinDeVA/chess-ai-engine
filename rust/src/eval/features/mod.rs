@@ -1,7 +1,7 @@
 //! The inputs of the network, seen from the side to move: one entry per piece, color and square,
 //! the mover's pieces in the first block and the opponent's in the second, each color seen from its
-//! own home rank, then the five dense threat inputs ([`threats`]). Features and order are those of
-//! `chess_lab/models/features.py`.
+//! own home rank, then the five dense threat inputs ([`threats`]). The sizes are defined here and
+//! read by the laboratory through `_core`; `tests/core/reference.py` is the slow reference of the inputs.
 
 mod encode;
 mod threats;
@@ -11,11 +11,15 @@ pub use encode::encode;
 use shakmaty::{Chess, Color, Role, Square};
 use threats::{threats, THREAT_INPUTS};
 
+/// Name of these inputs: the only `features` a model file may carry.
+pub const FEATURES: &str = "pst_threats";
 const OPPONENT_PIECE_BLOCK: usize = 6 * 64;
 /// Piece inputs: one per piece, color and square.
-const PIECE_INPUTS: usize = 2 * OPPONENT_PIECE_BLOCK;
+pub const PIECE_INPUTS: usize = 2 * OPPONENT_PIECE_BLOCK;
 /// Number of inputs (rows of the first layer).
 pub const INPUTS: usize = PIECE_INPUTS + THREAT_INPUTS;
+/// Most active inputs of a position: 32 pieces and every threat input.
+pub const MAX_ENTRIES: usize = 32 + THREAT_INPUTS;
 
 /// Index of a piece among the piece inputs when `mover` is the side to move.
 pub(in crate::eval) fn input_index(

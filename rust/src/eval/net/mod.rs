@@ -11,7 +11,7 @@ pub use json::SCHEMA;
 use super::features::INPUTS;
 
 /// Most units of the output layer: one per piece count.
-const MAX_BUCKETS: usize = 32;
+pub const MAX_BUCKETS: usize = 32;
 
 /// One dense layer: `weights` is row-major `(fan_in, fan_out)`.
 pub struct Layer {

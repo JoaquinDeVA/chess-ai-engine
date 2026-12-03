@@ -6,7 +6,7 @@
 
 use crate::board::piece_value;
 use shakmaty::attacks::{bishop_attacks, king_attacks, knight_attacks, rook_attacks};
-use shakmaty::{Bitboard, Board, Chess, Color, File, Position};
+use shakmaty::{Bitboard, Board, Chess, Color, File, Position, Role};
 
 /// Dense threat inputs: two best capture gains, two en-prise counts and the check flag.
 pub(super) const THREAT_INPUTS: usize = 5;
@@ -51,29 +51,29 @@ fn en_prise(board: &Board, attacker: Color, attacks: Bitboard, defences: Bitboar
         let target = piece_value(board.role_at(square).expect("occupied"));
         let gain = if defences.contains(square) {
             let mine = board.by_color(attacker);
-            let cheapest = if target == 1
+            let cheapest = if target == piece_value(Role::Pawn)
                 || (shakmaty::attacks::pawn_attacks(!attacker, square) & board.pawns() & mine).any()
             {
-                1
+                piece_value(Role::Pawn)
             } else if ((shakmaty::attacks::knight_attacks(square) & board.knights())
                 | (shakmaty::attacks::bishop_attacks(square, occupied) & board.bishops()))
                 & mine
                 != Bitboard(0)
             {
-                3
+                piece_value(Role::Knight)
             } else if (shakmaty::attacks::rook_attacks(square, occupied) & board.rooks() & mine)
                 .any()
             {
-                5
+                piece_value(Role::Rook)
             } else if ((shakmaty::attacks::bishop_attacks(square, occupied)
                 | shakmaty::attacks::rook_attacks(square, occupied))
                 & board.queens()
                 & mine)
                 .any()
             {
-                9
+                piece_value(Role::Queen)
             } else {
-                100
+                piece_value(Role::King)
             };
             target - cheapest
         } else {

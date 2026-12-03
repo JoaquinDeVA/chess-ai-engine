@@ -19,8 +19,8 @@ from .store.loader import artifact_path, split_spec
 Layer = Tuple[np.ndarray, np.ndarray]
 
 
-#: Most units of the output layer: one per piece count (the core has the same bound).
-MAX_OUTPUT_BUCKETS = 32
+#: Most units of the output layer: one per piece count.
+MAX_OUTPUT_BUCKETS: int = _core.MAX_OUTPUT_BUCKETS
 
 
 class NeuralEvalModel:
@@ -43,7 +43,7 @@ class NeuralEvalModel:
     """
 
     name: ClassVar[str] = "net_pst_threats_w128_ob8_both"
-    feature_set: ClassVar[str] = "pst_threats"
+    feature_set: ClassVar[str] = _core.FEATURES
     architecture: ClassVar[str] = (
         "Sparse network: 768 slotted piece-square inputs seen from both sides plus 5 threat "
         "inputs of the mover, one shared 128 accumulator, 256-8 with one output unit per 4 "
@@ -60,10 +60,7 @@ class NeuralEvalModel:
             sides (the mover's, then the rival's, over the same first-layer weights), so it has
             twice the inputs.
         """
-        from .features import FEATURE_SETS
-
-        rows = FEATURE_SETS[cls.feature_set].size()
-        return [(rows, cls.width), (2 * cls.width, cls.output_buckets)]
+        return [(_core.INPUTS, cls.width), (2 * cls.width, cls.output_buckets)]
 
     def __init__(self, layers: Sequence[Layer], rep: Optional[Dict[str, Any]] = None):
         self.rep: Dict[str, Any] = dict(rep) if rep else {}

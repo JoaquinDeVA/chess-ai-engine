@@ -4,10 +4,11 @@ import chess
 import numpy as np
 import pytest
 
+from chess_engine import _core
 from chess_lab.models.definitions import NeuralEvalModel
-from chess_lab.models.features import features_of
 from chess_lab.models.target import Representation
 from tests.conftest import SmallModel, mover_score, random_net, random_positions
+from tests.core.reference import INPUTS, PIECE_INPUTS, active
 from tests.lab.models.positions import frame
 
 
@@ -19,8 +20,8 @@ def reference_bucket(model: NeuralEvalModel, board: chess.Board) -> int:
 
 def dense_logit(model: NeuralEvalModel, board: chess.Board) -> float:
     """Reference forward pass on a dense input vector, same weights as ``model``."""
-    indices, values = features_of(model).active(board)
-    x = np.zeros(features_of(model).size())
+    indices, values = active(board)
+    x = np.zeros(INPUTS)
     for index, value in zip(indices, values, strict=True):
         x[index] += value
     w0, b0 = model.layers[0]
@@ -29,8 +30,8 @@ def dense_logit(model: NeuralEvalModel, board: chess.Board) -> float:
     # rival view
     rival = np.zeros_like(x)
     for index, value in zip(indices, values, strict=True):
-        if index < 768:
-            rival[(index + 384) % 768] += value
+        if index < PIECE_INPUTS:
+            rival[(index + PIECE_INPUTS // 2) % PIECE_INPUTS] += value
     h = np.concatenate([h, np.clip(rival @ w0 + b0, 0.0, 1.0)])
     w1, b1 = model.layers[1]
     return float((h @ w1 + b1)[reference_bucket(model, board)])
@@ -55,8 +56,7 @@ def keras_logits(model: NeuralEvalModel, boards: list[chess.Board]) -> np.ndarra
     from chess_lab.training.epochs import encode_frame
     from chess_lab.training.neural import _assign, _keras_network, _padded, _training_keras
 
-    features = features_of(model)
-    width = features.max_entries()
+    width = _core.MAX_ENTRIES
     network, parts = _keras_network(
         _training_keras(), [w.shape for w, _ in model.layers], width, 0.0
     )

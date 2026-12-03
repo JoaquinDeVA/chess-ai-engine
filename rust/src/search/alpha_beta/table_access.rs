@@ -86,7 +86,7 @@ impl Search<'_> {
                 for_table(original_window.1, ply),
             ),
         );
-        let over_repetition = self.memory.diagnostics.repetition_draws() > repetitions_before;
+        let over_repetition = self.memory.diagnostics.repetition_draws > repetitions_before;
         self.memory
             .diagnostics
             .store(over_repetition, evicted, depth_remaining);

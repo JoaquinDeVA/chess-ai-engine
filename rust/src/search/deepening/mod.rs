@@ -5,7 +5,7 @@ mod iteration;
 mod lazy_smp;
 mod voting;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use shakmaty::Move;
@@ -23,11 +23,10 @@ use voting::vote;
 /// Iterative deepening over [`alpha_beta`]: depth 1, 2, ... `max_depth`, returning the move of the
 /// deepest **completed** iteration.
 ///
-/// After each completed iteration the loop stops if the elapsed time passes `soft_limit` (the soft
-/// limit) times [`soft_scale`]: more time when the best move has just changed or shares the nodes
+/// After each completed iteration the loop stops if the elapsed time passes the soft limit of
+/// `control` scaled by [`soft_scale`]: more time when the best move has just changed or shares the nodes
 /// with others, less when it holds and takes most of them. The soft limit is ignored until
-/// `min_depth` iterations are complete; the hard limit (`control.hard_limit`) cuts the tree at any
-/// time. An iteration cut by the hard limit is discarded unless it is the very first.
+/// `min_depth` iterations are complete; the hard limit cuts the tree at any time. An iteration cut by the hard limit is discarded unless it is the very first.
 ///
 /// With `memory.threads > 1` the other threads search the same position and share the table (Lazy
 /// SMP); the move is always the one of the main thread. `control.stop` and `control.rotation` are
@@ -38,91 +37,54 @@ pub fn iterative_deepening(
     memory: &mut Memory,
     options: &Options,
     max_depth: usize,
-    soft_limit: f64,
     control: &Control,
-) -> Result<(Option<Move>, Stats), String> {
+) -> (Option<Move>, Stats) {
     memory.table.new_search();
     if memory.threads <= 1 {
-        return deepen(state, net, memory, options, max_depth, soft_limit, control)
-            .map(|(best, stats, _)| (best, stats));
+        let (best, stats, _) = deepen(state, net, memory, options, max_depth, control);
+        return (best, stats);
     }
-    let (table, helper_count) = (memory.table.clone(), memory.threads - 1);
     // Helpers only fill the shared table; the main thread alone decides the move, so the result
     // does not depend on how the threads interleave. They stop when the main thread is done.
     let stop = AtomicBool::new(false);
-    let helper_nodes = std::sync::atomic::AtomicU64::new(0);
+    let helper_nodes = AtomicU64::new(0);
     let main_depth = AtomicUsize::new(0);
-    let copies: Vec<GameState> = (0..helper_count).map(|_| state.clone()).collect();
-    let reports: Vec<Report> = (0..helper_count).map(|_| Mutex::new(None)).collect();
-    let history = memory.history.clone();
-    let continuation_history = memory.continuation_history.clone();
-    let result = std::thread::scope(|scope| {
-        for (index, copy) in copies.into_iter().enumerate() {
-            let (table, stop, nodes, main_depth) =
-                (table.clone(), &stop, &helper_nodes, &main_depth);
-            let (history, continuation_history, report) = (
-                history.clone(),
-                continuation_history.clone(),
-                &reports[index],
-            );
+    let reports: Vec<Report> = (1..memory.threads).map(|_| Mutex::new(None)).collect();
+    let (best, mut stats, value) = std::thread::scope(|scope| {
+        for (index, report) in reports.iter().enumerate() {
+            let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
+            let helper_control = Control {
+                stop: Some(&stop),
+                main_depth: Some(&main_depth),
+                rotation: index + 1,
+                ..*control
+            };
+            let nodes = &helper_nodes;
             scope.spawn(move || {
-                let helper_control = Control {
-                    start: control.start,
-                    hard_limit: control.hard_limit,
-                    dynamic_hard_limit: control.dynamic_hard_limit,
-                    dynamic_soft_limit: control.dynamic_soft_limit,
-                    dynamic_budget_start: control.dynamic_budget_start,
-                    clock: control.clock,
-                    stop: Some(stop),
-                    main_depth: Some(main_depth),
-                    rotation: index + 1,
-                };
-                nodes.fetch_add(
-                    helper(
-                        index,
-                        copy,
-                        net,
-                        table,
-                        history,
-                        continuation_history,
-                        options,
-                        max_depth,
-                        &helper_control,
-                        report,
-                    ),
-                    Relaxed,
+                let visited = helper(
+                    &mut copy,
+                    net,
+                    &mut own_memory,
+                    options,
+                    max_depth,
+                    &helper_control,
+                    report,
                 );
+                nodes.fetch_add(visited, Relaxed);
             });
         }
         let main_control = Control {
-            start: control.start,
-            hard_limit: control.hard_limit,
-            dynamic_hard_limit: control.dynamic_hard_limit,
-            dynamic_soft_limit: control.dynamic_soft_limit,
-            dynamic_budget_start: control.dynamic_budget_start,
-            clock: control.clock,
-            stop: control.stop,
             main_depth: Some(&main_depth),
-            rotation: control.rotation,
+            ..*control
         };
-        let result = deepen(
-            state,
-            net,
-            memory,
-            options,
-            max_depth,
-            soft_limit,
-            &main_control,
-        );
+        let result = deepen(state, net, memory, options, max_depth, &main_control);
         stop.store(true, Relaxed);
         result
     });
-    result.map(|(best, mut stats, value)| {
-        stats.nodes_visited += helper_nodes.load(Relaxed);
-        let best = match value {
-            Some(value) => vote((stats.completed_depth, value, best), &reports),
-            None => best,
-        };
-        (best, stats)
-    })
+    stats.nodes_visited += helper_nodes.load(Relaxed);
+    let best = match value {
+        Some(value) => vote((stats.completed_depth, value, best), &reports),
+        None => best,
+    };
+    (best, stats)
 }

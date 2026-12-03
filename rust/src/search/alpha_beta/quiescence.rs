@@ -36,10 +36,6 @@ impl Search<'_> {
                 beta = beta.min(value);
             }
             if alpha >= beta {
-                #[cfg(feature = "search-summary")]
-                {
-                    self.cutoffs += 1;
-                }
                 return value;
             }
             value
@@ -78,10 +74,6 @@ impl Search<'_> {
                 beta = beta.min(best_value);
             }
             if alpha >= beta {
-                #[cfg(feature = "search-summary")]
-                {
-                    self.cutoffs += 1;
-                }
                 break;
             }
         }

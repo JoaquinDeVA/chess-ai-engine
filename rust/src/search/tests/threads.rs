@@ -23,10 +23,8 @@ fn several_threads_return_a_legal_move_and_do_not_lose_nodes() {
             &mut memory,
             &options,
             4,
-            1e9,
-            &control(1e9, &no_time),
-        )
-        .unwrap();
+            &Control::new(&limits(1e9), &no_time),
+        );
         let legal = crate::board::legal_moves(game.pos());
         assert!(
             legal

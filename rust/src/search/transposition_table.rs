@@ -81,16 +81,10 @@ impl Table {
         }
     }
 
-    /// Number of valid slots, counted by scanning (slow: for statistics only).
-    pub fn len(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|s| s.0[2].load(Relaxed) & VALID != 0)
-            .count()
-    }
-
+    /// Whether nothing is stored.
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.slots.iter().all(|s| s.0[2].load(Relaxed) & VALID == 0)
     }
 
     fn index(&self, key: Key) -> usize {

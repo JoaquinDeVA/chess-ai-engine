@@ -65,19 +65,10 @@ impl Search<'_> {
                 beta = beta.min(best_value);
             }
             if alpha >= beta {
-                #[cfg(feature = "search-summary")]
-                {
-                    self.cutoffs += 1;
-                }
-                self.reward_cutoff(
-                    context,
-                    &m,
-                    index,
-                    depth_remaining,
-                    table_move,
-                    killers,
-                    &failed,
-                );
+                self.memory
+                    .diagnostics
+                    .cutoff(index == 0, &m, table_move, killers);
+                self.reward_cutoff(context, &m, depth_remaining, &failed);
                 break;
             }
             if !is_noisy(&m) {
@@ -90,23 +81,14 @@ impl Search<'_> {
     /// A move cut: quiet moves that cut are remembered (killers, history,
     /// continuation_history) to be tried earlier in sibling nodes, and the quiet moves tried before it
     /// are penalized; captures are already ordered first.
-    #[allow(clippy::too_many_arguments)]
     fn reward_cutoff(
         &mut self,
         context: &NodeContext,
         m: &Move,
-        index: usize,
         depth_remaining: i32,
-        table_move: Option<u32>,
-        killers: &[u32],
         failed: &MoveList,
     ) {
         let (ply, mover) = (context.ply, context.mover);
-        let id = move_id(m);
-        let killer_slot = (!m.is_capture() && table_move != Some(id))
-            .then(|| killers.iter().position(|&killer| killer == id))
-            .flatten();
-        self.memory.diagnostics.cutoff(index == 0, killer_slot);
         self.memory.killers.record(ply, *m);
         if !is_noisy(m) {
             self.memory.history.reward(mover, m, depth_remaining);

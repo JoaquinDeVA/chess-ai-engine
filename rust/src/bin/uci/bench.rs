@@ -4,7 +4,9 @@ use std::time::Instant;
 
 use _core::board::{uci_string, GameState};
 use _core::eval::Net;
-use _core::search::{self, Control, Memory, Options, SearchDiagnostics, DEFAULT_HASH_MB};
+use _core::search::{
+    self, Control, Memory, Options, SearchDiagnostics, Stats, TimeLimits, DEFAULT_HASH_MB,
+};
 
 /// Positions of `bench`: a fixed set, so that the node counts are a fingerprint of the search.
 const BENCH_FENS: [&str; 9] = [
@@ -47,18 +49,9 @@ pub fn bench(net: &Net, repetitions: usize) {
 /// do mid-search).
 fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
     let search_options = Options::default();
+    let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
     let unlimited_clock = || 0.0;
-    let search_control = Control {
-        start: 0.0,
-        hard_limit: f64::INFINITY,
-        dynamic_hard_limit: None,
-        dynamic_soft_limit: None,
-        dynamic_budget_start: None,
-        clock: &unlimited_clock,
-        stop: None,
-        main_depth: None,
-        rotation: 0,
-    };
+    let search_control = Control::new(&limits, &unlimited_clock);
     let mut memory = Memory::new(1, DEFAULT_HASH_MB);
     let mut elapsed_seconds = 0.0;
     let mut total_nodes = 0u64;
@@ -77,10 +70,8 @@ fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
             &mut memory,
             &search_options,
             BENCH_DEPTH,
-            f64::INFINITY,
             &search_control,
-        )
-        .expect("bench search");
+        );
 
         elapsed_seconds += search_started.elapsed().as_secs_f64();
         let best_move_uci = best_move.as_ref().map_or("0000".to_string(), uci_string);
@@ -110,6 +101,54 @@ fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
 /// nodes of each and what the search counted over all of them. A position that does not finish
 /// within the limit counts as the limit in the median.
 pub fn time_to_depth(net: &Net, depth: usize, path: &str, limit: f64) -> Result<(), String> {
+    let fens = read_positions(path)?;
+    let mut totals = Totals {
+        depth,
+        seconds: Vec::new(),
+        nodes: 0,
+        search_seconds: 0.0,
+        finished: 0,
+        nodes_by_depth: vec![0; depth + 1],
+        diagnostics: SearchDiagnostics::default(),
+    };
+    for (number, fen) in fens.iter().enumerate() {
+        let mut memory = Memory::new(1, DEFAULT_HASH_MB);
+        memory.diagnostics = totals.diagnostics;
+        let mut state = GameState::from_moves(fen, &[])?;
+        let origin = Instant::now();
+        let clock = || origin.elapsed().as_secs_f64();
+        let limits = TimeLimits::new(f64::INFINITY, limit);
+        let (_, stats) = search::iterative_deepening(
+            &mut state,
+            net,
+            &mut memory,
+            &Options::default(),
+            depth,
+            &Control::new(&limits, &clock),
+        );
+        let elapsed = clock();
+        totals.diagnostics = memory.diagnostics;
+        totals.add(&stats, elapsed, limit);
+        let by_iteration: Vec<String> = stats
+            .iterations
+            .iter()
+            .map(|iteration| format!("{}:{}", iteration.depth, iteration.nodes))
+            .collect();
+        println!(
+            "{:2} depth {} nodes {} seconds {elapsed:.2} iterations {}",
+            number + 1,
+            stats.completed_depth,
+            stats.nodes_visited,
+            by_iteration.join(" ")
+        );
+    }
+    totals.print();
+    print_counters(&totals.diagnostics, totals.nodes);
+    Ok(())
+}
+
+/// The positions of a file: the first six fields of every line that is not empty or a comment.
+fn read_positions(path: &str) -> Result<Vec<String>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let fens: Vec<String> = text
         .lines()
@@ -125,80 +164,65 @@ pub fn time_to_depth(net: &Net, depth: usize, path: &str, limit: f64) -> Result<
     if fens.is_empty() {
         return Err(format!("{path}: no positions"));
     }
-    let options = Options::default();
-    let mut diagnostics = SearchDiagnostics::default();
-    let mut seconds: Vec<f64> = Vec::new();
-    let (mut total_nodes, mut total_seconds, mut finished) = (0u64, 0.0, 0);
-    let mut nodes_by_depth = vec![0u64; depth + 1];
-    for (number, fen) in fens.iter().enumerate() {
-        let mut memory = Memory::new(1, DEFAULT_HASH_MB);
-        memory.diagnostics = diagnostics;
-        let mut state = GameState::from_moves(fen, &[])?;
-        let origin = Instant::now();
-        let clock = || origin.elapsed().as_secs_f64();
-        let control = Control {
-            start: 0.0,
-            hard_limit: limit,
-            dynamic_hard_limit: None,
-            dynamic_soft_limit: None,
-            dynamic_budget_start: None,
-            clock: &clock,
-            stop: None,
-            main_depth: None,
-            rotation: 0,
-        };
-        let (_, stats) = search::iterative_deepening(
-            &mut state,
-            net,
-            &mut memory,
-            &options,
-            depth,
-            f64::INFINITY,
-            &control,
-        )?;
-        let elapsed = clock();
-        diagnostics = memory.diagnostics;
-        let done = stats.completed_depth >= depth;
+    Ok(fens)
+}
+
+/// What `ttd` adds up over its positions.
+struct Totals {
+    depth: usize,
+    /// Seconds of each position (the limit for one that did not finish).
+    seconds: Vec<f64>,
+    nodes: u64,
+    search_seconds: f64,
+    finished: usize,
+    /// Nodes of each iteration, over the finished positions.
+    nodes_by_depth: Vec<u64>,
+    diagnostics: SearchDiagnostics,
+}
+
+impl Totals {
+    fn add(&mut self, stats: &Stats, elapsed: f64, limit: f64) {
+        let done = stats.completed_depth >= self.depth;
         if done {
-            finished += 1;
+            self.finished += 1;
             for iteration in &stats.iterations {
-                nodes_by_depth[iteration.depth] += iteration.nodes;
+                self.nodes_by_depth[iteration.depth] += iteration.nodes;
             }
         }
-        total_nodes += stats.nodes_visited;
-        total_seconds += elapsed;
-        seconds.push(if done { elapsed } else { limit });
-        let by_iteration: Vec<String> = stats
-            .iterations
-            .iter()
-            .map(|iteration| format!("{}:{}", iteration.depth, iteration.nodes))
-            .collect();
-        println!(
-            "{:2} depth {} nodes {} seconds {elapsed:.2} iterations {}",
-            number + 1,
-            stats.completed_depth,
-            stats.nodes_visited,
-            by_iteration.join(" ")
-        );
+        self.nodes += stats.nodes_visited;
+        self.search_seconds += elapsed;
+        self.seconds.push(if done { elapsed } else { limit });
     }
-    seconds.sort_by(f64::total_cmp);
+
+    fn print(&mut self) {
+        let depth = self.depth;
+        self.seconds.sort_by(f64::total_cmp);
+        println!(
+            "positions {} finished {} depth {depth}",
+            self.seconds.len(),
+            self.finished
+        );
+        println!("median seconds {:.2}", self.seconds[self.seconds.len() / 2]);
+        println!(
+            "nodes {} nodes/s {:.0}",
+            self.nodes,
+            self.nodes as f64 / self.search_seconds
+        );
+        if depth >= 3 && self.nodes_by_depth[depth - 2] > 0 {
+            // Over two plies, so that the odd and even iterations do not alternate.
+            let growth = self.nodes_by_depth[depth] as f64 / self.nodes_by_depth[depth - 2] as f64;
+            println!(
+                "branching factor {:.2} (depth {} to {depth}, per ply, finished positions)",
+                growth.sqrt(),
+                depth - 2
+            );
+        }
+    }
+}
+
+/// The counters of the search over `total_nodes` nodes (zero without `search-diagnostics`).
+fn print_counters(c: &SearchDiagnostics, total_nodes: u64) {
     let percent = |part: u64, whole: u64| 100.0 * part as f64 / whole.max(1) as f64;
-    println!("positions {} finished {finished} depth {depth}", fens.len());
-    println!("median seconds {:.2}", seconds[seconds.len() / 2]);
-    println!(
-        "nodes {total_nodes} nodes/s {:.0}",
-        total_nodes as f64 / total_seconds
-    );
-    if depth >= 3 && nodes_by_depth[depth - 2] > 0 {
-        // Over two plies, so that the odd and even iterations do not alternate.
-        let growth = nodes_by_depth[depth] as f64 / nodes_by_depth[depth - 2] as f64;
-        println!(
-            "branching factor {:.2} (depth {} to {depth}, per ply, finished positions)",
-            growth.sqrt(),
-            depth - 2
-        );
-    }
-    let c = diagnostics.snapshot();
     println!(
         "quiescence nodes {:.1} %",
         percent(c.quiescence_nodes, total_nodes)
@@ -233,5 +257,4 @@ pub fn time_to_depth(net: &Net, depth: usize, path: &str, limit: f64) -> Result<
         c.stores_over_repetition,
         percent(c.stores_over_repetition, c.stores)
     );
-    Ok(())
 }

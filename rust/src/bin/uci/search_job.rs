@@ -1,29 +1,26 @@
 //! One search running on its own thread: the signals the UCI thread sends it (`stop`, `ponderhit`,
-//! the time limits) and the `bestmove` it prints when it ends.
+//! the budget) and the `bestmove` it prints when it ends.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use _core::board::{legal_moves, move_id, uci_string};
+use _core::board::{legal_moves, uci_string};
 use _core::eval::Net;
-use _core::search::{self, Control, Memory, Options};
-use shakmaty::Move;
+use _core::search::{self, Control, Memory, Options, TimeLimits};
 
+use crate::clock::TimeBudget;
 use crate::limits::SearchLimits;
 use crate::position::UciPosition;
 
-/// What the UCI thread and the search thread share. Limits are seconds since `origin`, stored as
-/// the bits of an `f64`; infinity until a pondering search gets its `ponderhit`.
+/// What the UCI thread and the search thread share.
 struct Signals {
     stop: AtomicBool,
     /// Set by the first `ponderhit`; a pondering search holds its `bestmove` until it or `stop`.
     ponder_hit: AtomicBool,
-    soft_limit: AtomicU64,
-    hard_limit: AtomicU64,
-    /// Second (since `origin`) at which the real budget began: 0, or the first `ponderhit`.
-    budget_start: AtomicU64,
+    /// Seconds since `origin`; a pondering search has none until its `ponderhit`.
+    limits: TimeLimits,
     origin: Instant,
 }
 
@@ -44,8 +41,8 @@ pub struct RunningSearch {
     handle: JoinHandle<Memory>,
     signals: Arc<Signals>,
     ponder: bool,
-    resume_soft_limit: f64,
-    resume_hard_limit: f64,
+    /// What the `ponderhit` gives the search.
+    budget: TimeBudget,
 }
 
 impl RunningSearch {
@@ -56,19 +53,17 @@ impl RunningSearch {
         limits: SearchLimits,
         root_moves: Option<Vec<u32>>,
     ) -> Self {
+        let (ponder, budget) = (limits.ponder, limits.budget);
+        let time = match ponder {
+            true => TimeLimits::new(f64::INFINITY, f64::INFINITY),
+            false => TimeLimits::new(budget.soft_limit, budget.hard_limit),
+        };
         let signals = Arc::new(Signals {
             stop: AtomicBool::new(false),
             ponder_hit: AtomicBool::new(false),
-            soft_limit: AtomicU64::new(limits.soft_limit.to_bits()),
-            hard_limit: AtomicU64::new(limits.hard_limit.to_bits()),
-            budget_start: AtomicU64::new(0.0_f64.to_bits()),
+            limits: time,
             origin: Instant::now(),
         });
-        let (ponder, resume_soft_limit, resume_hard_limit) = (
-            limits.ponder,
-            limits.resume_soft_limit,
-            limits.resume_hard_limit,
-        );
         let job = SearchJob {
             position,
             limits,
@@ -79,8 +74,7 @@ impl RunningSearch {
             handle: std::thread::spawn(move || search_job(memory, net, job)),
             signals,
             ponder,
-            resume_soft_limit,
-            resume_hard_limit,
+            budget,
         }
     }
 
@@ -92,14 +86,11 @@ impl RunningSearch {
     pub fn ponder_hit(&self) {
         // Only the first `ponderhit` counts: a repeated one must not extend the budget.
         if self.ponder && !self.signals.ponder_hit.swap(true, Relaxed) {
-            let elapsed = self.signals.origin.elapsed().as_secs_f64();
-            self.signals.budget_start.store(elapsed.to_bits(), Release);
-            self.signals
-                .soft_limit
-                .store((elapsed + self.resume_soft_limit).to_bits(), Release);
-            self.signals
-                .hard_limit
-                .store((elapsed + self.resume_hard_limit).to_bits(), Release);
+            self.signals.limits.start_budget(
+                self.signals.origin.elapsed().as_secs_f64(),
+                self.budget.soft_limit,
+                self.budget.hard_limit,
+            );
         }
     }
 
@@ -136,26 +127,16 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
         ..Options::default()
     };
     let clock = || signals.origin.elapsed().as_secs_f64();
-    let control = Control {
-        start: 0.0,
-        hard_limit: job.limits.hard_limit,
-        dynamic_hard_limit: Some(&signals.hard_limit),
-        dynamic_soft_limit: Some(&signals.soft_limit),
-        dynamic_budget_start: Some(&signals.budget_start),
-        clock: &clock,
-        stop: Some(&signals.stop),
-        main_depth: None,
-        rotation: 0,
-    };
+    let mut control = Control::new(&signals.limits, &clock);
+    control.stop = Some(&signals.stop);
     let (best, stats) = search::iterative_deepening(
         &mut state,
         net,
         memory,
         &options,
         job.limits.max_depth,
-        job.limits.soft_limit,
         &control,
-    )?;
+    );
     println!(
         "info depth {} nodes {} time {}",
         stats.completed_depth,
@@ -167,35 +148,15 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
             .first()
             .map_or("0000".to_string(), uci_string)
     });
-    let ponder = match &best {
-        Some(m) if !job.limits.ponder => ponder_reply(&mut state, memory, m),
-        _ => None,
-    };
+    // The ponder move is the reply the table keeps for the position after the best one.
+    let ponder = best
+        .filter(|_| !job.limits.ponder)
+        .and_then(|m| memory.reply_to(&mut state, m))
+        .map(|reply| uci_string(&reply));
     Ok(BestMove {
         best: best_name,
         ponder,
     })
-}
-
-/// The reply the transposition table keeps for the position after `best`, if it is legal there.
-fn ponder_reply(
-    state: &mut _core::board::GameState,
-    memory: &Memory,
-    best: &Move,
-) -> Option<String> {
-    state.apply(*best);
-    let reply = memory
-        .table
-        .probe(&state.key())
-        .and_then(|entry| entry.best)
-        .and_then(|id| {
-            legal_moves(state.pos())
-                .into_iter()
-                .find(|m| move_id(m) == id)
-        })
-        .map(|m| uci_string(&m));
-    state.undo();
-    reply
 }
 
 #[cfg(test)]
@@ -237,17 +198,11 @@ mod tests {
     #[test]
     fn a_second_ponderhit_does_not_move_the_limits() {
         let search = start(&["ponder", "movetime", "500"]);
-        let limits = || {
-            (
-                search.signals.soft_limit.load(Relaxed),
-                search.signals.hard_limit.load(Relaxed),
-                search.signals.budget_start.load(Relaxed),
-            )
-        };
-        assert!(f64::from_bits(limits().0).is_infinite());
+        let limits = || (search.signals.limits.soft(), search.signals.limits.hard());
+        assert!(limits().0.is_infinite());
         search.ponder_hit();
         let first = limits();
-        assert!(f64::from_bits(first.0).is_finite());
+        assert!(first.0.is_finite());
         std::thread::sleep(Duration::from_millis(20));
         search.ponder_hit();
         assert_eq!(first, limits());

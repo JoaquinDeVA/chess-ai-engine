@@ -1,8 +1,8 @@
 //! Search behavior when the next move can repeat a position for the third time.
 
-use super::helpers::{control, material};
+use super::helpers::{limits, material, no_time};
 use crate::board::GameState;
-use crate::search::{alpha_beta, Options};
+use crate::search::{alpha_beta, Control, Options};
 
 #[test]
 fn the_root_searches_when_a_move_can_repeat_a_third_time() {
@@ -19,7 +19,7 @@ fn the_root_searches_when_a_move_can_repeat_a_third_time() {
         &mut memory,
         &Options::default(),
         1,
-        &control(f64::INFINITY, &super::helpers::no_time),
+        &Control::new(&limits(f64::INFINITY), &no_time),
     );
 
     assert!(result.nodes > 1);
@@ -47,7 +47,7 @@ fn a_repetition_the_opponent_would_not_choose_is_not_a_draw() {
         &mut memory,
         &Options::default(),
         3,
-        &control(f64::INFINITY, &super::helpers::no_time),
+        &Control::new(&limits(f64::INFINITY), &no_time),
     );
 
     assert!(result.value < 0, "value {}", result.value);

@@ -1,21 +1,24 @@
-//! What a game keeps between searches, and the clock and stop switches of one search.
+//! What a game keeps between searches.
 
 use std::sync::Arc;
+
+use shakmaty::Move;
 
 use super::diagnostics::SearchDiagnostics;
 use super::options::DEFAULT_HASH_MB;
 use super::ordering::{ContinuationHistory, History, Killers};
 use super::transposition_table::Table;
+use crate::board::{legal_moves, move_id, GameState};
 
 /// What a game keeps between two moves: the transposition table, the killer moves, the history
 /// and continuation history, and how many threads search.
 pub struct Memory {
     /// Shared by every thread of a search.
-    pub table: Arc<Table>,
-    pub killers: Killers,
-    pub history: History,
-    pub continuation_history: ContinuationHistory,
-    pub threads: usize,
+    pub(crate) table: Arc<Table>,
+    pub(crate) killers: Killers,
+    pub(crate) history: History,
+    pub(crate) continuation_history: ContinuationHistory,
+    pub(crate) threads: usize,
     pub diagnostics: SearchDiagnostics,
 }
 
@@ -37,6 +40,34 @@ impl Memory {
         self.killers.clear();
         self.history.clear();
         self.continuation_history.clear();
+    }
+
+    /// The memory of a helper thread: the same table and histories, its own killers and counters.
+    pub(super) fn for_helper(&self) -> Memory {
+        Memory {
+            table: self.table.clone(),
+            killers: Killers::default(),
+            history: self.history.clone(),
+            continuation_history: self.continuation_history.clone(),
+            threads: 1,
+            diagnostics: SearchDiagnostics::default(),
+        }
+    }
+
+    /// The reply the table keeps for the position after `m`, if it is legal there.
+    pub fn reply_to(&self, state: &mut GameState, m: Move) -> Option<Move> {
+        state.apply(m);
+        let reply = self
+            .table
+            .probe(&state.key())
+            .and_then(|entry| entry.best)
+            .and_then(|id| {
+                legal_moves(state.pos())
+                    .into_iter()
+                    .find(|reply| move_id(reply) == id)
+            });
+        state.undo();
+        reply
     }
 }
 

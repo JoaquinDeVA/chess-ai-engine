@@ -21,6 +21,7 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-03 | `91e98e6` | fix | `roundrobin.py` gives no turn to a match closed as `stopped` while another one of the same pass was being played | not measurable (laboratory) | — | — |
 | 2026-12-03 | `3d485ef` | feat | `CHESS_LAB_COMMIT` gives the commit written in the model cards, for a copy of the code that is not a git checkout | not measurable (card metadata) | — | — |
 | 2026-12-03 | `d899b35` | fix | `roundrobin.py` keeps the last queue it could read and does not turn a `stopped` match back into a running one; `pipeline.sh` trains at effort 100 by default and its `train` and `evaluate` steps fail when a model fails; `queue.json` is no longer in git | not measurable (laboratory) | — | — |
 | 2026-12-03 | `686f7fc` | fix | the search is a negamax and stores values from the side to move; before, the transposition table kept values seen by the colour that started the search under a key without that colour | `uci bench` nodes (nine positions): unchanged; median nodes/s (laptop, 5 runs) | 91,665 → 91,665 nodes; 1.43 → 1.47 M nodes/s | 0 % nodes; +3 % |

@@ -203,16 +203,14 @@ impl UciEngine {
                 return;
             }
         }
-        let root_moves = if limits.ponder {
-            None
-        } else {
-            match self.tablebase_root_moves() {
-                Some((names, _)) if names.len() == 1 => {
-                    println!("info string tablebase\nbestmove {}", names[0]);
-                    return;
-                }
-                found => found.map(|(_, ids)| ids),
+        // A pondering search keeps the table moves too (`ponderhit` plays its result), but cannot
+        // answer at once.
+        let root_moves = match self.tablebase_root_moves() {
+            Some((names, _)) if names.len() == 1 && !limits.ponder => {
+                println!("info string tablebase\nbestmove {}", names[0]);
+                return;
             }
+            found => found.map(|(_, ids)| ids),
         };
         let memory = self.memory.take().expect("memory is back after finish");
         self.running = Some(RunningSearch::start(

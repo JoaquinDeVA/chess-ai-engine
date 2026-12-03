@@ -11,6 +11,15 @@ pub struct SearchLimits {
     pub budget: TimeBudget,
 }
 
+impl SearchLimits {
+    /// Whether some limit ends the search: `go infinite` or a bare `go` have none.
+    pub fn bounded(&self) -> bool {
+        self.max_depth < MAX_DEPTH
+            || self.node_limit.is_some()
+            || self.budget.hard_limit.is_finite()
+    }
+}
+
 /// Parses the UCI `go` arguments for the side to move.
 pub fn parse_go(args: &[&str], white_to_move: bool, move_number: u32) -> SearchLimits {
     let (mut depth, mut nodes, mut ponder) = (None, None, false);

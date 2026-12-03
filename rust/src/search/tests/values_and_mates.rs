@@ -1,6 +1,6 @@
 //! Values, mates and quiescence: what a fixed-depth search returns.
 
-use crate::board::uci_string;
+use crate::board::{uci_string, GameState};
 use crate::search::*;
 
 use super::helpers::*;
@@ -102,4 +102,25 @@ fn see_keeps_the_obvious_capture() {
         result.best.as_ref().map(uci_string).as_deref(),
         Some("d2d5")
     );
+}
+
+#[test]
+#[ignore = "the table stores values of the root player: fixed by negamax"]
+fn a_table_filled_by_a_search_of_one_colour_serves_the_other() {
+    // White is a queen up. Black searches first, then White searches the position after Black's
+    // move with the same table.
+    let fen = "4k3/8/8/8/8/8/8/Q3K3 b - - 0 1";
+    let mut memory = Memory::default();
+    let mut game = state(fen);
+    let mut look = |game: &mut _, depth| {
+        let options = Options::default();
+        let control = control(f64::INFINITY, &no_time);
+        alpha_beta(game, &material(), &mut memory, &options, depth, &control)
+    };
+    let black = look(&mut game, 7);
+    assert!(black.value < 0, "{}", black.value);
+    let reply = uci_string(&black.best.unwrap());
+    let mut next = GameState::from_moves(fen, &[reply]).unwrap();
+    let white = look(&mut next, 3);
+    assert!(white.value > 0, "{}", white.value);
 }

@@ -13,8 +13,8 @@ use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::zobrist::{Zobrist64, ZobristValue};
 use shakmaty::{
-    Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, Move, MoveList, Position, Role,
-    Square,
+    Bitboard, Board, CastlingMode, CastlingSide, Chess, Color, EnPassantMode, File, Move, MoveList,
+    Position, Rank, Role, Square,
 };
 
 /// Key of a position in the transposition table: its Zobrist hash (placement, side to move,
@@ -30,17 +30,79 @@ pub fn zobrist(pos: &Chess) -> Key {
     pos.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0
 }
 
-/// Zobrist hash of the position after `m`, from the hash `current` of `pos` (shakmaty updates it
-/// from the squares the move touches; the whole hash is computed again where it cannot).
+/// Zobrist hash of the position after the legal move `m`, from the hash `current` of `pos`: the
+/// terms the move changes are toggled. The board is only copied after a double pawn push next to
+/// an enemy pawn, to ask whether capturing en passant is legal.
 pub fn zobrist_after(pos: &Chess, current: Key, m: &Move) -> Key {
-    match pos.update_zobrist_hash::<Zobrist64>(Zobrist64(current), *m, EnPassantMode::Legal) {
-        Some(hash) => hash.0,
-        None => {
-            let mut child = pos.clone();
-            child.play_unchecked(*m);
-            zobrist(&child)
+    let turn = pos.turn();
+    let piece = |square, role: Role, color| Zobrist64::zobrist_for_piece(square, role.of(color)).0;
+    let mut key = current ^ Zobrist64::zobrist_for_white_turn().0;
+    if let Some(square) = pos.legal_ep_square() {
+        key ^= Zobrist64::zobrist_for_en_passant_file(square.file()).0;
+    }
+    // The squares whose castling rook loses its right, and whether the king moves.
+    let (touched, king_moves) = match *m {
+        Move::Normal {
+            role,
+            from,
+            capture,
+            to,
+            promotion,
+        } => {
+            key ^= piece(from, role, turn) ^ piece(to, promotion.unwrap_or(role), turn);
+            if let Some(capture) = capture {
+                key ^= piece(to, capture, !turn);
+            }
+            if role == Role::Pawn && Square::abs_diff(from, to) == 16 {
+                let skipped = Square::from_coords(
+                    from.file(),
+                    Rank::new((from.rank() as u32 + to.rank() as u32) / 2),
+                );
+                let board = pos.board();
+                if (pawn_attacks(turn, skipped) & board.pawns() & board.by_color(!turn)).any() {
+                    let mut child = pos.clone();
+                    child.play_unchecked(*m);
+                    if let Some(square) = child.legal_ep_square() {
+                        key ^= Zobrist64::zobrist_for_en_passant_file(square.file()).0;
+                    }
+                }
+            }
+            (
+                Bitboard::from(from) | Bitboard::from(to),
+                role == Role::King,
+            )
+        }
+        Move::EnPassant { from, to } => {
+            let captured = Square::from_coords(to.file(), from.rank());
+            key ^= piece(from, Role::Pawn, turn)
+                ^ piece(to, Role::Pawn, turn)
+                ^ piece(captured, Role::Pawn, !turn);
+            (Bitboard::EMPTY, false)
+        }
+        Move::Castle { king, rook } => {
+            let side = CastlingSide::from_king_side(rook.file() > king.file());
+            key ^= piece(king, Role::King, turn)
+                ^ piece(side.king_to(turn), Role::King, turn)
+                ^ piece(rook, Role::Rook, turn)
+                ^ piece(side.rook_to(turn), Role::Rook, turn);
+            (Bitboard::EMPTY, true)
+        }
+        Move::Put { .. } => unreachable!("standard chess has no drops"),
+    };
+    let castles = pos.castles();
+    if castles.castling_rights().any() {
+        for color in Color::ALL {
+            for side in CastlingSide::ALL {
+                let lost = castles
+                    .rook(color, side)
+                    .is_some_and(|rook| touched.contains(rook) || (king_moves && color == turn));
+                if lost {
+                    key ^= Zobrist64::zobrist_for_castling_right(color, side).0;
+                }
+            }
         }
     }
+    key
 }
 
 /// Identity of a move by its squares and promotion (as `chess.Move` compares moves), a number
@@ -56,7 +118,7 @@ pub fn move_id(m: &Move) -> u32 {
         Move::EnPassant { from, to } => (from, to, None),
         Move::Castle { king, rook } => {
             let file = if rook.file() > king.file() { 6 } else { 2 };
-            let to = shakmaty::Square::from_coords(shakmaty::File::new(file), king.rank());
+            let to = Square::from_coords(File::new(file), king.rank());
             (king, to, None)
         }
         Move::Put { to, .. } => (to, to, None),
@@ -69,7 +131,7 @@ pub fn move_id(m: &Move) -> u32 {
         Some(Role::Rook) => 4,
         Some(_) => 5,
     };
-    let square = |s: shakmaty::Square| (s.file() as u32) * 8 + s.rank() as u32;
+    let square = |s: Square| (s.file() as u32) * 8 + s.rank() as u32;
     ((square(from) * 64) + square(to)) * 8 + promo
 }
 
@@ -406,6 +468,8 @@ mod tests {
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         ];
         let mut checked = 0;
+        // Every move of every position met: castlings, en passant captures and promotions seen.
+        let mut seen = [0usize; 3];
         for fen in fens {
             for stride in 1..8 {
                 let mut s = GameState::new(position_from_fen(fen).unwrap());
@@ -413,6 +477,19 @@ mod tests {
                     let moves = legal_moves(s.pos());
                     if moves.is_empty() {
                         break;
+                    }
+                    for m in &moves {
+                        let mut child = s.pos().clone();
+                        child.play_unchecked(*m);
+                        let after = zobrist_after(s.pos(), s.key(), m);
+                        assert_eq!(
+                            after,
+                            zobrist(&child),
+                            "{fen} stride {stride} ply {ply} {m}"
+                        );
+                        seen[0] += usize::from(m.is_castle());
+                        seen[1] += usize::from(m.is_en_passant());
+                        seen[2] += usize::from(m.is_promotion());
                     }
                     if ply % 11 == 10 && !s.pos().is_check() {
                         s.apply_null();
@@ -426,6 +503,7 @@ mod tests {
             }
         }
         assert!(checked > 1000);
+        assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
     }
 
     #[test]

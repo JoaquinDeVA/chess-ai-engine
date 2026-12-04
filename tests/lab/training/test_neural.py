@@ -54,7 +54,7 @@ def test_mirror_complement_holds_for_random_weights():
 def test_fit_stream_rejects_empty_validation():
     model = new_model(SmallModel, Representation())
     with pytest.raises(ValueError, match="validation set is empty"):
-        fit_stream(model, [frame(random_positions(10, seed=1))], frame([]), FitConfig())
+        fit_stream(model, lambda: [frame(random_positions(10, seed=1))], frame([]), FitConfig())
 
 
 class CutAfterOneEpoch:
@@ -63,11 +63,11 @@ class CutAfterOneEpoch:
     def __init__(self, frames):
         self.frames, self.readings = frames, 0
 
-    def __iter__(self):
+    def __call__(self):
         self.readings += 1
         if self.readings > 1:
             raise RuntimeError("cut")
-        return iter(self.frames)
+        return self.frames
 
 
 @pytest.mark.parametrize("model_class", [SmallModel, NeuralEvalModel])
@@ -76,7 +76,7 @@ def test_a_fit_cut_after_an_epoch_resumes_as_if_it_had_not_stopped(tmp_path, mod
     training, validation = [frame(boards[:48])], frame(boards[48:])
     config = FitConfig(max_epochs=2, patience=5, batch_size=16)
     whole = new_model(model_class, Representation())
-    expected = fit_stream(whole, training, validation, config)
+    expected = fit_stream(whole, lambda: training, validation, config)
 
     checkpoint = tmp_path / "fit.npz"
     with pytest.raises(RuntimeError, match="cut"):
@@ -89,7 +89,7 @@ def test_a_fit_cut_after_an_epoch_resumes_as_if_it_had_not_stopped(tmp_path, mod
         )
     assert checkpoint_config(checkpoint)["max_epochs"] == 2
     resumed = new_model(model_class, Representation())
-    summary = fit_stream(resumed, training, validation, config, checkpoint=checkpoint)
+    summary = fit_stream(resumed, lambda: training, validation, config, checkpoint=checkpoint)
 
     for key in ("epochs", "best_epoch", "train_rows"):
         assert summary[key] == expected[key]

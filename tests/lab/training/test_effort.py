@@ -15,6 +15,7 @@ from chess_lab.training import effort
 from chess_lab.training.effort import (
     MIN_POSITIONS,
     TRIAL_MAX_ROWS,
+    Data,
     Plan,
     Timing,
     effort_config,
@@ -22,7 +23,11 @@ from chess_lab.training.effort import (
     search,
     trial_rows,
 )
+from chess_lab.training.epochs import FitConfig
 from tests.conftest import material_cp, random_positions
+
+#: Data of the searches whose fit is replaced: nothing is read.
+DATA = Data(Path("."), Path("."), None)
 
 
 def write_fixture_shards(raw: Path, side: Path, count: int, seed: int) -> list[str]:
@@ -71,12 +76,8 @@ def test_effort_caps_positions_at_available_rows():
     assert effort_config(100, 5_000).positions == 5_000
 
 
-def test_effort_fixed_settings():
-    low, high = effort_config(0, 10**9), effort_config(100, 10**9)
-    assert low.trials == 0 and high.trials == 5
-    for plan in (low, effort_config(50, 10**9), high):  # effort does not change the recipe
-        assert (plan.max_epochs, plan.patience) == (100, 3)
-    assert low.batch_size == high.batch_size == 4096
+def test_trials_start_at_effort_40():
+    assert [effort_config(e, 10**9).trials for e in (0, 39, 40, 55, 100)] == [0, 0, 1, 2, 5]
 
 
 def test_trial_rows_are_a_tenth_capped():
@@ -106,27 +107,26 @@ def test_count_rows_counts_exact_train_rows_from_sidecars(tmp_path):
 def test_estimate_formula_on_fixed_timing():
     timing = Timing(seconds_per_position=1e-3, encode_seconds=2.0, score_seconds=0.5)
     # Final fit only: 1000 positions * 1 epoch * 1e-3 s, plus encode 2.0 and one score of 0.5.
-    no_trials = Plan(1000, 1, patience=2, trials=0, batch_size=4096)
-    assert estimated_seconds(no_trials, timing) == pytest.approx(1.0 + 2.0 + 0.5)
+    no_trials = Plan(1000, trials=0)
+    assert estimated_seconds(no_trials, timing, 1) == pytest.approx(1.0 + 2.0 + 0.5)
     # Two random trials and the defaults, each on 10% of 10000 positions: training
     # (1 + 0.3) * 10000 * 3 * 1e-3 = 39 s; four fits each with encode 2.0 and 3 epochs of
     # 0.5 s scoring: 4 * (2.0 + 1.5) = 14 s.
-    with_trials = Plan(10_000, 3, patience=2, trials=2, batch_size=4096)
-    assert estimated_seconds(with_trials, timing) == pytest.approx(39.0 + 14.0)
+    with_trials = Plan(10_000, trials=2)
+    assert estimated_seconds(with_trials, timing, 3) == pytest.approx(39.0 + 14.0)
 
 
 def test_search_keeps_the_trial_with_the_lowest_validation_loss(monkeypatch):
     calls = []
     losses = iter([0.9, 0.4, 0.6, 0.5])
 
-    def fake_fit(model_class, rep, raw_dir, sidecar_dir, validation, positions, config):
+    def fake_fit(model_class, rep, data, positions, config):
         calls.append(config)
         return None, {"val_losses": [next(losses)]}
 
     monkeypatch.setattr(effort, "fit", fake_fit)
-    plan = Plan(1000, 1, patience=2, trials=3, batch_size=4096)
-    best = search(NeuralEvalModel, Representation(), Path("."), Path("."), None, plan,
-                  log=lambda line: None)  # fmt: skip
+    plan = Plan(1000, trials=3)
+    best = search(NeuralEvalModel, Representation(), DATA, plan, FitConfig(), log=lambda line: None)
     assert len(calls) == 4  # the defaults and three random candidates
     assert (calls[0].l2, calls[0].lr) == (1e-6, 0.01)
     assert best == {"l2": calls[1].l2, "lr": calls[1].lr}
@@ -136,9 +136,8 @@ def test_search_keeps_the_trial_with_the_lowest_validation_loss(monkeypatch):
 def test_search_keeps_the_defaults_when_the_only_draw_is_worse(monkeypatch):
     losses = iter([0.3, 0.8])
     monkeypatch.setattr(effort, "fit", lambda *a, **k: (None, {"val_losses": [next(losses)]}))
-    plan = Plan(1000, 1, patience=2, trials=1, batch_size=4096)
-    best = search(NeuralEvalModel, Representation(), Path("."), Path("."), None, plan,
-                  log=lambda line: None)  # fmt: skip
+    plan = Plan(1000, trials=1)
+    best = search(NeuralEvalModel, Representation(), DATA, plan, FitConfig(), log=lambda line: None)
     assert best == {"l2": 1e-6, "lr": 0.01}
 
 
@@ -157,13 +156,14 @@ def test_trial_path_reads_only_the_train_split(tmp_path, monkeypatch):
         return real_iter_batches(selection, *args, **kwargs)
 
     def reading_fit_stream(model, batches, validation, config, **kwargs):
-        list(batches)  # reads the stream as the fit would, without training
+        list(batches())  # reads the stream as the fit would, without training
         return {"val_losses": [0.5]}
 
     monkeypatch.setattr(effort, "iter_batches", recording_iter_batches)
     monkeypatch.setattr(effort, "fit_stream", reading_fit_stream)
     lines = []
-    search(NeuralEvalModel, Representation(), raw, side, validation, plan, log=lines.append)
+    data = Data(raw, side, validation)
+    search(NeuralEvalModel, Representation(), data, plan, FitConfig(), log=lines.append)
     assert splits and set(splits) == {TRAIN}
     assert len(lines) == 2 and lines[1].startswith("trial 2/2")
 

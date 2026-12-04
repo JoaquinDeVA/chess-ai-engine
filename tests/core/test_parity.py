@@ -53,12 +53,12 @@ def test_core_score_matches_a_dense_numpy_reference(model_class):
 
 def keras_logits(model: NeuralEvalModel, boards: list[chess.Board]) -> np.ndarray:
     """The logits of the training graph of ``model`` for ``boards``."""
-    from chess_lab.training.epochs import encode_frame
+    from chess_lab.training.epochs import FitConfig, encode_frame
     from chess_lab.training.neural import _assign, _keras_network, _padded, _training_keras
 
     width = _core.MAX_ENTRIES
     network, parts = _keras_network(
-        _training_keras(), [w.shape for w, _ in model.layers], width, 0.0
+        _training_keras(FitConfig.threads), [w.shape for w, _ in model.layers], width, 0.0
     )
     _assign(parts, model.layers)
     index, value, _ = _padded(encode_frame(Representation(), frame(boards)), width)

@@ -1,14 +1,13 @@
 """Effort-based training of the networks: one number (0-100) sets the data size and the search.
 
-:func:`effort_config` maps the effort to a configuration; :func:`calibrate` times a short fit to
+:func:`effort_config` maps the effort to a plan; :func:`calibrate` times a short fit to
 estimate the duration; :func:`search` runs the random hyper-parameter trials; :func:`fit` streams
 the TRAIN split of the raw shards through :func:`chess_lab.training.neural.fit_stream`.
 """
 
 import math
-import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
@@ -20,9 +19,7 @@ from chess_lab.datasets.sidecar import Selection, iter_batches
 from chess_lab.datasets.split import TRAIN
 from chess_lab.defaults import SAMPLE_SEED
 from chess_lab.models.definitions import Layer, NeuralEvalModel
-from chess_lab.models.target import (
-    Representation,
-)
+from chess_lab.models.target import Representation
 from chess_lab.training.epochs import FitConfig, encode_frame
 from chess_lab.training.neural import fit_stream, new_model
 
@@ -39,22 +36,31 @@ TRIAL_FRACTION = 0.1
 TRIAL_MAX_ROWS = 5_000_000
 L2_RANGE = (1e-7, 1e-3)
 LR_RANGE = (1e-3, 3e-2)
-#: Featurization processes of the real runs (leaves two cores free).
-WORKERS = max(1, (os.cpu_count() or 1) - 2)
 
 
 @dataclass(frozen=True)
 class Plan:
-    """What an effort level sets, with the parts of the recipe that size the run.
+    """What an effort level sets; the rest of the run is the recipe of :class:`FitConfig`.
 
     The field names are the keys printed and kept in the model card (``effort_config``).
     """
 
     positions: int
-    max_epochs: int
-    patience: int
     trials: int
-    batch_size: int
+
+
+@dataclass(frozen=True)
+class Data:
+    """The rows a fit reads: the TRAIN split of the raw shards, and validation rows.
+
+    :param raw_dir: Directory with the raw shards.
+    :param sidecar_dir: Directory with their sidecars.
+    :param validation: Validation rows, for early stopping.
+    """
+
+    raw_dir: Path
+    sidecar_dir: Path
+    validation: pd.DataFrame
 
 
 def effort_config(effort: int, available: int) -> Plan:
@@ -62,7 +68,7 @@ def effort_config(effort: int, available: int) -> Plan:
 
     The effort is a percentage of ``available``: effort 30 trains on 30 % of the TRAIN rows and
     effort 100 on all of them, with a floor of ``MIN_POSITIONS``. Hyper-parameter trials start at
-    effort 40. The rest of the plan is the recipe of :class:`FitConfig`.
+    effort 40.
 
     :param effort: Effort level, ``0..100``.
     :param available: Number of TRAIN rows available.
@@ -72,13 +78,9 @@ def effort_config(effort: int, available: int) -> Plan:
     if not 0 <= effort <= MAX_EFFORT:
         raise ValueError(f"effort must be between 0 and {MAX_EFFORT}, got {effort}")
     target = available * effort // MAX_EFFORT
-    recipe = FitConfig()
     return Plan(
         positions=min(available, max(MIN_POSITIONS, target)),
-        max_epochs=recipe.max_epochs,
-        patience=recipe.patience,
         trials=0 if effort < 40 else 1 + (effort - 40) // 15,
-        batch_size=recipe.batch_size,
     )
 
 
@@ -95,34 +97,10 @@ class Timing(NamedTuple):
     score_seconds: float
 
 
-class _Epochs:
-    """Re-iterable stream: every iteration starts a new pass over the same sample."""
-
-    def __init__(self, make: Callable[[], Iterator[pd.DataFrame]]):
-        self._make = make
-
-    def __iter__(self) -> Iterator[pd.DataFrame]:
-        return self._make()
-
-
-def fit_config(plan: Plan, l2: float, lr: float) -> FitConfig:
-    """Configuration of a fit of ``plan`` with these hyper-parameters, on ``WORKERS`` processes."""
-    return FitConfig(
-        l2=l2,
-        lr=lr,
-        batch_size=plan.batch_size,
-        max_epochs=plan.max_epochs,
-        patience=plan.patience,
-        workers=WORKERS,
-    )
-
-
 def fit(
     model_class: type,
     rep: Representation,
-    raw_dir: Path,
-    sidecar_dir: Path,
-    validation: pd.DataFrame,
+    data: Data,
     positions: int,
     config: FitConfig,
     seed: int = SAMPLE_SEED,
@@ -135,11 +113,9 @@ def fit(
 
     :param model_class: A concrete :class:`NeuralEvalModel` subclass.
     :param rep: Representation of the target.
-    :param raw_dir: Directory with the raw shards.
-    :param sidecar_dir: Directory with their sidecars.
-    :param validation: Validation rows, for early stopping.
+    :param data: The shards and the validation rows.
     :param positions: TRAIN rows used for each epoch.
-    :param config: Fit configuration (see :func:`fit_config`).
+    :param config: Fit configuration.
     :param seed: Seed of the TRAIN sample (the same seed gives the same rows).
     :param use_cache: Keep the encoded batches in ``data/cache`` and reuse them.
     :param checkpoint: Checkpoint file of :func:`chess_lab.training.neural.fit_stream`, or None.
@@ -151,13 +127,8 @@ def fit(
     model = new_model(model_class, rep)
     if initial is not None:
         model.layers = initial
-    batches = _Epochs(
-        lambda: iter_batches(
-            Selection(raw_dir, sidecar_dir, TRAIN, quiet_only=True, mate_keep=rep.mate_keep),
-            config.batch_size,
-            positions,
-            seed,
-        )
+    selection = Selection(
+        data.raw_dir, data.sidecar_dir, TRAIN, quiet_only=True, mate_keep=rep.mate_keep
     )
     cache = None
     if use_cache:
@@ -168,22 +139,23 @@ def fit(
             seed,
             True,  # quiet positions only: part of the key of the cached batches
             config.batch_size,
-            raw_dir,
-            sidecar_dir,
+            data.raw_dir,
+            data.sidecar_dir,
         )
     summary = fit_stream(
-        model, batches, validation, config, cache_dir=cache, checkpoint=checkpoint, notes=notes
+        model,
+        lambda: iter_batches(selection, config.batch_size, positions, seed),
+        data.validation,
+        config,
+        cache_dir=cache,
+        checkpoint=checkpoint,
+        notes=notes,
     )
     return model, summary
 
 
 def calibrate(
-    model_class: type,
-    rep: Representation,
-    raw_dir: Path,
-    sidecar_dir: Path,
-    validation: pd.DataFrame,
-    plan: Plan,
+    model_class: type, rep: Representation, data: Data, plan: Plan, config: FitConfig
 ) -> Timing:
     """Time a one-epoch fit and split its cost into training and validation.
 
@@ -193,22 +165,20 @@ def calibrate(
 
     :param model_class: A concrete :class:`NeuralEvalModel` subclass.
     :param rep: Representation of the target.
-    :param raw_dir: Directory with the raw shards.
-    :param sidecar_dir: Directory with their sidecars.
-    :param validation: Validation rows (as used by the real runs).
+    :param data: The shards and the validation rows (as used by the real runs).
     :param plan: Output of :func:`effort_config`.
+    :param config: Configuration of the real runs; the timed fit has one epoch.
     :return: The measured :class:`Timing`.
     """
-    config = replace(fit_config(plan, FitConfig.l2, FitConfig.lr), max_epochs=1)
     rows = min(TIMED_POSITIONS, plan.positions)
-    model, summary = fit(model_class, rep, raw_dir, sidecar_dir, validation, rows, config)
+    model, summary = fit(model_class, rep, data, rows, replace(config, max_epochs=1))
 
     started = time.perf_counter()
-    encode_frame(rep, validation)
+    encode_frame(rep, data.validation)
     encode_seconds = time.perf_counter() - started
     evaluator = model.evaluator()
     started = time.perf_counter()
-    for fen in validation["fen"]:
+    for fen in data.validation["fen"]:
         evaluator.evaluate(fen, True)
     score_seconds = time.perf_counter() - started
 
@@ -234,7 +204,7 @@ def trial_rows(positions: int) -> int:
 
 
 def trial_count(plan: Plan) -> int:
-    """Fits of the hyper-parameter search: the defaults and ``plan["trials"]`` random candidates.
+    """Fits of the hyper-parameter search: the defaults and ``plan.trials`` random candidates.
 
     :param plan: Output of :func:`effort_config`.
     :return: 0 when the plan has no trials.
@@ -242,7 +212,7 @@ def trial_count(plan: Plan) -> int:
     return plan.trials + 1 if plan.trials else 0
 
 
-def estimated_seconds(plan: Plan, timing: Timing, cached: bool = False) -> float:
+def estimated_seconds(plan: Plan, timing: Timing, max_epochs: int, cached: bool = False) -> float:
     """Estimated duration of the trials and the final fit.
 
     The trials refit on :func:`trial_rows` rows each, but each of them featurizes and scores
@@ -250,50 +220,46 @@ def estimated_seconds(plan: Plan, timing: Timing, cached: bool = False) -> float
 
     :param plan: Output of :func:`effort_config`.
     :param timing: Output of :func:`calibrate`.
+    :param max_epochs: Epochs of each fit (an upper bound).
     :param cached: True when the batches are cached (only the first epoch encodes).
     :return: Training part ``(positions + trials * trial_rows) * epochs * s_per_position``
         plus validation part ``(1 + trials) * (encode + epochs * score)``.
     """
     trials = trial_count(plan)
     fits = 1 + trials
+    rows = plan.positions + trials * trial_rows(plan.positions)
     if cached:
         # The first epoch encodes and stores the batches; later epochs only fit on the cache.
-        per_position = timing.seconds_per_position + (plan.max_epochs - 1) * CACHED_SECONDS_PER_ROW
-        training = (plan.positions + trials * trial_rows(plan.positions)) * per_position
+        per_position = timing.seconds_per_position + (max_epochs - 1) * CACHED_SECONDS_PER_ROW
+        training = rows * per_position
     else:
-        training = (
-            (plan.positions + trials * trial_rows(plan.positions))
-            * plan.max_epochs
-            * timing.seconds_per_position
-        )
-    validation = fits * (timing.encode_seconds + plan.max_epochs * timing.score_seconds)
+        training = rows * max_epochs * timing.seconds_per_position
+    validation = fits * (timing.encode_seconds + max_epochs * timing.score_seconds)
     return training + validation
 
 
 def search(
     model_class: type,
     rep: Representation,
-    raw_dir: Path,
-    sidecar_dir: Path,
-    validation: pd.DataFrame,
+    data: Data,
     plan: Plan,
+    config: FitConfig,
     log: Callable[[str], None] = print,
 ) -> Dict[str, float]:
     """Random search over ``l2`` and ``lr``, scored by the best validation loss.
 
-    The first candidate is the defaults, so a random draw replaces them only if it does better.
-    Each trial fits on :func:`trial_rows` rows.
+    The first candidate is the ``l2`` and ``lr`` of ``config``, so a random draw replaces them
+    only if it does better. Each trial fits on :func:`trial_rows` rows.
 
     :param model_class: A concrete :class:`NeuralEvalModel` subclass.
     :param rep: Representation of the target.
-    :param raw_dir: Directory with the raw shards.
-    :param sidecar_dir: Directory with their sidecars.
-    :param validation: Validation rows.
+    :param data: The shards and the validation rows.
     :param plan: Output of :func:`effort_config`.
+    :param config: Configuration of the trials, but for ``l2`` and ``lr``.
     :param log: Receives one line per trial.
-    :return: The best ``{"l2": ..., "lr": ...}``; the defaults if there are no trials.
+    :return: The best ``{"l2": ..., "lr": ...}``; those of ``config`` if there are no trials.
     """
-    best = {"l2": FitConfig.l2, "lr": FitConfig.lr}
+    best = {"l2": config.l2, "lr": config.lr}
     if plan.trials == 0:
         return best
     rng = np.random.default_rng(SAMPLE_SEED)
@@ -304,15 +270,7 @@ def search(
     ]
     best_loss = math.inf
     for trial, candidate in enumerate(candidates, 1):
-        _, summary = fit(
-            model_class,
-            rep,
-            raw_dir,
-            sidecar_dir,
-            validation,
-            rows,
-            fit_config(plan, candidate["l2"], candidate["lr"]),
-        )
+        _, summary = fit(model_class, rep, data, rows, replace(config, **candidate))
         loss = min(summary["val_losses"])
         log(
             f"trial {trial}/{len(candidates)}{' (defaults)' if trial == 1 else ''}: "

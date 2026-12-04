@@ -16,7 +16,8 @@ def test_report_renders_the_columns(isolated_cards):
         training={
             "effort": 40,
             "date": "2026-11-20",
-            "effort_config": {"positions": 29_280_737, "max_epochs": 40},
+            "effort_config": {"positions": 29_280_737},
+            "config": {"max_epochs": 40},
             "representation": representation,
         },
         accuracy=ACCURACY,

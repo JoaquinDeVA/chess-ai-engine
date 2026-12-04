@@ -61,27 +61,39 @@ def test_workers_give_the_same_frames_as_one_worker_and_restore_the_environment(
     assert {name: os.environ.get(name) for name in epochs._THREAD_ENV} == env_before
 
 
+class FakeTrainer:
+    """One frame of one row per epoch, with the given validation loss per epoch."""
+
+    def __init__(self, val_losses, frame=(None,)):
+        self.lr, self.epoch, self.losses, self.frame = 0.1, 0, iter(val_losses), frame
+
+    def frames(self, executor):
+        return list(self.frame)
+
+    def prepare(self, encoded):
+        return encoded
+
+    def train_batch(self, prepared):
+        return 1.0, 1
+
+    def validation_loss(self):
+        self.epoch += 1
+        return next(self.losses)
+
+    def get_lr(self):
+        return self.lr
+
+    def set_lr(self, lr):
+        self.lr = lr
+
+    def snapshot(self):
+        return self.epoch
+
+
 def _run(val_losses, **cfg):
     """The epoch loop on one fake frame, with the given validation loss per epoch."""
-    state = {"lr": 0.1, "epoch": 0}
-    losses = iter(val_losses)
-
-    def validation_loss():
-        state["epoch"] += 1
-        return next(losses)
-
     config = epochs.FitConfig(**{"max_epochs": len(val_losses), "patience": 99, **cfg})
-    return epochs.run_epochs(
-        cfg=config,
-        started=time.perf_counter(),
-        frames=lambda executor: [None],
-        train_batch=lambda encoded: (1.0, 1),
-        validation_loss=validation_loss,
-        get_lr=lambda: state["lr"],
-        set_lr=lambda value: state.update(lr=value),
-        snapshot=lambda: state["epoch"],
-        initial_best=0,
-    )
+    return epochs.run_epochs(config, FakeTrainer(val_losses), time.perf_counter(), 0)
 
 
 def test_lr_decay_keeps_training_with_a_smaller_rate_until_max_epochs():
@@ -119,15 +131,7 @@ def test_a_non_finite_validation_loss_is_refused():
 def test_an_epoch_without_rows_is_refused():
     with pytest.raises(ValueError, match="no rows"):
         epochs.run_epochs(
-            cfg=epochs.FitConfig(max_epochs=1),
-            started=time.perf_counter(),
-            frames=lambda executor: [],
-            train_batch=lambda encoded: (0.0, 0),
-            validation_loss=lambda: 0.5,
-            get_lr=lambda: 0.1,
-            set_lr=lambda value: None,
-            snapshot=lambda: None,
-            initial_best=None,
+            epochs.FitConfig(max_epochs=1), FakeTrainer([0.5], frame=()), time.perf_counter(), None
         )
 
 

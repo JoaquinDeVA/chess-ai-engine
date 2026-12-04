@@ -8,11 +8,12 @@ weights (:func:`~.neural.warm_layers`: the new network starts with its exact out
 
 import argparse
 import json
+import os
 import re
 import time
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, Optional
 
 from chess_engine.paths import ROOT
 from chess_lab.datasets.sidecar import Selection, count_rows, data_fingerprint, load_sample
@@ -27,15 +28,7 @@ from chess_lab.models.store.cards import clear_measurements, current_commit, tod
 from chess_lab.models.store.loader import artifact_path
 from chess_lab.models.target import DEFAULT_MATE_KEEP, Representation
 
-from .effort import (
-    Plan,
-    calibrate,
-    effort_config,
-    estimated_seconds,
-    fit,
-    fit_config,
-    search,
-)
+from .effort import Data, Plan, calibrate, effort_config, estimated_seconds, fit, search
 from .epochs import FitConfig
 from .neural import checkpoint_config, environment, warm_layers
 
@@ -48,6 +41,23 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     :param argv: Arguments (default: ``sys.argv[1:]``).
     :return: Parsed arguments.
     """
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.init is not None and args.tag is None:
+        parser.error("--init needs --tag: the warm start would overwrite the untagged model")
+    if args.tag is not None and not re.fullmatch(r"[A-Za-z0-9._-]+", args.tag):
+        parser.error(f"--tag must contain only letters, digits, '.', '_' or '-': {args.tag!r}")
+    if args.lr is not None and not args.lr > 0:
+        parser.error(f"--lr must be positive: {args.lr}")
+    if args.l2 is not None and not args.l2 >= 0:
+        parser.error(f"--l2 must not be negative: {args.l2}")
+    if args.trials is not None and args.trials < 0:
+        parser.error(f"--trials must not be negative: {args.trials}")
+    return args
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The options of the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, choices=[NeuralEvalModel.name])
     parser.add_argument("--output", type=Path, help="where to save (default: data/models)")
@@ -98,18 +108,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--init",
         help="start from this trained network (name@tag) instead of random weights; needs --tag",
     )
-    args = parser.parse_args(argv)
-    if args.init is not None and args.tag is None:
-        parser.error("--init needs --tag: the warm start would overwrite the untagged model")
-    if args.tag is not None and not re.fullmatch(r"[A-Za-z0-9._-]+", args.tag):
-        parser.error(f"--tag must contain only letters, digits, '.', '_' or '-': {args.tag!r}")
-    if args.lr is not None and not args.lr > 0:
-        parser.error(f"--lr must be positive: {args.lr}")
-    if args.l2 is not None and not args.l2 >= 0:
-        parser.error(f"--l2 must not be negative: {args.l2}")
-    if args.trials is not None and args.trials < 0:
-        parser.error(f"--trials must not be negative: {args.trials}")
-    return args
+    return parser
 
 
 def parse_representation(text: Optional[str]) -> Representation:
@@ -155,27 +154,27 @@ def effort_representation(args: argparse.Namespace) -> Representation:
     return replace(rep, mate_keep=args.mate_keep)
 
 
-class Run(NamedTuple):
-    """What the arguments and the data resolve to before anything is fitted."""
+@dataclass(frozen=True)
+class Run:
+    """What the arguments and the data resolve to, and the configuration of the final fit."""
 
     args: argparse.Namespace
     model_class: type
     rep: Representation
     plan: Plan
+    data: Data
     initial: Optional[List[Layer]]
     #: What identifies the fit: a checkpoint is only resumed under the same recipe.
     recipe: Dict[str, Any]
-
-
-class Setup(NamedTuple):
-    """The configuration of the final fit and what its checkpoint keeps next to it."""
-
+    #: The fit: the recipe of :class:`FitConfig` until :func:`new_setup` or :func:`resume_setup`
+    #: picks ``l2`` and ``lr``.
     config: FitConfig
-    notes: Dict[str, Any]
+    #: Kept next to the configuration in the checkpoint: the setup time and the recipe.
+    notes: Dict[str, Any] = field(default_factory=dict)
 
 
 def prepare_run(args: argparse.Namespace, model_class: type) -> Optional[Run]:
-    """Representation, warm start, plan and recipe of the run.
+    """Representation, warm start, plan, recipe and validation rows of the run.
 
     :param args: Parsed arguments (``effort``, ``representation``, ``raw``, ``sidecar``, ...).
     :param model_class: A concrete :class:`NeuralEvalModel` subclass.
@@ -205,6 +204,8 @@ def prepare_run(args: argparse.Namespace, model_class: type) -> Optional[Run]:
     plan = effort_config(args.effort, available)
     if args.trials is not None:
         plan = replace(plan, trials=args.trials)
+    # Featurization processes: all the cores but two.
+    config = FitConfig(workers=max(1, (os.cpu_count() or 1) - 2))
     recipe = {
         "model": args.model,
         "effort": args.effort,
@@ -220,20 +221,31 @@ def prepare_run(args: argparse.Namespace, model_class: type) -> Optional[Run]:
     print(f"Effort {args.effort}: {available:,} TRAIN rows available")
     for key, value in asdict(plan).items():
         print(f"  {key}: {value:,}")
+    for key in ("max_epochs", "patience", "batch_size"):
+        print(f"  {key}: {getattr(config, key):,}")
     print(f"  representation: {rep.name}")
-    return Run(args, model_class, rep, plan, initial, recipe)
+    validation = load_sample(
+        Selection(args.raw, args.sidecar, VALIDATION, quiet_only=True, mate_keep=rep.mate_keep),
+        MAX_VALIDATION_ROWS,
+        seed=SAMPLE_SEED,
+    )
+    data = Data(args.raw, args.sidecar, validation)
+    return Run(args, model_class, rep, plan, data, initial, recipe, config)
 
 
-def resume_setup(run: Run, saved: Dict[str, Any]) -> Optional[Setup]:
-    """The setup of the fit that left a checkpoint, if it is the same fit as this run.
+def resume_setup(run: Run, saved: Dict[str, Any]) -> Optional[Run]:
+    """The run with the setup of the fit that left a checkpoint, if it is the same fit.
 
     :param run: This run.
     :param saved: The configuration stored in the checkpoint.
-    :return: The setup, or None (with the differences printed) if the recipe or the
-        configuration changed; the number of workers may differ.
+    :return: The run, or None (with the differences printed) if the recipe or the
+        configuration changed; the fields of :attr:`FitConfig.SPEED` may differ.
     """
-    expected = asdict(fit_config(run.plan, saved["l2"], saved["lr"]))
-    changed = sorted(k for k in expected if k != "workers" and saved.get(k) != expected[k])
+    config = replace(run.config, l2=saved["l2"], lr=saved["lr"])
+    expected = asdict(config)
+    changed = sorted(
+        k for k in expected if k not in FitConfig.SPEED and saved.get(k) != expected[k]
+    )
     left = saved.get("recipe", {})
     changed += [f"recipe.{k}" for k in run.recipe if left.get(k) != run.recipe[k]]
     if changed:
@@ -244,22 +256,21 @@ def resume_setup(run: Run, saved: Dict[str, Any]) -> Optional[Setup]:
         return None
     print(f"Resuming the final fit from {run.args.checkpoint}")
     notes = {"setup_seconds": saved["setup_seconds"], "recipe": saved["recipe"]}
-    return Setup(FitConfig.from_saved(saved), notes)
+    return replace(run, config=config, notes=notes)
 
 
-def new_setup(run: Run, validation: Any, started: float) -> Setup:
+def new_setup(run: Run, started: float) -> Run:
     """Time the model, search the hyper-parameters and configure the final fit.
 
     :param run: This run.
-    :param validation: Validation rows.
     :param started: ``time.perf_counter()`` at the start of the run.
-    :return: The setup. Its notes keep the time spent and the recipe, so a resumed fit still
-        counts the timing and the trials and refuses to go on under another recipe.
+    :return: The run with its final configuration. Its notes keep the time spent and the recipe,
+        so a resumed fit still counts the timing and the trials and refuses to go on under
+        another recipe.
     """
-    args, plan = run.args, run.plan
-    data = (run.model_class, run.rep, args.raw, args.sidecar, validation, plan)
-    timing = calibrate(*data)
-    estimate = estimated_seconds(plan, timing, cached=not args.no_cache)
+    args, plan, config = run.args, run.plan, run.config
+    timing = calibrate(run.model_class, run.rep, run.data, plan, config)
+    estimate = estimated_seconds(plan, timing, config.max_epochs, cached=not args.no_cache)
     print(
         f"Timed: {timing.seconds_per_position * 1e6:.1f} us per position, "
         f"validation {timing.encode_seconds:.2f} s to featurize and "
@@ -268,18 +279,17 @@ def new_setup(run: Run, validation: Any, started: float) -> Setup:
     print(
         f"Estimated duration (upper bound, early stopping ends sooner): {format_duration(estimate)}"
     )
-    best = search(*data)
+    best = search(run.model_class, run.rep, run.data, plan, config)
     lr = best["lr"] if args.lr is None else args.lr
     l2 = best["l2"] if args.l2 is None else args.l2
     notes = {"setup_seconds": round(time.perf_counter() - started, 3), "recipe": run.recipe}
-    return Setup(fit_config(plan, l2, lr), notes)
+    return replace(run, config=replace(config, l2=l2, lr=lr), notes=notes)
 
 
-def write_card(run: Run, setup: Setup, model: Any, path: Path, summary: Dict[str, Any]) -> None:
+def write_card(run: Run, model: Any, path: Path, summary: Dict[str, Any]) -> None:
     """Replace the training section of the model card and drop its old measurements.
 
     :param run: This run.
-    :param setup: Configuration of the final fit.
     :param model: The fitted model.
     :param path: Where it was saved.
     :param summary: Summary of the final fit.
@@ -304,7 +314,7 @@ def write_card(run: Run, setup: Setup, model: Any, path: Path, summary: Dict[str
             "recipe": run.recipe,
             **summary,
             "config": config,
-            "seconds": round(setup.notes["setup_seconds"] + summary["seconds"], 3),
+            "seconds": round(run.notes["setup_seconds"] + summary["seconds"], 3),
             "train_samples": summary["train_rows"],
             "effort": args.effort,
             "effort_config": asdict(run.plan),
@@ -329,35 +339,28 @@ def train_by_effort(args: argparse.Namespace, model_class: type) -> int:
     run = prepare_run(args, model_class)
     if run is None:
         return 2
-    validation = load_sample(
-        Selection(args.raw, args.sidecar, VALIDATION, quiet_only=True, mate_keep=run.rep.mate_keep),
-        MAX_VALIDATION_ROWS,
-        seed=SAMPLE_SEED,
-    )
     saved = checkpoint_config(args.checkpoint)
-    setup = new_setup(run, validation, started) if saved is None else resume_setup(run, saved)
-    if setup is None:
+    run = new_setup(run, started) if saved is None else resume_setup(run, saved)
+    if run is None:
         return 2
-    print(f"Final fit with l2={setup.config.l2:.2e}, lr={setup.config.lr:.2e}")
+    print(f"Final fit with l2={run.config.l2:.2e}, lr={run.config.lr:.2e}")
     model, summary = fit(
         model_class,
         run.rep,
-        args.raw,
-        args.sidecar,
-        validation,
+        run.data,
         run.plan.positions,
-        setup.config,
+        run.config,
         seed=args.seed,
         use_cache=not args.no_cache,
         checkpoint=args.checkpoint,
         initial=run.initial,
-        notes=setup.notes,
+        notes=run.notes,
     )
 
     path = model.save(args.output or artifact_path(model_spec(args)))
     if args.checkpoint is not None:
         args.checkpoint.unlink(missing_ok=True)
-    write_card(run, setup, model, path, summary)
+    write_card(run, model, path, summary)
     print(f"Saved {path}")
     return 0
 

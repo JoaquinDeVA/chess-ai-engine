@@ -162,3 +162,31 @@ def test_a_match_that_cannot_be_resumed_is_an_error(script, tmp_path, monkeypatc
     monkeypatch.setattr(script.subprocess, "Popen", lambda *a, **k: pytest.fail("played"))
     runner.turn({"name": "x"})
     assert runner.state("x")["status"] == "error"
+
+
+def test_settle_counts_failures_and_a_verdict_wins(script):
+    none = {"verdict": None}
+    state = {"status": "running", "failures": 0}
+    for _ in range(script.MAX_FAILURES - 1):
+        script.settle(state, True, none, False)
+    assert state == {"status": "running", "failures": script.MAX_FAILURES - 1}
+    script.settle(state, True, none, False)
+    assert state["status"] == "error"
+    state = {"status": "running", "failures": 2}
+    script.settle(state, False, {"verdict": "H1"}, True)
+    assert state == {"status": "H1", "failures": 0}
+    script.settle(state := {"status": "running"}, False, none, True)
+    assert state["status"] == "cap"
+
+
+def test_append_llr_writes_the_header_once(script, tmp_path):
+    path = tmp_path / "llr.csv"
+    found = {"llr": 1.5, "elo": 3.0, "err": 2.0}
+    script.append_llr(path, 200, found, "running")
+    script.append_llr(path, 400, found, "H1")
+    lines = path.read_text().splitlines()
+    assert lines[0] == "utc,games,llr,elo,err,status"
+    assert [line.split(",")[1:] for line in lines[1:]] == [
+        ["200", "1.5", "3.0", "2.0", "running"],
+        ["400", "1.5", "3.0", "2.0", "H1"],
+    ]

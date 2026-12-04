@@ -123,6 +123,10 @@ impl Search<'_> {
 
     /// Static value of the position for the side to move.
     fn static_value(&mut self) -> i32 {
+        if cfg!(feature = "search-diagnostics") {
+            let in_table = self.memory.table.probe(&self.state.key()).is_some();
+            self.memory.diagnostics.evaluation(in_table);
+        }
         self.net_state.score(self.state.pos())
     }
 

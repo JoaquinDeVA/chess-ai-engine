@@ -116,10 +116,9 @@ def move_scores(
     for move in moves:
         child = board.copy(stack=False)
         child.push(move)
-        if child.is_checkmate():
-            scores.append(MATE_SCORE)
-        elif child.is_game_over():
-            scores.append(0.5)
+        outcome = child.outcome()
+        if outcome is not None:
+            scores.append(MATE_SCORE if outcome.winner is not None else 0.5)
         else:
             scores.append(evaluator.evaluate(child.fen(), mover == chess.WHITE))
     return np.array(scores, dtype=np.float64)

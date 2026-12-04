@@ -111,9 +111,10 @@ pub fn time_to_depth(net: &Net, depth: usize, path: &str, limit: f64) -> Result<
         nodes_by_depth: vec![0; depth + 1],
         diagnostics: SearchDiagnostics::default(),
     };
+    // One table for all positions, cleared outside the clock (see `bench_once`).
+    let mut memory = Memory::new(1, DEFAULT_HASH_MB);
     for (number, fen) in fens.iter().enumerate() {
-        let mut memory = Memory::new(1, DEFAULT_HASH_MB);
-        memory.diagnostics = totals.diagnostics;
+        memory.clear();
         let mut state = GameState::from_moves(fen, &[])?;
         let origin = Instant::now();
         let clock = || origin.elapsed().as_secs_f64();
@@ -250,6 +251,11 @@ fn print_counters(c: &SearchDiagnostics, total_nodes: u64) {
         c.stores,
         percent(c.evictions, c.stores),
         percent(c.deeper_evictions, c.stores)
+    );
+    println!(
+        "evaluations {} of positions already in the table {:.1} %",
+        c.evaluations,
+        percent(c.evaluations_in_table, c.evaluations)
     );
     println!(
         "repetition draws {} stores over a repetition {} ({:.3} % of stores)",

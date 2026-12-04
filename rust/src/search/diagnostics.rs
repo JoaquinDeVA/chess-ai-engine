@@ -14,6 +14,9 @@ pub struct SearchDiagnostics {
     pub table_probes: u64,
     pub table_hits: u64,
     pub table_cuts: u64,
+    /// Static evaluations, and those of a position the table already holds.
+    pub evaluations: u64,
+    pub evaluations_in_table: u64,
     /// Beta cutoffs of the main search, and those of the first move tried.
     pub cuts: u64,
     pub first_move_cuts: u64,
@@ -46,6 +49,12 @@ impl SearchDiagnostics {
     #[inline]
     pub(super) fn table_cut(&mut self) {
         self.table_cuts += ONE;
+    }
+
+    #[inline]
+    pub(super) fn evaluation(&mut self, in_table: bool) {
+        self.evaluations += ONE;
+        self.evaluations_in_table += ONE * u64::from(in_table);
     }
 
     #[inline]

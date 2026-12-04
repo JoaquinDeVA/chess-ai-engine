@@ -4,9 +4,9 @@
 //! that plays (`net_pst_threats_w128_ob8_both`): `docs/RESULTS.md` has the SPRT that decided them
 //! (`sp_threats_both_vs_both_opt`).
 
-use crate::board::piece_value;
-use shakmaty::attacks::{bishop_attacks, king_attacks, knight_attacks, rook_attacks};
-use shakmaty::{Bitboard, Board, Chess, Color, File, Position, Role};
+use crate::board::{least_valuable_attacker, piece_value};
+use shakmaty::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
+use shakmaty::{Bitboard, Board, Chess, Color, Position};
 
 /// Dense threat inputs: two best capture gains, two en-prise counts and the check flag.
 pub(super) const THREAT_INPUTS: usize = 5;
@@ -14,19 +14,14 @@ const GAIN_SCALE: f64 = 9.0;
 const EN_PRISE_SCALE: f64 = 4.0;
 
 /// Every square that some piece of `side` attacks, own pieces included (so also the squares it
-/// defends). Pawns by shifting the whole set, each other role by its attack table.
+/// defends). Each piece by its attack table.
 fn attacked_by(board: &Board, side: Color) -> Bitboard {
     let occupied = board.occupied();
     let mine = board.by_color(side);
-    let pawns = (board.pawns() & mine).0;
-    let (towards_h, towards_a) = if side == Color::White {
-        (pawns << 9, pawns << 7)
-    } else {
-        (pawns >> 7, pawns >> 9)
-    };
-    let mut map = Bitboard(
-        (towards_h & !Bitboard::from(File::A).0) | (towards_a & !Bitboard::from(File::H).0),
-    );
+    let mut map = Bitboard::EMPTY;
+    for from in board.pawns() & mine {
+        map |= pawn_attacks(side, from);
+    }
     for from in board.knights() & mine {
         map |= knight_attacks(from);
     }
@@ -50,32 +45,9 @@ fn en_prise(board: &Board, attacker: Color, attacks: Bitboard, defences: Bitboar
     for square in board.by_color(!attacker) & !board.kings() & attacks {
         let target = piece_value(board.role_at(square).expect("occupied"));
         let gain = if defences.contains(square) {
-            let mine = board.by_color(attacker);
-            let cheapest = if target == piece_value(Role::Pawn)
-                || (shakmaty::attacks::pawn_attacks(!attacker, square) & board.pawns() & mine).any()
-            {
-                piece_value(Role::Pawn)
-            } else if ((shakmaty::attacks::knight_attacks(square) & board.knights())
-                | (shakmaty::attacks::bishop_attacks(square, occupied) & board.bishops()))
-                & mine
-                != Bitboard(0)
-            {
-                piece_value(Role::Knight)
-            } else if (shakmaty::attacks::rook_attacks(square, occupied) & board.rooks() & mine)
-                .any()
-            {
-                piece_value(Role::Rook)
-            } else if ((shakmaty::attacks::bishop_attacks(square, occupied)
-                | shakmaty::attacks::rook_attacks(square, occupied))
-                & board.queens()
-                & mine)
-                .any()
-            {
-                piece_value(Role::Queen)
-            } else {
-                piece_value(Role::King)
-            };
-            target - cheapest
+            let (cheapest, _) = least_valuable_attacker(board, square, attacker, occupied)
+                .expect("the square is attacked");
+            target - piece_value(cheapest)
         } else {
             target
         };

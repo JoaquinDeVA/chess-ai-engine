@@ -105,7 +105,7 @@ def test_a_fit_cut_after_an_epoch_resumes_as_if_it_had_not_stopped(tmp_path, mod
 def test_save_load_round_trip_gives_identical_scores(tmp_path):
     rep = Representation(k=0.005)
     model = random_net(seed=4, rep=rep)
-    path = model.save(tmp_path / f"{NAME}.npz")
+    path = model.save(tmp_path / f"{NAME}.json")
 
     loaded = SmallModel.load(path)
 
@@ -116,25 +116,16 @@ def test_save_load_round_trip_gives_identical_scores(tmp_path):
 
 
 def test_core_rejects_a_mismatching_input_layer(tmp_path):
-    path = tmp_path / "wrong.npz"
-    meta = {
-        "features": "pst_threats",
-        "rep": Representation().to_dict(),
-        "hidden": [64],
-    }
-    arrays = {"W0": np.zeros((10, 64)), "b0": np.zeros(64)}
-    for index, (weights, bias) in enumerate(
-        new_model(SmallModel, Representation()).layers[1:], start=1
-    ):
-        arrays[f"W{index}"], arrays[f"b{index}"] = weights, bias
-    with open(path, "wb") as handle:
-        np.savez(handle, meta=np.array(json.dumps(meta)), **arrays)
+    path = new_model(SmallModel, Representation()).save(tmp_path / "wrong.json")
+    data = json.loads(path.read_text())
+    data["layers"][0].update(fan_in=10, weights=[0.0] * 10 * 64)
+    path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="773"):
-        SmallModel.load(path).evaluator()
+        SmallModel.load(path)
 
 
 def test_play_path_does_not_import_tensorflow(tmp_path):
-    path = random_net(seed=7, model_class=SmallModel).save(tmp_path / f"{NAME}.npz")
+    path = random_net(seed=7, model_class=SmallModel).save(tmp_path / f"{NAME}.json")
     script = (
         "import sys, chess\n"
         "from chess_lab.models.definitions import load_evaluator\n"

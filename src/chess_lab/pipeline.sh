@@ -8,7 +8,7 @@
 # evaluate a failed model does not stop the others: the step fails after them. Per-model training logs go to
 # $STATE_DIR/logs/. DRY_RUN=1 prints every command (one per line, prefixed "+ ") and writes nothing.
 #
-# Variables (defaults): RAW and SIDECAR (chess_lab.defaults), EFFORT (100), MODELS (every registered model, from chess_lab.models.definitions),
+# Variables (defaults): RAW and SIDECAR (chess_lab.defaults), EFFORT (100), MODELS (the network of chess_lab.models.definitions),
 # STEPS (all of the above), FORCE (0), DRY_RUN (0), STATE_DIR (data/results/pipeline),
 # PYTHON (.venv/bin/python if it exists, else python).
 #
@@ -26,8 +26,8 @@ if [ -z "${PYTHON:-}" ]; then
   if [ -x .venv/bin/python ]; then PYTHON=.venv/bin/python; else PYTHON=python; fi
 fi
 
-# The model list and the folders come from the registry, not from copies here.
-MODELS="${MODELS:-$("$PYTHON" -c "from chess_lab.models.definitions import available_models as a; print(' '.join(a()))")}"
+# The model and the folders come from the laboratory, not from copies here.
+MODELS="${MODELS:-$("$PYTHON" -c "from chess_lab.models.definitions import NeuralEvalModel as m; print(m.name)")}"
 RAW="${RAW:-$("$PYTHON" -c "from chess_lab.defaults import RAW_DIR; print(RAW_DIR)")}"
 SIDECAR="${SIDECAR:-$("$PYTHON" -c "from chess_lab.defaults import SIDECAR_DIR; print(SIDECAR_DIR)")}"
 CARDS=$("$PYTHON" -c "from chess_lab.models.store.cards import CARDS_DIR; print(CARDS_DIR)")
@@ -44,16 +44,12 @@ trained() {
   "$PYTHON" -c "import sys; from chess_lab.models.store.loader import artifact_path as a; sys.exit(0 if a('$1@e$EFFORT').exists() else 1)" 2>/dev/null
 }
 
-registered() {
-  "$PYTHON" -c "import sys; from chess_lab.models.definitions import available_models as a; sys.exit(0 if '$1' in a() else 1)" 2>/dev/null
-}
-
-# Models of MODELS that are registered and (outside a dry run) have a trained artifact.
+# Models of MODELS that (outside a dry run) have a trained artifact.
 present_models() {
   local m out=()
   for m in $MODELS; do
     if [ "$DRY_RUN" = 1 ]; then out+=("$m")
-    elif registered "$m" && trained "$m"; then out+=("$m"); fi
+    elif trained "$m"; then out+=("$m"); fi
   done
   echo "${out[*]:-}"
 }
@@ -68,7 +64,6 @@ step_train() {
   local model failed=0
   [ "$DRY_RUN" = 1 ] || mkdir -p "$STATE_DIR/logs"
   for model in $MODELS; do
-    if [ "$DRY_RUN" != 1 ] && ! registered "$model"; then log "skip train $model: not registered"; continue; fi
     log "train $model"
     if [ "$DRY_RUN" = 1 ]; then
       echo "+ $PYTHON -m chess_lab.training.train --model $model --effort $EFFORT --raw $RAW --sidecar $SIDECAR"

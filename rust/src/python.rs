@@ -47,7 +47,7 @@ impl PyEvaluator {
         Ok(PyEvaluator { net })
     }
 
-    /// Read the JSON file of `chess_lab.models.export_uci`, as the UCI binary does.
+    /// Read the JSON file of a network, as the UCI binary does (see `Net::from_json`).
     #[staticmethod]
     fn from_json(text: &str) -> PyResult<PyEvaluator> {
         Ok(PyEvaluator {
@@ -120,6 +120,7 @@ mod _core {
         module.add("PIECE_INPUTS", crate::eval::PIECE_INPUTS)?;
         module.add("MAX_ENTRIES", crate::eval::MAX_ENTRIES)?;
         module.add("MAX_OUTPUT_BUCKETS", crate::eval::MAX_BUCKETS)?;
+        module.add("WIDTH_MULTIPLE", crate::eval::WIDTH_MULTIPLE)?;
         Ok(())
     }
 }

@@ -1,20 +1,20 @@
-//! Reading a network from the JSON of `chess_lab.models.export_uci`: its `schema`, its `features`
-//! and its `layers`, with the weights rounded to `f32` as they are read. The `name` and the
-//! `source_sha256` of the file say where it comes from and are not read.
+//! Reading a network from the JSON file that the laboratory saves (`chess_lab.models.store`): its
+//! `schema`, its `features` and its `layers`, with the weights rounded to `f32` as they are read.
+//! Other fields, such as the `rep` the laboratory trained it with, are not read here.
 
 use super::{Layer, Net};
 use crate::eval::FEATURES;
 
 /// Version of the file format that this reader knows. A file without `schema`, or with a greater
 /// one, is rejected: the same shapes could mean something else (another bucket rule, another
-/// activation) and would load and play badly. Raise it with every change of meaning, and
-/// `export_uci` writes this number.
-pub const SCHEMA: u64 = 1;
+/// activation) and would load and play badly. Raise it with every change of meaning; the
+/// laboratory writes this number. Version 2 adds the `rep` of the laboratory and keeps the
+/// meaning of the layers of version 1, which still loads.
+pub const SCHEMA: u64 = 2;
 
 impl Net {
-    /// A network from the JSON of `chess_lab.models.export_uci`: its `schema` and `features` and its
-    /// `layers`, each with `fan_in`, `fan_out`, row-major `weights` and `bias`. The `"perspective"`
-    /// field may be absent or `"both"`: the networks of the side to move alone are no longer read.
+    /// A network from its JSON file: its `schema` and `features` and its `layers`, each with
+    /// `fan_in`, `fan_out`, row-major `weights` and `bias`.
     pub fn from_json(text: &str) -> Result<Net, String> {
         let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         match value["schema"].as_u64() {
@@ -28,12 +28,6 @@ impl Net {
         }
         if value["features"].as_str() != Some(FEATURES) {
             return Err(format!("model: the features must be {FEATURES}"));
-        }
-        if !matches!(
-            value.get("perspective").map(|p| p.as_str()),
-            None | Some(Some("both"))
-        ) {
-            return Err("model: the perspective must be both".into());
         }
         let numbers = |value: &serde_json::Value| -> Result<Vec<f32>, String> {
             value
@@ -114,20 +108,9 @@ mod tests {
     }
 
     #[test]
-    fn the_provenance_fields_are_ignored() {
-        let extra = r#""name":"some_net","source_sha256":"abc","#;
+    fn the_fields_of_the_laboratory_are_ignored() {
+        let extra = r#""rep":{"k":0.00368208,"mate_keep":0.1},"#;
         assert!(loads(&net_json(extra, INPUTS, 16, 1)));
-    }
-
-    #[test]
-    fn the_perspective_field_is_absent_or_both() {
-        let with = |value: &str| {
-            let extra = format!(r#""perspective":"{value}","#);
-            loads(&net_json(&extra, INPUTS, 16, 1))
-        };
-        assert!(with("both"));
-        assert!(!with("side_to_move"));
-        assert!(!with("white"));
     }
 
     #[test]

@@ -1,30 +1,27 @@
 """The trained model as the laboratory defines it: weights and saved file.
 
-The model is the network that plays: its two layers. The laboratory trains it, saves it as a
-``.npz`` file in :data:`chess_lab.models.store.loader.ARTIFACTS_DIR` and reads it back here, the
-only reader of that format; :meth:`NeuralEvalModel.evaluator` hands it to the core.
+The model is the network that plays: its two layers. The laboratory trains it and saves it as the
+JSON file that the UCI binary reads (``schema``, ``features``, ``rep`` and ``layers``), in
+:data:`chess_lab.models.store.loader.ARTIFACTS_DIR`; the core checks its shapes
+(:meth:`NeuralEvalModel.evaluator`).
 """
 
 import json
 from pathlib import Path
-from typing import Any, ClassVar, Dict, List, Optional, Sequence, Tuple, Type
+from typing import Any, ClassVar, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from chess_engine import _core
 from chess_lab.atomic import atomic_path
 
-from .store.loader import artifact_path, split_spec
+from .store.loader import artifact_path
 
 Layer = Tuple[np.ndarray, np.ndarray]
 
 
-#: Most units of the output layer: one per piece count.
-MAX_OUTPUT_BUCKETS: int = _core.MAX_OUTPUT_BUCKETS
-
-
 class NeuralEvalModel:
-    """The network over the sparse inputs, saved in one ``.npz`` file.
+    """The network over the sparse inputs, saved in one JSON file.
 
     The accumulator over the piece and threat inputs, then one linear layer over the accumulators
     of both sides, whose value is the logit of the expected score of the player to move. With
@@ -36,10 +33,10 @@ class NeuralEvalModel:
     :cvar name: Model name, also used for the artifact and card file names.
     :cvar feature_set: Name of the inputs, saved in the file and part of the cache key.
     :cvar architecture: One-line description of the architecture, for the model card.
-    :cvar width: Accumulator width of a new network, a multiple of 8 (the core reads it eight
-        values at a time); a loaded network has the width of its file.
+    :cvar width: Accumulator width of a new network, a multiple of ``_core.WIDTH_MULTIPLE``; a
+        loaded network has the width of its file.
     :cvar output_buckets: Units of the output of a new network, from 1 to
-        :data:`MAX_OUTPUT_BUCKETS`; a loaded network has those of its file.
+        ``_core.MAX_OUTPUT_BUCKETS``; a loaded network has those of its file.
     """
 
     name: ClassVar[str] = "net_pst_threats_w128_ob8_both"
@@ -69,14 +66,6 @@ class NeuralEvalModel:
             for weights, bias in layers
         ]
 
-    @classmethod
-    def default_path(cls) -> Path:
-        """Location of the default saved model of this class.
-
-        :return: ``ARTIFACTS_DIR/<name>.npz``.
-        """
-        return artifact_path(cls.name)
-
     def count_parameters(self) -> int:
         """Weights and biases of all layers.
 
@@ -97,91 +86,50 @@ class NeuralEvalModel:
         return _core.Evaluator.network(*layers)
 
     @classmethod
-    def load(cls, path: Optional[Path] = None) -> "NeuralEvalModel":
+    def load(cls, path: Path) -> "NeuralEvalModel":
         """Load a saved network; its width and output buckets are those of the file.
 
-        The size of the input layer is not checked here: the core rejects a mismatch when it
-        builds the evaluation.
+        The core checks the file as the UCI binary does (schema, inputs, shapes).
 
-        :param path: File to load; defaults to :meth:`default_path`.
+        :param path: File to load.
         :return: The model, with the representation it was trained with.
         :raises FileNotFoundError: If the file does not exist.
-        :raises ValueError: If the file holds another network: other inputs, more layers, or
-            shapes that do not fit.
+        :raises ValueError: If the core rejects the file.
         """
-        path = Path(path) if path else cls.default_path()
-        if not path.exists():
-            raise FileNotFoundError(f"model file not found: {path}")
-        with np.load(path) as data:
-            meta = json.loads(str(data["meta"]))
-            if meta["features"] != cls.feature_set:
-                raise ValueError(f"{path} was saved with features {meta['features']!r}")
-            count = sum(name.startswith("W") for name in data.files)
-            if count != 2:
-                raise ValueError(f"{path} has {count} layers, expected 2")
-            layers = [(data[f"W{i}"], data[f"b{i}"]) for i in range(2)]
-        (table, bias), (output, output_bias) = layers
-        width, buckets = bias.size, output_bias.size
-        if (
-            width % 8
-            or not 1 <= buckets <= MAX_OUTPUT_BUCKETS
-            or table.shape[1:] != (width,)
-            or output.shape != (2 * width, buckets)
-        ):
-            raise ValueError(
-                f"{path}: the layers have shapes {table.shape} and {output.shape}, which are "
-                "not an accumulator of a multiple of 8 and an output over both sides"
-            )
-        return cls(layers=layers, rep=meta["rep"])
+        text = Path(path).read_text(encoding="utf-8")
+        _core.Evaluator.from_json(text)
+        data = json.loads(text)
+        layers = [
+            (np.reshape(layer["weights"], (layer["fan_in"], layer["fan_out"])), layer["bias"])
+            for layer in data["layers"]
+        ]
+        return cls(layers=layers, rep=data.get("rep"))
 
-    def save(self, path: Optional[Path] = None) -> Path:
-        """Save the layers, the inputs, the accumulator width and the representation.
+    def save(self, path: Path) -> Path:
+        """Save the file that the core and :meth:`load` read.
 
-        :param path: Destination; defaults to :meth:`default_path`.
+        :param path: Destination.
         :return: The path that was written.
         """
-        path = Path(path) if path else self.default_path()
+        path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        arrays: Dict[str, np.ndarray] = {}
-        for position, (weights, bias) in enumerate(self.layers):
-            arrays[f"W{position}"], arrays[f"b{position}"] = weights, bias
-        meta = {
+        data = {
+            "schema": _core.MODEL_SCHEMA,
             "features": self.feature_set,
             "rep": self.rep,
-            "hidden": [self.layers[0][1].size],
-            "families": [],
+            "layers": [
+                {
+                    "fan_in": weights.shape[0],
+                    "fan_out": weights.shape[1],
+                    "weights": weights.ravel().tolist(),
+                    "bias": bias.tolist(),
+                }
+                for weights, bias in self.layers
+            ],
         }
-        # A file object keeps numpy from appending ".npz" to the requested name.
-        with atomic_path(path) as temporary, open(temporary, "wb") as handle:
-            np.savez(handle, meta=np.array(json.dumps(meta)), **arrays)
+        with atomic_path(path) as temporary:
+            temporary.write_text(json.dumps(data), encoding="utf-8")
         return path
-
-
-#: The models of the project by name.
-MODELS: Dict[str, Type[NeuralEvalModel]] = {NeuralEvalModel.name: NeuralEvalModel}
-
-
-def available_models() -> List[str]:
-    """Names of the models the laboratory defines.
-
-    :return: Sorted list of names.
-    """
-    return sorted(MODELS)
-
-
-def get_model_class(name: str) -> Type[NeuralEvalModel]:
-    """Look a model class up by name.
-
-    :param name: Model name.
-    :return: The model class.
-    :raises KeyError: With the list of valid names if ``name`` is unknown.
-    """
-    try:
-        return MODELS[name]
-    except KeyError:
-        raise KeyError(
-            f"unknown model {name!r}; available: {', '.join(available_models())}"
-        ) from None
 
 
 def load_model(spec: str, path: Optional[Path] = None) -> NeuralEvalModel:
@@ -190,11 +138,9 @@ def load_model(spec: str, path: Optional[Path] = None) -> NeuralEvalModel:
     :param spec: Model name, or ``name@tag`` for a tagged artifact.
     :param path: Saved file; defaults to :func:`chess_lab.models.store.loader.artifact_path`.
     :return: The loaded model.
-    :raises KeyError: If the name is unknown.
     :raises FileNotFoundError: If the model file does not exist (train it first).
     """
-    name, _ = split_spec(spec)
-    return get_model_class(name).load(path or artifact_path(spec))
+    return NeuralEvalModel.load(path or artifact_path(spec))
 
 
 def load_evaluator(spec: str, path: Optional[Path] = None) -> "_core.Evaluator":
@@ -203,8 +149,6 @@ def load_evaluator(spec: str, path: Optional[Path] = None) -> "_core.Evaluator":
     :param spec: Model name, or ``name@tag`` for a tagged artifact.
     :param path: Saved file; defaults to :func:`chess_lab.models.store.loader.artifact_path`.
     :return: Evaluator that runs inside the core.
-    :raises KeyError: If the name is unknown.
     :raises FileNotFoundError: If the model file does not exist (train it first).
-    :raises ValueError: If the weights do not fit the network.
     """
-    return load_model(spec, path).evaluator()
+    return _core.Evaluator.from_json(Path(path or artifact_path(spec)).read_text(encoding="utf-8"))

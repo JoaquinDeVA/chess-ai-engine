@@ -6,7 +6,6 @@ import pytest
 
 from chess_lab.measure import evaluate as evaluate_cli
 from chess_lab.measure.evaluate import games_benchmark
-from chess_lab.models import definitions
 from chess_lab.models.store import cards, loader
 from tests.conftest import ACCURACY, material_cp, random_positions
 
@@ -70,7 +69,6 @@ def test_evaluation_keeps_the_identity_that_training_wrote(isolated_cards, stub_
 
 
 def test_only_registered_models_are_accepted():
-    assert "h1" not in definitions.available_models()
     for name in ("h1", "nope"):
         with pytest.raises(SystemExit):
             evaluate_cli.parse_args(["--model", name])

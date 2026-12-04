@@ -23,12 +23,7 @@ from chess_lab.defaults import (
     SIDECAR_DIR,
     format_duration,
 )
-from chess_lab.models.definitions import (
-    Layer,
-    available_models,
-    get_model_class,
-    load_model,
-)
+from chess_lab.models.definitions import Layer, NeuralEvalModel, load_model
 from chess_lab.models.store.cards import clear_measurements, current_commit, today, update_card
 from chess_lab.models.store.loader import artifact_path
 from chess_lab.models.target import DEFAULT_MATE_KEEP, Representation
@@ -55,13 +50,13 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     :return: Parsed arguments.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True, choices=available_models())
+    parser.add_argument("--model", required=True, choices=[NeuralEvalModel.name])
     parser.add_argument("--output", type=Path, help="where to save (default: data/models)")
     parser.add_argument("--effort", type=int, help="models: effort level 0-100")
     parser.add_argument("--seed", type=int, default=SAMPLE_SEED, help="seed of the TRAIN sample")
     parser.add_argument(
         "--representation",
-        help='"default", or a JSON object with the fields of Representation (scale, k, mate_keep)',
+        help='"default", or a JSON object with the fields of Representation (k, mate_keep)',
     )
     parser.add_argument(
         "--mate-keep",
@@ -378,13 +373,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     :return: Process exit code.
     """
     args = parse_args(argv)
-    model_class = get_model_class(args.model)
-
     if args.effort is None:
         print("--effort is required")
         return 2
     try:
-        return train_by_effort(args, model_class)
+        return train_by_effort(args, NeuralEvalModel)
     except (ValueError, TypeError) as error:
         print(error)
         return 2

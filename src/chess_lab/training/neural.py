@@ -20,7 +20,7 @@ import pandas as pd
 
 from chess_engine import _core
 from chess_lab.atomic import atomic_path
-from chess_lab.models.definitions import MAX_OUTPUT_BUCKETS, Layer, NeuralEvalModel
+from chess_lab.models.definitions import Layer, NeuralEvalModel
 from chess_lab.models.target import Representation
 
 from .epochs import (
@@ -227,7 +227,7 @@ def _keras_network(
         ops = keras.ops
         piece = ops.logical_and(index_in > 0, index_in - 1 < PIECE_INPUTS)
         pieces = ops.sum(ops.cast(piece, "int32"), axis=1)
-        bucket = ops.minimum((pieces - 1) * buckets // MAX_OUTPUT_BUCKETS, buckets - 1)
+        bucket = ops.minimum((pieces - 1) * buckets // _core.MAX_OUTPUT_BUCKETS, buckets - 1)
         logits = ops.take_along_axis(logits, ops.expand_dims(bucket, -1), axis=1)
     model = keras.Model([index_in, value_in], logits)
     return model, [accumulator, output]

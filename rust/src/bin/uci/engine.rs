@@ -13,9 +13,14 @@ use crate::limits::parse_go;
 use crate::position::{self, UciPosition};
 use crate::search_job::RunningSearch;
 
-pub const MODEL_NAME: &str = "net_pst_threats_w128_ob8_both@e100-lr1e-3";
-const MODEL_JSON: &str =
-    include_str!("../../../models/net_pst_threats_w128_ob8_both@e100-lr1e-3.json");
+/// The network compiled in: `rust/models/<name>.json`.
+macro_rules! model_name {
+    () => {
+        "net_pst_threats_w128_ob8_both@e100-lr1e-3"
+    };
+}
+pub const MODEL_NAME: &str = model_name!();
+const MODEL_JSON: &str = include_str!(concat!("../../../models/", model_name!(), ".json"));
 pub(crate) const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 /// Settings changed with `setoption`.

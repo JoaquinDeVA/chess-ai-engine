@@ -1,7 +1,7 @@
 """Data representation: how Stockfish evaluations become training targets.
 
 Raw evaluations (``cp`` / ``mate``) are always from **White's point of view**; a row has either
-``cp`` or ``mate`` (the other is NaN). A :class:`Representation` fixes the scale of the target
+``cp`` or ``mate`` (the other is NaN). A :class:`Representation` fixes the slope of the target
 (win probability) and which positions are kept; the target is always
 the score of the player to move.
 """
@@ -20,6 +20,9 @@ LICHESS_K = 0.00368208
 
 #: Salt of the hash that picks the mates kept by :func:`keep_mate_rows`.
 _MATE_SALT = "mate-keep"
+
+#: Fields of the representation that earlier versions wrote, with the only value they could take.
+_OLD_FIELDS = {"scale": "winprob", "filter": "quiet", "perspective": "side_to_move"}
 
 #: Default share of the mate positions kept in training (the 100 % variant needs ``--tag``).
 DEFAULT_MATE_KEEP = 0.10
@@ -47,22 +50,18 @@ def validate_mate_keep(mate_keep: float) -> None:
 
 @dataclass(frozen=True)
 class Representation:
-    """Choice of target scale, seen from the player to move. Training always uses the quiet positions (see :func:`is_quiet`).
+    """Choice of target, seen from the player to move. Training always uses the quiet positions (see :func:`is_quiet`).
 
-    :param scale: only ``"winprob"`` (logistic of centipawns).
     :param k: Slope of the logistic curve. It is the scale of the targets, not the one of the engine's
         centipawns (``400 / ln 10`` per logit, see ``SCORE_PER_LOGIT`` in ``rust/src/eval/accumulator/logit.rs``).
     :param mate_keep: Share of the mate positions kept in the training data, in ``(0, 1]``
         (see :func:`keep_mate_rows`); 1 keeps them all. Defaults to :data:`DEFAULT_MATE_KEEP`.
     """
 
-    scale: str = "winprob"
     k: float = LICHESS_K
     mate_keep: float = DEFAULT_MATE_KEEP
 
     def __post_init__(self) -> None:
-        if self.scale != "winprob":
-            raise ValueError(f"unknown scale: {self.scale!r}")
         validate_mate_keep(self.mate_keep)
 
     @property
@@ -78,7 +77,7 @@ class Representation:
     def to_dict(self) -> dict:
         """Fields as a plain dictionary.
 
-        :return: ``{"scale": ..., "k": ..., "mate_keep": ...}``.
+        :return: ``{"k": ..., "mate_keep": ...}``.
         """
         return asdict(self)
 
@@ -86,17 +85,16 @@ class Representation:
     def from_dict(cls, d: dict) -> "Representation":
         """Build a representation from a dictionary.
 
-        :param d: Dictionary produced by :meth:`to_dict`. The ``"filter": "quiet"`` and
-            ``"perspective": "side_to_move"`` entries, written by earlier versions, are ignored.
+        :param d: Dictionary produced by :meth:`to_dict`. The ``"scale": "winprob"``,
+            ``"filter": "quiet"`` and ``"perspective": "side_to_move"`` entries, written by earlier
+            versions (the model cards keep them), are ignored.
         :return: The equivalent representation.
-        :raises ValueError: If ``"filter"`` is anything but ``"quiet"``, or ``"perspective"``
-            anything but ``"side_to_move"``.
+        :raises ValueError: If one of those entries has another value.
         """
         fields = dict(d)
-        if fields.pop("filter", "quiet") != "quiet":
-            raise ValueError("only the quiet filter exists")
-        if fields.pop("perspective", "side_to_move") != "side_to_move":
-            raise ValueError("only the side-to-move perspective exists")
+        for key, only in _OLD_FIELDS.items():
+            if fields.pop(key, only) != only:
+                raise ValueError(f"only the {only} {key} exists")
         return cls(**fields)
 
 
@@ -105,8 +103,8 @@ def white_score(cp: np.ndarray, mate: np.ndarray, rep: Representation) -> np.nda
 
     :param cp: Centipawns, White's point of view (NaN on mate rows).
     :param mate: Moves to mate, positive when White mates (NaN on non-mate rows).
-    :param rep: Representation that selects the scale.
-    :return: Mates give ``1.0`` (White mates) or ``0.0``; the rest follow ``rep.scale``.
+    :param rep: Representation, whose ``k`` is the slope of the logistic curve.
+    :return: Mates give ``1.0`` (White mates) or ``0.0``; the rest the logistic of ``cp``.
     """
     cp = np.asarray(cp, dtype=np.float64)
     mate = np.asarray(mate, dtype=np.float64)

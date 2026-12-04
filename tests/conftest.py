@@ -93,7 +93,7 @@ MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1"  # 1.Ra8#
 
 
 #: Trained model files (data/models/) that no test may overwrite.
-PROTECTED_ARTIFACTS = ("net_pst_threats_w128_ob8_both@e100-lr1e-3.npz",)
+PROTECTED_ARTIFACTS = ("net_pst_threats_w128_ob8_both@e100-lr1e-3.json",)
 _PROTECTED_HASHES: dict = {}
 
 

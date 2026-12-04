@@ -9,6 +9,7 @@ from chess_lab.datasets import sidecar
 from chess_lab.datasets.raw_shards import read_metadata, shard_path, write_shard
 from chess_lab.datasets.sidecar import (
     BATCH_COLUMNS,
+    Selection,
     build_sidecar,
     data_fingerprint,
     iter_batches,
@@ -83,9 +84,9 @@ def test_sidecar_aligns_with_shard(tmp_path):
 
 def test_load_sample_is_deterministic_and_respects_split(dirs):
     raw, side = dirs
-    a = load_sample(raw, side, VALIDATION, 20, seed=1)
-    b = load_sample(raw, side, VALIDATION, 20, seed=1)
-    c = load_sample(raw, side, VALIDATION, 20, seed=2)
+    a = load_sample(Selection(raw, side, VALIDATION), 20, seed=1)
+    b = load_sample(Selection(raw, side, VALIDATION), 20, seed=1)
+    c = load_sample(Selection(raw, side, VALIDATION), 20, seed=2)
     pd.testing.assert_frame_equal(a, b)
     assert not a["fen"].equals(c["fen"])
     assert list(a.columns) == ["fen", "cp", "mate", "best_move", "quiet", "white_to_move", "depth"]
@@ -93,13 +94,13 @@ def test_load_sample_is_deterministic_and_respects_split(dirs):
     assert (assign_split(a["fen"]) == VALIDATION).all()
     assert a["fen"].is_unique
     for split in (TRAIN, TEST):
-        assert (assign_split(load_sample(raw, side, split, 5)["fen"]) == split).all()
+        assert (assign_split(load_sample(Selection(raw, side, split), 5)["fen"]) == split).all()
 
 
 def test_load_sample_quiet_only(dirs):
     raw, side = dirs
-    everything = load_sample(raw, side, TRAIN, 10_000)
-    quiet = load_sample(raw, side, TRAIN, 10_000, quiet_only=True)
+    everything = load_sample(Selection(raw, side, TRAIN), 10_000)
+    quiet = load_sample(Selection(raw, side, TRAIN, quiet_only=True), 10_000)
     assert quiet["quiet"].all() and len(quiet) <= len(everything)
     assert not everything["quiet"].all() or len(quiet) == len(everything)
 
@@ -110,30 +111,32 @@ def test_misaligned_sidecar_raises(dirs):
     table = pq.read_table(path)
     pq.write_table(table.slice(0, table.num_rows - 1), path)
     with pytest.raises(ValueError):
-        load_sample(raw, side, TRAIN, 5)
+        load_sample(Selection(raw, side, TRAIN), 5)
     path.unlink()
     with pytest.raises(ValueError):
-        load_sample(raw, side, TRAIN, 5)
+        load_sample(Selection(raw, side, TRAIN), 5)
 
 
 def test_iter_batches_yields_n_rows_in_total(dirs):
     raw, side = dirs
-    batches = list(iter_batches(raw, side, TRAIN, 16, 100, seed=3))
+    batches = list(iter_batches(Selection(raw, side, TRAIN), 16, 100, seed=3))
     assert sum(len(b) for b in batches) == 100
     assert all(len(b) <= 16 for b in batches)
     assert all((assign_split(b["fen"]) == TRAIN).all() for b in batches)
-    again = list(iter_batches(raw, side, TRAIN, 16, 100, seed=3))
+    again = list(iter_batches(Selection(raw, side, TRAIN), 16, 100, seed=3))
     pd.testing.assert_frame_equal(pd.concat(batches), pd.concat(again))
-    everything = sum(len(b) for b in iter_batches(raw, side, TRAIN, 64, None, seed=3))
+    everything = sum(len(b) for b in iter_batches(Selection(raw, side, TRAIN), 64, None, seed=3))
     assert everything == (assign_split(pd.Series(random_fens(400))) == TRAIN).sum()
 
 
 def test_iter_batches_carry_only_the_columns_the_encoder_uses(dirs):
     raw, side = dirs
     for quiet_only in (False, True):
-        batches = list(iter_batches(raw, side, TRAIN, 16, 40, seed=3, quiet_only=quiet_only))
+        batches = list(
+            iter_batches(Selection(raw, side, TRAIN, quiet_only=quiet_only), 16, 40, seed=3)
+        )
         assert all(list(b.columns) == BATCH_COLUMNS for b in batches)
-        sample = load_sample(raw, side, TRAIN, 10_000, quiet_only=quiet_only)
+        sample = load_sample(Selection(raw, side, TRAIN, quiet_only=quiet_only), 10_000)
         cp_of = dict(zip(sample["fen"], sample["cp"], strict=True))
         for batch in batches:
             assert all(cp_of[fen] == cp for fen, cp in zip(batch["fen"], batch["cp"], strict=True))
@@ -149,13 +152,13 @@ def test_load_sample_computes_the_eligible_rows_once_per_shard(dirs, monkeypatch
         return original(pair, *args)
 
     monkeypatch.setattr(sidecar, "_eligible", counting)
-    load_sample(raw, side, TRAIN, 100, mate_keep=0.5)
+    load_sample(Selection(raw, side, TRAIN, mate_keep=0.5), 100)
     assert len(calls) == 2  # two shards, however many are sampled
 
 
 def test_sampled_flags_match_own_fen(dirs):
     raw, side = dirs
-    sample = load_sample(raw, side, TRAIN, 10_000)
+    sample = load_sample(Selection(raw, side, TRAIN), 10_000)
     assert len(sample) > 100
     for row in sample.itertuples():
         board = chess.Board(row.fen)
@@ -165,8 +168,8 @@ def test_sampled_flags_match_own_fen(dirs):
 
 def test_iter_batches_n_zero_yields_nothing(dirs):
     raw, side = dirs
-    assert list(iter_batches(raw, side, TRAIN, 16, 0, seed=1)) == []
-    assert all(len(b) for b in iter_batches(raw, side, TRAIN, 16, None, seed=1))
+    assert list(iter_batches(Selection(raw, side, TRAIN), 16, 0, seed=1)) == []
+    assert all(len(b) for b in iter_batches(Selection(raw, side, TRAIN), 16, None, seed=1))
 
 
 @pytest.fixture
@@ -192,31 +195,31 @@ def mate_dirs(tmp_path, monkeypatch):
 
 def test_load_sample_mate_keep_filters_only_mates(mate_dirs):
     raw, side = mate_dirs
-    everything = load_sample(raw, side, TRAIN, 10_000)
-    kept = load_sample(raw, side, TRAIN, 10_000, mate_keep=0.2)
+    everything = load_sample(Selection(raw, side, TRAIN), 10_000)
+    kept = load_sample(Selection(raw, side, TRAIN, mate_keep=0.2), 10_000)
     is_mate = everything["mate"].notna()
     assert is_mate.any() and not is_mate.all()
     assert kept["mate"].notna().sum() < is_mate.sum()
     assert kept["mate"].notna().mean() < 0.3
     assert (kept["mate"].isna().sum()) == (~is_mate).sum(), "non-mate rows are untouched"
     assert set(kept["fen"][kept["mate"].notna()]) <= set(everything["fen"][is_mate])
-    assert len(load_sample(raw, side, TRAIN, 10_000, mate_keep=1.0)) == len(everything)
+    assert len(load_sample(Selection(raw, side, TRAIN, mate_keep=1.0), 10_000)) == len(everything)
 
 
 def test_load_sample_mate_keep_counts_rows_after_the_filter(mate_dirs):
     raw, side = mate_dirs
-    sample = load_sample(raw, side, TRAIN, 60, mate_keep=0.5)
+    sample = load_sample(Selection(raw, side, TRAIN, mate_keep=0.5), 60)
     assert len(sample) == 60
     assert (assign_split(sample["fen"]) == TRAIN).all()
 
 
 def test_iter_batches_mate_keep(mate_dirs):
     raw, side = mate_dirs
-    everything = pd.concat(iter_batches(raw, side, TRAIN, 16, None, seed=3))
-    kept = pd.concat(iter_batches(raw, side, TRAIN, 16, None, seed=3, mate_keep=0.2))
+    everything = pd.concat(iter_batches(Selection(raw, side, TRAIN), 16, None, seed=3))
+    kept = pd.concat(iter_batches(Selection(raw, side, TRAIN, mate_keep=0.2), 16, None, seed=3))
     assert kept["mate"].notna().sum() < everything["mate"].notna().sum()
     assert kept["mate"].isna().sum() == everything["mate"].isna().sum()
-    capped = list(iter_batches(raw, side, TRAIN, 16, 40, seed=3, mate_keep=0.2))
+    capped = list(iter_batches(Selection(raw, side, TRAIN, mate_keep=0.2), 16, 40, seed=3))
     assert sum(len(b) for b in capped) == 40
 
 
@@ -233,14 +236,14 @@ def test_samplers_return_the_raw_depth(tmp_path):
     build_sidecar(shard_path(raw, 0), side)
     depth_of = {r["fen"]: r["depth"] for r in records}
 
-    sample = load_sample(raw, side, TRAIN, 10_000)
+    sample = load_sample(Selection(raw, side, TRAIN), 10_000)
     assert list(sample.columns)[-1] == "depth"
     assert len(set(sample["depth"])) > 1
     assert all(
         depth_of[fen] == depth for fen, depth in zip(sample["fen"], sample["depth"], strict=True)
     )
 
-    streamed = pd.concat(iter_batches(raw, side, TRAIN, 16, None, seed=3))
+    streamed = pd.concat(iter_batches(Selection(raw, side, TRAIN), 16, None, seed=3))
     assert list(streamed.columns) == BATCH_COLUMNS  # the training batches carry no depth
 
 

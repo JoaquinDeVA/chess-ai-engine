@@ -15,12 +15,11 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional
 
 from chess_engine.paths import ROOT
-from chess_lab.datasets.sidecar import count_rows, data_fingerprint, load_sample
+from chess_lab.datasets.sidecar import Selection, count_rows, data_fingerprint, load_sample
 from chess_lab.datasets.split import TRAIN, VALIDATION
 from chess_lab.defaults import (
-    RAW_DIR,
     SAMPLE_SEED,
-    SIDECAR_DIR,
+    add_data_arguments,
     format_duration,
 )
 from chess_lab.models.definitions import Layer, NeuralEvalModel, load_model
@@ -88,8 +87,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-cache", action="store_true", help="do not cache the encoded training batches"
     )
-    parser.add_argument("--raw", type=Path, default=RAW_DIR, help="raw shards directory")
-    parser.add_argument("--sidecar", type=Path, default=SIDECAR_DIR, help="sidecar directory")
+    add_data_arguments(parser)
     parser.add_argument(
         "--checkpoint",
         type=Path,
@@ -198,7 +196,9 @@ def prepare_run(args: argparse.Namespace, model_class: type) -> Optional[Run]:
             return None
         initial = warm_layers(source, model_class)
         print(f"Warm start from {args.init}")
-    available = count_rows(args.raw, args.sidecar, TRAIN, quiet_only=True, mate_keep=rep.mate_keep)
+    available = count_rows(
+        Selection(args.raw, args.sidecar, TRAIN, quiet_only=True, mate_keep=rep.mate_keep)
+    )
     if available == 0:
         print(f"no TRAIN rows found in {args.sidecar}")
         return None
@@ -330,13 +330,9 @@ def train_by_effort(args: argparse.Namespace, model_class: type) -> int:
     if run is None:
         return 2
     validation = load_sample(
-        args.raw,
-        args.sidecar,
-        VALIDATION,
+        Selection(args.raw, args.sidecar, VALIDATION, quiet_only=True, mate_keep=run.rep.mate_keep),
         MAX_VALIDATION_ROWS,
         seed=SAMPLE_SEED,
-        quiet_only=True,
-        mate_keep=run.rep.mate_keep,
     )
     saved = checkpoint_config(args.checkpoint)
     setup = new_setup(run, validation, started) if saved is None else resume_setup(run, saved)

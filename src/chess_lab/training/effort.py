@@ -16,7 +16,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from chess_lab.datasets.sidecar import iter_batches
+from chess_lab.datasets.sidecar import Selection, iter_batches
 from chess_lab.datasets.split import TRAIN
 from chess_lab.defaults import SAMPLE_SEED
 from chess_lab.models.definitions import Layer, NeuralEvalModel
@@ -153,14 +153,10 @@ def fit(
         model.layers = initial
     batches = _Epochs(
         lambda: iter_batches(
-            raw_dir,
-            sidecar_dir,
-            TRAIN,
+            Selection(raw_dir, sidecar_dir, TRAIN, quiet_only=True, mate_keep=rep.mate_keep),
             config.batch_size,
             positions,
             seed,
-            quiet_only=True,
-            mate_keep=rep.mate_keep,
         )
     )
     cache = None

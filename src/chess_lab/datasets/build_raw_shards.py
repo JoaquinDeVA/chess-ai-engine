@@ -21,6 +21,7 @@ import resource
 import time
 import urllib.request
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
 import pyarrow as pa
@@ -121,6 +122,143 @@ def parse_in_order(pool, chunks, window: int, min_depth: int = 0):
         yield pending.popleft().get()
 
 
+@dataclass
+class Counts:
+    """Database lines read so far and what became of them."""
+
+    lines: int = 0
+    kept: int = 0
+    dropped: int = 0
+    illegal: int = 0
+
+
+class Progress:
+    """Prints a progress line every ``seconds`` (and appends it to ``log_file``)."""
+
+    def __init__(
+        self,
+        counts: Counts,
+        counter: CountingReader,
+        total_bytes: int,
+        seconds: float,
+        log_file: Path | None,
+    ):
+        """Report on ``counts`` and on the bytes read through ``counter``.
+
+        :param counts: Lines of the conversion so far.
+        :param counter: Reader of the compressed input.
+        :param total_bytes: Size of the input in bytes (0 if unknown).
+        :param seconds: Seconds between progress lines.
+        :param log_file: File where the lines are also appended, or None.
+        """
+        self.counts, self.counter, self.total_bytes = counts, counter, total_bytes
+        self.seconds, self.log_file = seconds, log_file
+        self.start = self.last = time.perf_counter()
+
+    def __call__(self, force: bool = False) -> None:
+        """Print the progress line if ``seconds`` have passed since the last one, or if ``force``."""
+        now = time.perf_counter()
+        if not force and now - self.last < self.seconds:
+            return
+        self.last, elapsed = now, now - self.start
+        c, done, total = self.counts, self.counter.count, self.total_bytes
+        rate = done / elapsed
+        eta = format_duration((total - done) / rate) if total and rate else "?"
+        text = (
+            f"{c.lines:>12,} lines  {done / 1e9:7.2f}/{total / 1e9:.2f} GB "
+            f"({100 * done / max(total, 1):5.1f}%)  {rate / 1e6:6.2f} MB/s  "
+            f"{c.lines / elapsed:8.0f} lines/s  elapsed {format_duration(elapsed)}  "
+            f"ETA {eta}  kept {c.kept:,}  unusable {c.dropped:,}  illegal {c.illegal:,}"
+        )
+        print(text, flush=True)
+        if self.log_file is not None:
+            with self.log_file.open("a") as handle:
+                handle.write(text + "\n")
+
+
+def skip_shard(path: Path, lines, expected: int, counts: Counts) -> bool:
+    """Skip a shard that an earlier run wrote whole: its lines are read, not parsed.
+
+    :param path: Shard file.
+    :param lines: Iterator of database lines, positioned at the start of the shard.
+    :param expected: Lines the shard holds when whole.
+    :param counts: Totals, to which the shard's are added.
+    :return: True if the shard was whole and its lines were skipped.
+    """
+    meta = read_metadata(path) if path.exists() else {}
+    if meta.get("lines") != expected:
+        return False
+    for _ in zip(range(expected), lines, strict=False):
+        pass
+    counts.lines += expected
+    counts.kept += meta["kept"]
+    counts.dropped += meta["dropped"]
+    counts.illegal += meta.get("illegal", 0)
+    return True
+
+
+def convert_shard(
+    path: Path,
+    lines,
+    expected: int,
+    pool,
+    window: int,
+    min_depth: int,
+    perspective: str | None,
+    counts: Counts,
+    report: Progress,
+) -> tuple[int, str | None]:
+    """Parse the next ``expected`` lines into the shard ``path``.
+
+    :param path: Shard file.
+    :param lines: Iterator of database lines, positioned at the start of the shard.
+    :param expected: Lines the shard holds when whole.
+    :param pool: Process pool, or None to parse in this process.
+    :param window: Chunks being parsed at most (see :func:`parse_in_order`).
+    :param min_depth: Shallowest depth kept.
+    :param perspective: Perspective of cp and mate, or None to detect it on the first rows.
+    :param counts: Totals, to which the shard's are added.
+    :param report: Progress line, called after each chunk.
+    :return: Lines read (fewer than ``expected`` if the stream ended) and the perspective.
+    """
+    writer, tables, buffered, sample = ShardWriter(path), [], 0, []
+    count = bad = bad_position = saved = 0
+    for table, unusable, not_legal in parse_in_order(
+        pool, read_chunks(lines, expected), window, min_depth
+    ):
+        count += table.num_rows + unusable + not_legal
+        bad, bad_position = bad + unusable, bad_position + not_legal
+        tables.append(table)
+        buffered += table.num_rows
+        if perspective is None:
+            sample += table.to_pylist()
+            if len(sample) >= DETECTION_SAMPLE:
+                perspective = detect_perspective(sample[:DETECTION_SAMPLE])
+        if buffered >= ROW_GROUP_SIZE:
+            writer.write_table(pa.concat_tables(tables))
+            saved, tables, buffered = saved + buffered, [], 0
+        counts.lines += table.num_rows + unusable + not_legal
+        report()
+    if perspective is None:
+        perspective = detect_perspective(sample)
+    if tables:
+        writer.write_table(pa.concat_tables(tables))
+    saved += buffered
+    writer.close(
+        {
+            "perspective": perspective,
+            "lines": count,
+            "kept": saved,
+            "dropped": bad,
+            "illegal": bad_position,
+        }
+    )
+    counts.kept += saved
+    counts.dropped += bad
+    counts.illegal += bad_position
+    return count, perspective
+
+
 def fetch(
     source: str,
     rows: int | None,
@@ -145,85 +283,27 @@ def fetch(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     start, cpu_start = time.perf_counter(), time.process_time()
-    kept = dropped = illegal = lines_read = 0
-    perspective = None
+    counts = Counts()
     existing = shard_path(output_dir, 0)
-    if existing.exists():
-        perspective = read_metadata(existing).get("perspective")
-    last_report = start
-
-    def report(force: bool = False) -> None:
-        nonlocal last_report
-        now = time.perf_counter()
-        if not force and now - last_report < progress_seconds:
-            return
-        last_report, elapsed = now, now - start
-        done = counter.count
-        rate = done / elapsed
-        eta = format_duration((total_bytes - done) / rate) if total_bytes and rate else "?"
-        text = (
-            f"{lines_read:>12,} lines  {done / 1e9:7.2f}/{total_bytes / 1e9:.2f} GB "
-            f"({100 * done / max(total_bytes, 1):5.1f}%)  {rate / 1e6:6.2f} MB/s  "
-            f"{lines_read / elapsed:8.0f} lines/s  elapsed {format_duration(elapsed)}  "
-            f"ETA {eta}  kept {kept:,}  unusable {dropped:,}  illegal {illegal:,}"
-        )
-        print(text, flush=True)
-        if log_file is not None:
-            with log_file.open("a") as handle:
-                handle.write(text + "\n")
-
+    perspective = read_metadata(existing).get("perspective") if existing.exists() else None
     raw, total_bytes = open_source(source)
+    counter = CountingReader(raw)
+    report = Progress(counts, counter, total_bytes, progress_seconds, log_file)
     pool = multiprocessing.get_context("spawn").Pool(workers) if workers > 1 else None
     try:
-        counter = CountingReader(raw)
         reader = zstandard.ZstdDecompressor().stream_reader(io.BufferedReader(counter))
         lines = io.TextIOWrapper(reader, encoding="utf-8")
         index = 0
-        while rows is None or lines_read < rows:
-            expected = shard_rows if rows is None else min(shard_rows, rows - lines_read)
+        while rows is None or counts.lines < rows:
+            expected = shard_rows if rows is None else min(shard_rows, rows - counts.lines)
             path = shard_path(output_dir, index)
-            if path.exists() and read_metadata(path).get("lines") == expected:
-                meta = read_metadata(path)
-                for _ in zip(range(expected), lines, strict=False):
-                    pass
-                kept, dropped = kept + meta["kept"], dropped + meta["dropped"]
-                illegal += meta.get("illegal", 0)
-                lines_read += expected
-                index += 1
+            index += 1
+            if skip_shard(path, lines, expected, counts):
                 report()
                 continue
-            writer, tables, buffered, sample = ShardWriter(path), [], 0, []
-            count = bad = bad_position = saved = 0
-            chunks = read_chunks(lines, expected)
-            for table, unusable, not_legal in parse_in_order(pool, chunks, 2 * workers, min_depth):
-                count += table.num_rows + unusable + not_legal
-                bad, bad_position = bad + unusable, bad_position + not_legal
-                tables.append(table)
-                buffered += table.num_rows
-                if perspective is None:
-                    sample += table.to_pylist()
-                    if len(sample) >= DETECTION_SAMPLE:
-                        perspective = detect_perspective(sample[:DETECTION_SAMPLE])
-                if buffered >= ROW_GROUP_SIZE:
-                    writer.write_table(pa.concat_tables(tables))
-                    saved, tables, buffered = saved + buffered, [], 0
-                lines_read += table.num_rows + unusable + not_legal
-                report()
-            if perspective is None:
-                perspective = detect_perspective(sample)
-            if tables:
-                writer.write_table(pa.concat_tables(tables))
-            saved += buffered
-            meta = {
-                "perspective": perspective,
-                "lines": count,
-                "kept": saved,
-                "dropped": bad,
-                "illegal": bad_position,
-            }
-            writer.close(meta)
-            kept, dropped, illegal = kept + saved, dropped + bad, illegal + bad_position
-            index += 1
+            count, perspective = convert_shard(
+                path, lines, expected, pool, 2 * workers, min_depth, perspective, counts, report
+            )
             if count < expected:
                 break
     finally:
@@ -234,10 +314,10 @@ def fetch(
     wall, cpu = time.perf_counter() - start, time.process_time() - cpu_start
     size = sum(p.stat().st_size for p in output_dir.glob("part-*.parquet"))
     return {
-        "lines": lines_read,
-        "kept": kept,
-        "dropped": dropped,
-        "illegal": illegal,
+        "lines": counts.lines,
+        "kept": counts.kept,
+        "dropped": counts.dropped,
+        "illegal": counts.illegal,
         "perspective": perspective,
         "wall_s": wall,
         "cpu_s": cpu,

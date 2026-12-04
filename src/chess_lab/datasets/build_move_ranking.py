@@ -18,7 +18,7 @@ import pandas as pd
 from chess_lab.atomic import atomic_path
 from chess_lab.datasets.sidecar import load_test_sample
 from chess_lab.datasets.stockfish import label_parallel, label_position
-from chess_lab.defaults import MOVE_RANKING_TABLE, RAW_DIR, SIDECAR_DIR
+from chess_lab.defaults import MOVE_RANKING_TABLE, add_data_arguments
 
 
 def eligible(fens: list[str], rows: int) -> list[str]:
@@ -40,8 +40,7 @@ def main() -> None:
     parser.add_argument("--rows", type=int, default=5000, help="positions to label")
     parser.add_argument("--depth", type=int, default=16, help="fixed Stockfish depth")
     parser.add_argument("--jobs", type=int, default=4, help="engine processes")
-    parser.add_argument("--raw", type=Path, default=RAW_DIR)
-    parser.add_argument("--sidecar", type=Path, default=SIDECAR_DIR)
+    add_data_arguments(parser)
     parser.add_argument("--out", type=Path, default=MOVE_RANKING_TABLE)
     args = parser.parse_args()
 

@@ -34,7 +34,7 @@ from chess_lab.datasets.raw_shards import list_shards
 from chess_lab.datasets.sidecar import sidecar_path
 from chess_lab.datasets.split import TEST, TRAIN, VALIDATION
 from chess_lab.datasets.split_index import child_splits, load_index
-from chess_lab.defaults import RAW_DIR, SAMPLE_SEED, SIDECAR_DIR
+from chess_lab.defaults import SAMPLE_SEED, add_data_arguments
 
 SPLIT_NAMES = {TRAIN: "train", VALIDATION: "validation", TEST: "test"}
 
@@ -122,8 +122,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     :return: Parsed arguments.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw", type=Path, default=RAW_DIR)
-    parser.add_argument("--sidecar", type=Path, default=SIDECAR_DIR)
+    add_data_arguments(parser)
     parser.add_argument("--positions", type=int, default=20_000, help="test positions examined")
     parser.add_argument("--seed", type=int, default=SAMPLE_SEED)
     parser.add_argument(

@@ -30,8 +30,8 @@ from typing import Callable, Dict, List, Sequence, Tuple
 import chess
 import chess.engine
 
-from chess_engine.paths import ROOT
-from chess_lab.datasets.book import MATE_SCORE, append_jsonl, position_key, read_jsonl
+from chess_engine.uci import BOOK
+from chess_lab.datasets.book import BOOK_MATE_CP, append_jsonl, position_key, read_jsonl
 
 #: Lines of an analysis: ``(uci, centipawns for the side to move)``, best first.
 Lines = List[Tuple[str, float]]
@@ -165,7 +165,10 @@ def engine_analyse(path: str, depth: int, multipv: int, hash_mb: int) -> Analyse
             engines.append(local.engine)
         infos = local.engine.analyse(board, chess.engine.Limit(depth=depth), multipv=multipv)
         return [
-            (info["pv"][0].uci(), float(info["score"].pov(board.turn).score(mate_score=MATE_SCORE)))
+            (
+                info["pv"][0].uci(),
+                float(info["score"].pov(board.turn).score(mate_score=BOOK_MATE_CP)),
+            )
             for info in infos
             if info.get("pv")
         ]
@@ -194,12 +197,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=30.0, help="centipawns")
     parser.add_argument("--workers", type=int, default=1, help="engine processes, one thread each")
     parser.add_argument("--hash", type=int, default=64, help="MB of hash per engine process")
-    parser.add_argument(
-        "--cache", type=Path, default=ROOT / "data/knowledge/opening_book/deep_cache.jsonl"
-    )
-    parser.add_argument(
-        "--out", type=Path, default=ROOT / "data/knowledge/opening_book/opening_book_deep.json"
-    )
+    parser.add_argument("--cache", type=Path, default=BOOK.parent / "deep_cache.jsonl")
+    parser.add_argument("--out", type=Path, default=BOOK.parent / "opening_book_deep.json")
     parser.add_argument("--log-every", type=int, default=1000)
     return parser.parse_args(argv)
 

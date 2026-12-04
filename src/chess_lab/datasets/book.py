@@ -6,8 +6,8 @@ from typing import Dict, TextIO
 
 import chess
 
-#: Score of a forced mate, minus the moves it takes (a faster mate is worth more).
-MATE_SCORE = 100_000.0
+#: Score of a forced mate in centipawns, minus the moves it takes (a faster mate is worth more).
+BOOK_MATE_CP = 100_000.0
 
 
 def fen_key(fen: str) -> str:

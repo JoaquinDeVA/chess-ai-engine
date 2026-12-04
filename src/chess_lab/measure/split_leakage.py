@@ -18,10 +18,10 @@ from pathlib import Path
 import numpy as np
 
 from chess_engine.paths import ROOT
-from chess_lab.datasets.sidecar import load_sample
+from chess_lab.datasets.sidecar import Selection, load_sample
 from chess_lab.datasets.split import TEST
 from chess_lab.datasets.split_index import has_train_child, load_index
-from chess_lab.defaults import RAW_DIR, SAMPLE_SEED, SIDECAR_DIR
+from chess_lab.defaults import SAMPLE_SEED, add_data_arguments
 from chess_lab.measure.judge import judge
 from chess_lab.models.definitions import load_evaluator
 
@@ -78,8 +78,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     :return: Parsed arguments.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw", type=Path, default=RAW_DIR)
-    parser.add_argument("--sidecar", type=Path, default=SIDECAR_DIR)
+    add_data_arguments(parser)
     parser.add_argument("--models", required=True, help="comma-separated models to judge")
     parser.add_argument("--sample-rows", type=int, default=200_000, help="size of the test sample")
     parser.add_argument(
@@ -96,7 +95,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     args = parse_args(argv)
     hashes, splits = load_index(args.raw, args.sidecar)
-    sample = load_sample(args.raw, args.sidecar, TEST, args.sample_rows, seed=SAMPLE_SEED)
+    sample = load_sample(
+        Selection(args.raw, args.sidecar, TEST), args.sample_rows, seed=SAMPLE_SEED
+    )
     flags = has_train_child(hashes, splits, sample["fen"].tolist())
     report = stratified_accuracy([m for m in args.models.split(",") if m], sample, flags)
     lines = [

@@ -2,7 +2,7 @@
 
 use shakmaty::{Move, MoveList, Position};
 
-use super::Search;
+use super::{Search, Window};
 use crate::board::legal_moves;
 use crate::search::ordering::{order_noisy, see_ge};
 use crate::search::scores::INFINITE;
@@ -11,8 +11,7 @@ impl Search<'_> {
     /// Value of a horizon node: forced evasions in check, otherwise captures and promotions.
     pub(super) fn quiescence(
         &mut self,
-        mut alpha: i32,
-        beta: i32,
+        mut window: Window,
         plies_left: u32,
         ply: i32,
         moves: &MoveList,
@@ -25,8 +24,7 @@ impl Search<'_> {
             if plies_left == 0 {
                 return value;
             }
-            alpha = alpha.max(value);
-            if alpha >= beta {
+            if window.raise(value) {
                 return value;
             }
             value
@@ -49,8 +47,7 @@ impl Search<'_> {
             let value = -match self.state.outcome(&child_moves) {
                 Some(winner) => self.terminal_value(winner, ply + 1),
                 None => self.quiescence(
-                    -beta,
-                    -alpha,
+                    window.child(),
                     plies_left.saturating_sub(1),
                     ply + 1,
                     &child_moves,
@@ -58,8 +55,7 @@ impl Search<'_> {
             };
             self.undo();
             best_value = best_value.max(value);
-            alpha = alpha.max(best_value);
-            if alpha >= beta {
+            if window.raise(best_value) {
                 break;
             }
         }

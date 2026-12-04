@@ -1,10 +1,10 @@
 //! The iterative deepening of one thread: depth 1, 2, ... and when to stop.
 
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use shakmaty::Move;
 
-use super::clock_policy::{next_iteration_fits, soft_scale};
+use super::clock_policy::budget_spent;
 use crate::board::GameState;
 use crate::eval::Net;
 use crate::search::alpha_beta::alpha_beta;
@@ -14,7 +14,8 @@ use crate::search::options::*;
 use crate::search::stats::*;
 
 /// The deepening of one thread. Besides the move and the statistics it returns the value of the
-/// last completed iteration, for the vote.
+/// last completed iteration, for the vote. With helper threads, it keeps `main_depth` on the depth
+/// it is searching.
 pub(super) fn deepen(
     state: &mut GameState,
     net: &Net,
@@ -22,6 +23,7 @@ pub(super) fn deepen(
     options: &Options,
     max_depth: usize,
     control: &Control,
+    main_depth: Option<&AtomicUsize>,
 ) -> (Option<Move>, Stats, Option<i32>) {
     let clock = control.clock;
     let mut best_move: Option<Move> = None;
@@ -33,7 +35,7 @@ pub(super) fn deepen(
     let mut last_value: Option<i32> = None;
 
     for depth in 1..=max_depth {
-        if let Some(main_depth) = control.main_depth {
+        if let Some(main_depth) = main_depth {
             main_depth.store(depth, Relaxed);
         }
         let iteration_start = clock();
@@ -61,21 +63,17 @@ pub(super) fn deepen(
         last_value = Some(result.value);
         best_move = result.best;
         completed_depth = depth;
-        // Clock policy: never stop before `min_depth`, so the move always comes from a minimum of
-        // real search; after it, the soft limit scaled by how settled the best move is. Neither
-        // is an iteration started that the hard limit would cut, or that would end far past the
-        // soft one.
-        if depth >= options.min_depth {
-            let soft =
-                control
-                    .limits
-                    .scaled_soft(soft_scale(depth, stable_iterations, result.best_share));
-            if clock() >= soft
-                || !next_iteration_fits(clock(), seconds, control.limits.hard(), soft)
-            {
-                stop_reason = StopReason::Budget;
-                break;
-            }
+        if depth >= options.min_depth
+            && budget_spent(
+                control,
+                depth,
+                stable_iterations,
+                result.best_share,
+                seconds,
+            )
+        {
+            stop_reason = StopReason::Budget;
+            break;
         }
     }
 

@@ -17,7 +17,7 @@ use super::stats::*;
 use crate::board::GameState;
 use crate::eval::Net;
 use iteration::deepen;
-use lazy_smp::{helper, Report};
+use lazy_smp::{helper, Helper, Report};
 use voting::vote;
 
 /// Iterative deepening over [`alpha_beta`]: depth 1, 2, ... `max_depth`, returning the move of the
@@ -29,8 +29,8 @@ use voting::vote;
 /// `min_depth` iterations are complete; the hard limit cuts the tree at any time. An iteration cut by the hard limit is discarded unless it is the very first.
 ///
 /// With `memory.threads > 1` the other threads search the same position and share the table (Lazy
-/// SMP); the move is always the one of the main thread. `control.stop` and `control.rotation` are
-/// those of the main thread and are not used by the helpers' copies.
+/// SMP); the move is always the one of the main thread. `control.stop` is that of the main thread
+/// and is not used by the helpers' copies.
 pub fn iterative_deepening(
     state: &mut GameState,
     net: &Net,
@@ -41,7 +41,7 @@ pub fn iterative_deepening(
 ) -> (Option<Move>, Stats) {
     memory.table.new_search();
     if memory.threads <= 1 {
-        let (best, stats, _) = deepen(state, net, memory, options, max_depth, control);
+        let (best, stats, _) = deepen(state, net, memory, options, max_depth, control, None);
         return (best, stats);
     }
     // Helpers only fill the shared table; the main thread alone decides the move, so the result
@@ -55,9 +55,12 @@ pub fn iterative_deepening(
             let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
             let helper_control = Control {
                 stop: Some(&stop),
-                main_depth: Some(&main_depth),
-                rotation: index + 1,
                 ..*control
+            };
+            let role = Helper {
+                number: index + 1,
+                main_depth: &main_depth,
+                report,
             };
             let nodes = &helper_nodes;
             scope.spawn(move || {
@@ -68,16 +71,20 @@ pub fn iterative_deepening(
                     options,
                     max_depth,
                     &helper_control,
-                    report,
+                    &role,
                 );
                 nodes.fetch_add(visited, Relaxed);
             });
         }
-        let main_control = Control {
-            main_depth: Some(&main_depth),
-            ..*control
-        };
-        let result = deepen(state, net, memory, options, max_depth, &main_control);
+        let result = deepen(
+            state,
+            net,
+            memory,
+            options,
+            max_depth,
+            control,
+            Some(&main_depth),
+        );
         stop.store(true, Relaxed);
         result
     });

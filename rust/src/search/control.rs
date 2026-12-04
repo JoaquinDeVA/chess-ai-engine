@@ -1,6 +1,6 @@
 //! The time limits and switches of one running search.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Seconds on the clock of the search.
 pub type Clock<'a> = &'a (dyn Fn() -> f64 + Sync);
@@ -61,10 +61,6 @@ pub struct Control<'a> {
     pub limits: &'a TimeLimits,
     pub clock: Clock<'a>,
     pub stop: Option<&'a AtomicBool>,
-    /// Depth the main thread is searching, for the helpers of Lazy SMP.
-    pub(crate) main_depth: Option<&'a AtomicUsize>,
-    /// How far a helper rotates the moves of the root (0: the main thread).
-    pub(crate) rotation: usize,
 }
 
 impl<'a> Control<'a> {
@@ -74,8 +70,6 @@ impl<'a> Control<'a> {
             limits,
             clock,
             stop: None,
-            main_depth: None,
-            rotation: 0,
         }
     }
 }

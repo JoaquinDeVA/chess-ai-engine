@@ -31,7 +31,7 @@ impl Search<'_> {
         killer_ids[..stored.len()].copy_from_slice(stored);
         let killer_count = stored.len();
         let restricted = context.ply == 0 && self.options.root_moves.is_some();
-        let helper_root = depth_remaining == self.max_depth && self.control.rotation > 0;
+        let helper_root = depth_remaining == self.max_depth && self.root_rotation > 0;
         let listed = restricted || helper_root;
         let mut picker = MovePicker::new(
             moves,
@@ -59,7 +59,7 @@ impl Search<'_> {
             // Helper threads rotate the root moves so they do not all search the same subtree;
             // the table move is not put first there for the same reason.
             if helper_root {
-                let shift = self.control.rotation % ordered.len();
+                let shift = self.root_rotation % ordered.len();
                 ordered.rotate_left(shift);
             } else {
                 move_to_front(&mut ordered, table_move);

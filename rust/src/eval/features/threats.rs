@@ -5,8 +5,8 @@
 //! (`sp_threats_both_vs_both_opt`).
 
 use crate::board::{least_valuable_attacker, piece_value};
-use shakmaty::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
-use shakmaty::{Bitboard, Board, Chess, Color, Position};
+use shakmaty::attacks::{bishop_attacks, king_attacks, knight_attacks, rook_attacks};
+use shakmaty::{Bitboard, Board, Chess, Color, File, Position, Role};
 
 /// Dense threat inputs: two best capture gains, two en-prise counts and the check flag.
 pub(super) const THREAT_INPUTS: usize = 5;
@@ -14,14 +14,19 @@ const GAIN_SCALE: f64 = 9.0;
 const EN_PRISE_SCALE: f64 = 4.0;
 
 /// Every square that some piece of `side` attacks, own pieces included (so also the squares it
-/// defends). Each piece by its attack table.
+/// defends). Pawns by shifting the whole set, each other role by its attack table.
 fn attacked_by(board: &Board, side: Color) -> Bitboard {
     let occupied = board.occupied();
     let mine = board.by_color(side);
-    let mut map = Bitboard::EMPTY;
-    for from in board.pawns() & mine {
-        map |= pawn_attacks(side, from);
-    }
+    let pawns = (board.pawns() & mine).0;
+    let (towards_h, towards_a) = if side == Color::White {
+        (pawns << 9, pawns << 7)
+    } else {
+        (pawns >> 7, pawns >> 9)
+    };
+    let mut map = Bitboard(
+        (towards_h & !Bitboard::from(File::A).0) | (towards_a & !Bitboard::from(File::H).0),
+    );
     for from in board.knights() & mine {
         map |= knight_attacks(from);
     }
@@ -44,12 +49,15 @@ fn en_prise(board: &Board, attacker: Color, attacks: Bitboard, defences: Bitboar
     let (mut best, mut count) = (0, 0);
     for square in board.by_color(!attacker) & !board.kings() & attacks {
         let target = piece_value(board.role_at(square).expect("occupied"));
-        let gain = if defences.contains(square) {
+        let gain = if !defences.contains(square) {
+            target
+        } else if target == piece_value(Role::Pawn) {
+            // Nothing cheaper than a pawn takes it.
+            0
+        } else {
             let (cheapest, _) = least_valuable_attacker(board, square, attacker, occupied)
                 .expect("the square is attacked");
             target - piece_value(cheapest)
-        } else {
-            target
         };
         if gain > 0 {
             best = best.max(gain);

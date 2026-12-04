@@ -1,5 +1,6 @@
 //! Scores of captures and promotions: MVV-LVA for the main search, gain for the quiescence search.
 
+use arrayvec::ArrayVec;
 use shakmaty::{Move, MoveList, Role};
 
 use super::picker::MAX_MOVES;
@@ -44,12 +45,8 @@ fn noisy_score(m: &Move) -> i32 {
 /// The captures and promotions of `moves`, the most valuable first (stable among equal scores).
 pub fn order_noisy(moves: &[Move]) -> MoveList {
     let mut noisy: MoveList = moves.iter().filter(|m| is_noisy(m)).copied().collect();
-    let mut keys = [0i32; MAX_MOVES];
-    for (key, m) in keys.iter_mut().zip(noisy.iter()) {
-        *key = noisy_score(m);
-    }
-    let count = noisy.len();
-    sort_descending(&mut noisy, &mut keys[..count]);
+    let mut keys: ArrayVec<i32, MAX_MOVES> = noisy.iter().map(noisy_score).collect();
+    sort_descending(&mut noisy, &mut keys);
     noisy
 }
 

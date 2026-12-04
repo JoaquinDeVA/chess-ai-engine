@@ -92,29 +92,22 @@ impl Table {
         ((key as u128 * self.slots.len() as u128) >> 64) as usize
     }
 
-    fn read(&self, index: usize, key: Key) -> Option<(Entry, u8)> {
+    /// The three words of the slot at `index`: check, value and data.
+    fn load(&self, index: usize) -> (u64, u64, u64) {
         let slot = &self.slots[index].0;
-        let (check, value, data) = (
+        (
             slot[0].load(Relaxed),
             slot[1].load(Relaxed),
             slot[2].load(Relaxed),
-        );
+        )
+    }
+
+    fn read(&self, index: usize, key: Key) -> Option<(Entry, u8)> {
+        let (check, value, data) = self.load(index);
         if data & VALID == 0 || check ^ value ^ data != key {
             return None;
         }
-        let best = (data & 0xFFFF) as u32;
-        let flag = match (data >> 24) & 3 {
-            0 => Bound::Exact,
-            1 => Bound::Lower,
-            _ => Bound::Upper,
-        };
-        let entry = Entry {
-            value: value as u32 as i32,
-            best: if best == 0 { None } else { Some(best - 1) },
-            depth: ((data >> 16) & 0xFF) as i32,
-            flag,
-        };
-        Some((entry, ((data >> 32) & 0xFF) as u8))
+        Some(decode(value, data))
     }
 
     /// Ask the cache for the slot of `key` ahead of its probe, so the memory access overlaps other work.
@@ -180,19 +173,30 @@ impl Table {
 
     /// The valid slot at `index` whatever its key: `(key, entry)` and its age.
     fn read_any(&self, index: usize) -> Option<((u64, Entry), u8)> {
-        let slot = &self.slots[index].0;
-        let (check, value, data) = (
-            slot[0].load(Relaxed),
-            slot[1].load(Relaxed),
-            slot[2].load(Relaxed),
-        );
+        let (check, value, data) = self.load(index);
         if data & VALID == 0 {
             return None;
         }
-        let key = check ^ value ^ data;
-        self.read(index, key)
-            .map(|(entry, age)| ((key, entry), age))
+        let (entry, age) = decode(value, data);
+        Some(((check ^ value ^ data, entry), age))
     }
+}
+
+/// The entry and the age that the value and data words of a valid slot hold.
+fn decode(value: u64, data: u64) -> (Entry, u8) {
+    let best = (data & 0xFFFF) as u32;
+    let flag = match (data >> 24) & 3 {
+        0 => Bound::Exact,
+        1 => Bound::Lower,
+        _ => Bound::Upper,
+    };
+    let entry = Entry {
+        value: value as u32 as i32,
+        best: if best == 0 { None } else { Some(best - 1) },
+        depth: ((data >> 16) & 0xFF) as i32,
+        flag,
+    };
+    (entry, ((data >> 32) & 0xFF) as u8)
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use shakmaty::attacks::{
 };
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
-use shakmaty::zobrist::Zobrist64;
+use shakmaty::zobrist::{Zobrist64, ZobristValue};
 use shakmaty::{
     Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, Move, MoveList, Position, Role,
     Square,
@@ -124,6 +124,77 @@ pub fn is_noisy(m: &Move) -> bool {
 /// Among moves of equal value the search plays the first.
 pub fn legal_moves(pos: &Chess) -> MoveList {
     pos.legal_moves()
+}
+
+/// Whether the side to move, which must not be in check, has some legal move. Most positions are
+/// settled by a pawn push, a knight move or a king step, without generating the moves.
+pub fn has_legal_move(pos: &Chess) -> bool {
+    let board = pos.board();
+    let us = pos.turn();
+    let ours = board.by_color(us);
+    let occupied = board.occupied();
+    let king = board
+        .king_of(us)
+        .expect("a position has a king of each side");
+    // A pinned piece is the first one on a line from its king, so the others are free to move.
+    let free = ours & !queen_attacks(king, occupied) & !Bitboard::from_square(king);
+    let pawns = free & board.pawns();
+    let pushed = match us {
+        Color::White => Bitboard(pawns.0 << 8),
+        Color::Black => Bitboard(pawns.0 >> 8),
+    };
+    if (pushed & !occupied).any() {
+        return true;
+    }
+    if (free & board.knights())
+        .into_iter()
+        .any(|from| (knight_attacks(from) & !ours).any())
+    {
+        return true;
+    }
+    let without_king = occupied ^ Bitboard::from_square(king);
+    (king_attacks(king) & !ours)
+        .into_iter()
+        .any(|to| board.attacks_to(to, !us, without_king).is_empty())
+        || !pos.legal_moves().is_empty()
+}
+
+/// Whether the legal move `m` of `pos` gives check, without playing it where that is simple.
+pub fn gives_check(pos: &Chess, m: &Move) -> bool {
+    let Move::Normal {
+        role,
+        from,
+        to,
+        capture: None,
+        promotion: None,
+    } = *m
+    else {
+        let mut after = pos.clone();
+        after.play_unchecked(*m);
+        return after.is_check();
+    };
+    let board = pos.board();
+    let us = pos.turn();
+    let king = board
+        .king_of(!us)
+        .expect("a position has a king of each side");
+    let left = Bitboard::from_square(from);
+    let occupied = (board.occupied() ^ left) | Bitboard::from_square(to);
+    let direct = match role {
+        Role::Pawn => pawn_attacks(us, to),
+        Role::Knight => knight_attacks(to),
+        Role::Bishop => bishop_attacks(to, occupied),
+        Role::Rook => rook_attacks(to, occupied),
+        Role::Queen => queen_attacks(to, occupied),
+        Role::King => Bitboard::EMPTY,
+    };
+    if direct.contains(king) {
+        return true;
+    }
+    // A check uncovered by the piece that left.
+    let behind = board.by_color(us) & !left;
+    (bishop_attacks(king, occupied) & behind & (board.bishops() | board.queens())).any()
+        || (rook_attacks(king, occupied) & behind & (board.rooks() | board.queens())).any()
 }
 
 /// Position of a FEN string.
@@ -246,17 +317,21 @@ impl GameState {
     /// square. It extends the history like a reversible move. Must not be used when the side to
     /// move is in check.
     pub fn apply_null(&mut self) {
-        self.undo_stack.push(Undo {
-            pos: self.pos.clone(),
-            irreversible_from: self.irreversible_from,
-            has_repeated: self.has_repeated,
-        });
-        self.pos = self
+        // The side to move changes and the en passant square, hashed only if legal, goes.
+        let mut key = self.key() ^ Zobrist64::zobrist_for_white_turn().0;
+        if let Some(square) = self.pos.legal_ep_square() {
+            key ^= Zobrist64::zobrist_for_en_passant_file(square.file()).0;
+        }
+        let passed = self
             .pos
             .clone()
             .swap_turn()
             .expect("a null move is only played when the side to move is not in check");
-        let key = zobrist(&self.pos);
+        self.undo_stack.push(Undo {
+            pos: std::mem::replace(&mut self.pos, passed),
+            irreversible_from: self.irreversible_from,
+            has_repeated: self.has_repeated,
+        });
         self.has_repeated = self.has_repeated || self.keys[self.irreversible_from..].contains(&key);
         self.keys.push(key);
     }
@@ -281,13 +356,20 @@ impl GameState {
                 None
             });
         }
-        if self.pos.is_insufficient_material() {
-            return Some(None);
-        }
-        if self.pos.halfmoves() >= 100 || self.occurred_three_times() {
-            return Some(None);
-        }
-        None
+        self.drawn_by_rule().then_some(None)
+    }
+
+    /// Like [`GameState::outcome`] for a side to move that is not in check, which can only draw,
+    /// without listing its moves.
+    pub fn is_drawn_out_of_check(&self) -> bool {
+        !has_legal_move(&self.pos) || self.drawn_by_rule()
+    }
+
+    /// Draws that do not depend on the legal moves.
+    fn drawn_by_rule(&self) -> bool {
+        self.pos.is_insufficient_material()
+            || self.pos.halfmoves() >= 100
+            || self.occurred_three_times()
     }
 
     /// Whether the current position has occurred three times.
@@ -344,6 +426,43 @@ mod tests {
             }
         }
         assert!(checked > 1000);
+    }
+
+    #[test]
+    fn the_short_tests_agree_with_the_moves_and_with_playing_them() {
+        // Playouts as above, plus stalemates and discovered checks to start from.
+        let fens = [
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1",
+            "k7/P7/1K6/8/8/8/8/8 b - - 0 1",
+            "4k3/8/8/8/4N3/8/8/4R1K1 w - - 0 1",
+            "7k/8/8/4P3/3P4/8/1B6/K7 w - - 0 1",
+        ];
+        let (mut checks, mut stalemates) = (0, 0);
+        for fen in fens {
+            for stride in 1..24 {
+                let mut s = state(fen);
+                for ply in 0..80 {
+                    let moves = legal_moves(s.pos());
+                    if !s.pos().is_check() {
+                        assert_eq!(has_legal_move(s.pos()), !moves.is_empty(), "{fen}");
+                        stalemates += usize::from(moves.is_empty());
+                    }
+                    for m in &moves {
+                        let mut after = s.pos().clone();
+                        after.play_unchecked(*m);
+                        assert_eq!(gives_check(s.pos(), m), after.is_check(), "{fen} {m:?}");
+                        checks += usize::from(after.is_check());
+                    }
+                    if moves.is_empty() {
+                        break;
+                    }
+                    s.apply(moves[(ply * stride + stride) % moves.len()]);
+                }
+            }
+        }
+        assert!(checks > 100 && stalemates > 0, "{checks} {stalemates}");
     }
 
     #[test]

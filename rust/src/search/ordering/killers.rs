@@ -11,7 +11,8 @@ pub const MAX_KILLERS_PER_PLY: usize = 3;
 /// compares them), not by what they capture.
 #[derive(Default)]
 pub struct Killers {
-    by_ply: Vec<Vec<u32>>,
+    /// The killers of each ply, oldest first, and how many there are.
+    by_ply: Vec<([u32; MAX_KILLERS_PER_PLY], u8)>,
 }
 
 impl Killers {
@@ -20,23 +21,29 @@ impl Killers {
     }
 
     pub fn get(&self, ply: i32) -> &[u32] {
-        self.by_ply.get(ply as usize).map_or(&[], |v| v.as_slice())
+        self.by_ply
+            .get(ply as usize)
+            .map_or(&[], |(ids, count)| &ids[..usize::from(*count)])
     }
 
     /// Remember `m` as a killer of `ply` (at most `MAX_KILLERS_PER_PLY` per ply).
     pub fn record(&mut self, ply: i32, m: Move) {
         let ply = ply as usize;
         if self.by_ply.len() <= ply {
-            self.by_ply.resize_with(ply + 1, Vec::new);
+            self.by_ply.resize(ply + 1, Default::default());
         }
-        let moves = &mut self.by_ply[ply];
+        let (ids, count) = &mut self.by_ply[ply];
         let id = move_id(&m);
-        if moves.contains(&id) {
+        let stored = usize::from(*count);
+        if ids[..stored].contains(&id) {
             return;
         }
-        moves.push(id);
-        if moves.len() > MAX_KILLERS_PER_PLY {
-            moves.remove(0);
+        if stored < MAX_KILLERS_PER_PLY {
+            ids[stored] = id;
+            *count += 1;
+        } else {
+            ids.copy_within(1.., 0);
+            ids[MAX_KILLERS_PER_PLY - 1] = id;
         }
     }
 }

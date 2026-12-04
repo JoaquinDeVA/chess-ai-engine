@@ -35,11 +35,13 @@ impl Search<'_> {
             let index = tried;
             tried += 1;
             let id = move_id(&m);
+            let quiet = !is_noisy(&m);
+            let ordinary = quiet && !killers.contains(&id);
             // Reducible: a quiet move, not a killer, in a node that is not in check. `Some` carries
             // whether the history says the move has cut before.
-            let late = (!context.in_check && !is_noisy(&m) && !killers.contains(&id))
-                .then(|| self.memory.history.score(mover, &m) > 0);
-            if index > 0 && !is_noisy(&m) && !killers.contains(&id) {
+            let late =
+                (!context.in_check && ordinary).then(|| self.memory.history.score(mover, &m) > 0);
+            if index > 0 && ordinary {
                 if let Some(value) = futility_value {
                     if self.is_futile(&m, value, depth_remaining, window.alpha) {
                         continue;
@@ -64,7 +66,7 @@ impl Search<'_> {
                 self.reward_cutoff(context, &m, depth_remaining, &failed);
                 break;
             }
-            if !is_noisy(&m) {
+            if quiet {
                 failed.push(m);
             }
         }

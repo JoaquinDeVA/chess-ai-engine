@@ -8,6 +8,7 @@
 //! same order as a stable sort. History scores are read when the picker is built: the subtrees
 //! searched while it hands out moves change the history, and the order must not follow them.
 
+use arrayvec::ArrayVec;
 use shakmaty::{Chess, Color, Move, MoveList};
 
 use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
@@ -34,8 +35,9 @@ enum Stage {
 pub struct MovePicker {
     /// Captures, then quiet killers, then the other quiet moves, each group in incoming order.
     moves: MoveList,
-    /// Selection keys of the captures and of the other quiet moves, by position in `moves`.
-    keys: [i64; MAX_MOVES],
+    /// Selection keys by position in `moves` (those of the quiet killers are not read). Only as
+    /// long as the list, so no node clears room it does not use.
+    keys: ArrayVec<i64, MAX_MOVES>,
     captures_end: usize,
     killers_end: usize,
     cursor: usize,
@@ -79,7 +81,7 @@ impl MovePicker {
         };
         let mut picker = MovePicker {
             moves: MoveList::new(),
-            keys: [0; MAX_MOVES],
+            keys: ArrayVec::new(),
             captures_end: 0,
             killers_end: 0,
             cursor: 0,
@@ -92,23 +94,21 @@ impl MovePicker {
         picker.moves.extend(group(false, true));
         picker.killers_end = picker.moves.len();
         picker.moves.extend(group(false, false));
-        picker.set_keys(0..picker.captures_end, mvv_lva_score);
-        picker.set_keys(picker.killers_end..picker.moves.len(), |m| {
+        picker.push_keys(0..picker.captures_end, mvv_lva_score);
+        let killers = picker.killers_end - picker.captures_end;
+        picker.keys.extend(std::iter::repeat_n(0, killers));
+        picker.push_keys(picker.killers_end..picker.moves.len(), |m| {
             history.score(color, m)
                 + continuation_history.map_or(0, |(cont, previous)| cont.score(color, previous, m))
         });
         picker
     }
 
-    /// The keys of the moves in `range`, by `score` and position in the range.
-    fn set_keys(&mut self, range: std::ops::Range<usize>, score: impl Fn(&Move) -> i32) {
-        for (incoming, (slot, m)) in self.keys[range.clone()]
-            .iter_mut()
-            .zip(&self.moves[range])
-            .enumerate()
-        {
-            *slot = key(score(m), incoming);
-        }
+    /// Add the keys of the moves in `range`, by `score` and position in the range.
+    fn push_keys(&mut self, range: std::ops::Range<usize>, score: impl Fn(&Move) -> i32) {
+        let moves = self.moves[range].iter().enumerate();
+        self.keys
+            .extend(moves.map(|(incoming, m)| key(score(m), incoming)));
     }
 
     /// The moves in exactly `list`, in that order (the root, which filters and rotates them).

@@ -17,13 +17,13 @@ impl Search<'_> {
         depth_remaining: i32,
         ply: i32,
         allow_null: bool,
+        in_check: bool,
     ) -> NodeResult {
         // The window as it came in: the table flag is decided against it, not against the one
         // narrowed below by the table and by the moves.
         let original_window = window;
         self.nodes += 1;
 
-        let in_check = self.state.pos().is_check();
         let depth_remaining = if in_check && depth_remaining > 0 {
             depth_remaining + 1
         } else {
@@ -41,7 +41,7 @@ impl Search<'_> {
         let deferred = depth_remaining > 0 && ply > 0 && !in_check && !self.state.has_repeated();
         let mut moves = MoveList::new();
         if let Some(value) =
-            self.value_before_moves(deferred, window, depth_remaining, ply, &mut moves)
+            self.value_before_moves(deferred, window, depth_remaining, ply, in_check, &mut moves)
         {
             return (value, None);
         }
@@ -90,13 +90,14 @@ impl Search<'_> {
     }
 
     /// The value of a node that ends before its moves are searched: a finished game, the horizon,
-    /// or the clock. Unless `deferred`, it leaves the legal moves in `moves`.
+    /// or the clock. Unless `deferred`, an inner node that goes on has its legal moves in `moves`.
     fn value_before_moves(
         &mut self,
         deferred: bool,
         window: Window,
         depth_remaining: i32,
         ply: i32,
+        in_check: bool,
         moves: &mut MoveList,
     ) -> Option<i32> {
         if deferred {
@@ -104,13 +105,16 @@ impl Search<'_> {
             if pos.is_insufficient_material() || pos.halfmoves() >= 100 {
                 return Some(self.terminal_value(None, ply));
             }
+        } else if depth_remaining <= 0 && self.options.quiescence_plies > 0 {
+            let plies = self.options.quiescence_plies;
+            return Some(self.quiescence(window, plies, ply, in_check));
         } else {
             *moves = legal_moves(self.state.pos());
             if let Some(value) = self.finished_game_value(moves, ply) {
                 return Some(value);
             }
             if depth_remaining <= 0 {
-                return Some(self.horizon_value(window, ply, moves));
+                return Some(self.static_value());
             }
         }
         // Checked after the horizon test so a cut never hides a quiescence value, and before any
@@ -147,25 +151,19 @@ impl Search<'_> {
     }
 
     /// Value of a node whose game is over (mate, stalemate, draw), `None` if it goes on.
-    fn finished_game_value(&mut self, moves: &MoveList, ply: i32) -> Option<i32> {
+    pub(super) fn finished_game_value(&mut self, moves: &MoveList, ply: i32) -> Option<i32> {
         let winner = self.state.outcome(moves)?;
-        let pos = self.state.pos();
-        if winner.is_none()
-            && !moves.is_empty()
-            && !pos.is_insufficient_material()
-            && pos.halfmoves() < 100
-        {
-            self.memory.diagnostics.repetition_draw();
+        if winner.is_none() && !moves.is_empty() {
+            self.count_repetition_draw();
         }
         Some(self.terminal_value(winner, ply))
     }
 
-    /// Value of a node at the horizon: the quiescence search, or the static value without one.
-    fn horizon_value(&mut self, window: Window, ply: i32, moves: &MoveList) -> i32 {
-        if self.options.quiescence_plies > 0 {
-            self.quiescence(window, self.options.quiescence_plies, ply, moves)
-        } else {
-            self.static_value()
+    /// Count (for the diagnostics) a draw of a side with moves that only the repetition explains.
+    pub(super) fn count_repetition_draw(&mut self) {
+        let pos = self.state.pos();
+        if !pos.is_insufficient_material() && pos.halfmoves() < 100 {
+            self.memory.diagnostics.repetition_draw();
         }
     }
 

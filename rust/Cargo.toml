@@ -17,6 +17,7 @@ python = ["dep:pyo3", "dep:numpy"]
 search-diagnostics = []
 
 [dependencies]
+arrayvec = "0.7"
 shakmaty = "0.30"
 shakmaty-syzygy = "0.28"
 serde_json = "1"

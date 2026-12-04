@@ -126,8 +126,10 @@ impl ContinuationHistory {
     /// A quiet move caused a cut-off with `depth` plies left, right after the move `previous`.
     pub fn reward(&self, color: Color, previous: usize, m: &Move, depth: i32) {
         let score = &self.scores[ContinuationHistory::slot(color, previous, m)];
-        if (score.fetch_add(depth * depth, Relaxed) + depth * depth).abs() > CONTINUATION_HALVING_AT
-        {
+        // A load and a store, as in `History`: a lost update only blurs the heuristic.
+        let raised = score.load(Relaxed) + depth * depth;
+        score.store(raised, Relaxed);
+        if raised.abs() > CONTINUATION_HALVING_AT {
             for score in self.scores.iter() {
                 score.store(score.load(Relaxed) / 2, Relaxed);
             }

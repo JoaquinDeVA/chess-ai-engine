@@ -18,7 +18,7 @@ mod quiescence;
 mod reductions;
 mod table_access;
 
-use shakmaty::{Color, Move};
+use shakmaty::{Color, Move, Position};
 
 use super::control::Control;
 use super::memory::Memory;
@@ -215,7 +215,8 @@ pub(in crate::search) fn rotated_alpha_beta(
         root_nodes: Vec::new(),
         played: Vec::new(),
     };
-    let (value, best) = search.node(Window::FULL, max_depth, 0, true);
+    let in_check = root.is_check();
+    let (value, best) = search.node(Window::FULL, max_depth, 0, true, in_check);
     let best_nodes: u64 = search
         .root_nodes
         .iter()

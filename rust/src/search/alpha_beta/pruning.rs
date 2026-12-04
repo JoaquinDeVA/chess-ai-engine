@@ -4,6 +4,7 @@ use shakmaty::{Chess, Color, Move, Position};
 
 use super::reductions::null_move_reduction;
 use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
+use crate::board::gives_check;
 
 /// The null move is tried from this depth on.
 const NULL_MOVE_FROM_DEPTH: i32 = 3;
@@ -79,6 +80,8 @@ impl Search<'_> {
             depth_remaining - 1 - reduction,
             context.ply + 1,
             false,
+            // The side that passed was not in check, so nothing attacks the other king either.
+            false,
         );
         self.undo();
         if !self.truncated && -reply >= beta {
@@ -115,9 +118,7 @@ impl Search<'_> {
             return false;
         }
         // A move that gives check is never skipped.
-        let mut after = self.state.pos().clone();
-        after.play_unchecked(*m);
-        !after.is_check()
+        !gives_check(self.state.pos(), m)
     }
 }
 

@@ -35,6 +35,30 @@ fn quiescence_searches_evasions_when_in_check() {
 }
 
 #[test]
+fn the_quiescence_sees_mate_and_stalemate_without_listing_the_moves_first() {
+    // Depth 1: what the root move leads to is judged by the quiescence search.
+    let mate = quiescent("r5k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", 1);
+    assert_eq!(mate.value, MATE - 1);
+
+    // Qxf7 takes the rook and leaves black without a move.
+    let fen = "7k/5r2/6K1/8/8/8/8/5Q2 w - - 0 1";
+    let options = Options {
+        quiescence_plies: 4,
+        root_moves: Some(ids(fen, &["f1f7"])),
+        ..Options::default()
+    };
+    let stalemate = alpha_beta(
+        &mut state(fen),
+        &material(),
+        &mut Memory::default(),
+        &options,
+        1,
+        &Control::new(&limits(f64::INFINITY), &no_time),
+    );
+    assert_eq!(stalemate.value, 0);
+}
+
+#[test]
 fn a_mate_keeps_its_distance_when_it_comes_back_from_the_table() {
     // The deepening reads the mates of the previous iteration from the table at other plies.
     let two = fixed(MATE_IN_TWO, 6);

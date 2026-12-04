@@ -24,7 +24,11 @@ import pandas as pd
 
 from chess_engine import _core
 from chess_lab.datasets.sidecar import load_test_sample
-from chess_lab.defaults import MOVE_RANKING_TABLE, RAW_DIR, SAMPLE_SEED, SIDECAR_DIR
+from chess_lab.defaults import (
+    MOVE_RANKING_TABLE,
+    SAMPLE_SEED,
+    add_data_arguments,
+)
 from chess_lab.measure.judge import by_quiet, judge, predictions, static_metrics
 from chess_lab.measure.ranking import judge_ranking
 from chess_lab.models.definitions import NeuralEvalModel, load_model
@@ -145,8 +149,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--model", required=True, type=model_spec_arg, help="model name, or name@tag"
     )
     parser.add_argument("--path", type=Path, help="saved model file (default: data/models)")
-    parser.add_argument("--raw", type=Path, default=RAW_DIR, help="raw shards directory")
-    parser.add_argument("--sidecar", type=Path, default=SIDECAR_DIR, help="sidecar directory")
+    add_data_arguments(parser)
     parser.add_argument(
         "--agreement-n",
         type=int,

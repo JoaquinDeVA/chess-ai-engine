@@ -27,7 +27,7 @@ import chess
 import chess.engine
 
 from chess_engine.paths import ROOT
-from chess_lab.datasets.book import MATE_SCORE, append_jsonl, fen_key, read_jsonl
+from chess_lab.datasets.book import BOOK_MATE_CP, append_jsonl, fen_key, read_jsonl
 from chess_lab.datasets.stockfish import open_engine
 
 API = "https://lichess.org/api/cloud-eval"
@@ -92,7 +92,7 @@ def line_score(line: dict) -> float:
     """
     if "mate" in line:
         mate = line["mate"]
-        return (1 if mate > 0 else -1) * (MATE_SCORE - abs(mate))
+        return (1 if mate > 0 else -1) * (BOOK_MATE_CP - abs(mate))
     return float(line["cp"])
 
 

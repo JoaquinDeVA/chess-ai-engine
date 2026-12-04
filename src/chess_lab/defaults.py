@@ -4,6 +4,9 @@ One place for the values that must agree everywhere: the seeds, the data directo
 format. It sits outside the stages (models, datasets, training, measure), so all of them import it.
 """
 
+import argparse
+from pathlib import Path
+
 from chess_engine.paths import ROOT
 
 #: Seed of every seeded sample (TRAIN, validation, test). The same seed gives the same positions.
@@ -18,6 +21,15 @@ SIDECAR_DIR = ROOT / "data" / "LichessPositions" / "sidecar"
 MOVE_RANKING_TABLE = ROOT / "data" / "LichessPositions" / "move_ranking" / "test.parquet"
 #: Cache of encoded training batches, absolute like the rest.
 CACHE_ROOT = ROOT / "data" / "cache"
+
+
+def add_data_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add ``--raw`` and ``--sidecar``: the folders of the raw shards and of their sidecars.
+
+    :param parser: Parser of a script that reads the shards.
+    """
+    parser.add_argument("--raw", type=Path, default=RAW_DIR, help="raw shards directory")
+    parser.add_argument("--sidecar", type=Path, default=SIDECAR_DIR, help="sidecar directory")
 
 
 def format_duration(seconds: float) -> str:

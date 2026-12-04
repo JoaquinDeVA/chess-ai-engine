@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from chess_lab.datasets.raw_shards import shard_path, write_shard
-from chess_lab.datasets.sidecar import build_sidecar, count_rows, load_sample
+from chess_lab.datasets.sidecar import Selection, build_sidecar, count_rows, load_sample
 from chess_lab.datasets.split import TRAIN, VALIDATION, assign_split
 from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.target import Representation
@@ -98,9 +98,9 @@ def test_count_rows_counts_exact_train_rows_from_sidecars(tmp_path):
     ]
     quiet = [f for f in train if not chess.Board(f).is_check()]
     raw, side = tmp_path / "raw", tmp_path / "side"
-    assert count_rows(raw, side, TRAIN) == len(train) > 0
-    assert count_rows(raw, side, TRAIN, quiet_only=True) == len(quiet)
-    assert count_rows(tmp_path / "empty", side, TRAIN) == 0
+    assert count_rows(Selection(raw, side, TRAIN)) == len(train) > 0
+    assert count_rows(Selection(raw, side, TRAIN, quiet_only=True)) == len(quiet)
+    assert count_rows(Selection(tmp_path / "empty", side, TRAIN)) == 0
 
 
 def test_estimate_formula_on_fixed_timing():
@@ -145,16 +145,16 @@ def test_search_keeps_the_defaults_when_the_only_draw_is_worse(monkeypatch):
 def test_trial_path_reads_only_the_train_split(tmp_path, monkeypatch):
     raw, side = tmp_path / "raw", tmp_path / "side"
     write_fixture_shards(raw, side, 900, seed=4)
-    validation = load_sample(raw, side, VALIDATION, 500, seed=42)
-    plan = effort_config(40, count_rows(raw, side, TRAIN))
+    validation = load_sample(Selection(raw, side, VALIDATION), 500, seed=42)
+    plan = effort_config(40, count_rows(Selection(raw, side, TRAIN)))
     assert plan.trials == 1
 
     splits = []
     real_iter_batches = effort.iter_batches
 
-    def recording_iter_batches(raw_dir, sidecar_dir, split, *args, **kwargs):
-        splits.append(split)
-        return real_iter_batches(raw_dir, sidecar_dir, split, *args, **kwargs)
+    def recording_iter_batches(selection, *args, **kwargs):
+        splits.append(selection.split)
+        return real_iter_batches(selection, *args, **kwargs)
 
     def reading_fit_stream(model, batches, validation, config, **kwargs):
         list(batches)  # reads the stream as the fit would, without training
@@ -186,9 +186,9 @@ def write_mate_fixture_shards(raw: Path, side: Path, count: int, seed: int) -> N
 def test_count_rows_counts_mates_after_the_mate_keep_filter(tmp_path):
     raw, side = tmp_path / "raw", tmp_path / "side"
     write_mate_fixture_shards(raw, side, 300, seed=4)
-    full = count_rows(raw, side, TRAIN)
-    kept = count_rows(raw, side, TRAIN, mate_keep=0.2)
+    full = count_rows(Selection(raw, side, TRAIN))
+    kept = count_rows(Selection(raw, side, TRAIN, mate_keep=0.2))
     assert 0 < kept < full
     # The planned count is the number of rows the TRAIN stream yields.
-    assert kept == len(load_sample(raw, side, TRAIN, 10**6, mate_keep=0.2))
-    assert count_rows(raw, side, TRAIN, mate_keep=1.0) == full
+    assert kept == len(load_sample(Selection(raw, side, TRAIN, mate_keep=0.2), 10**6))
+    assert count_rows(Selection(raw, side, TRAIN, mate_keep=1.0)) == full

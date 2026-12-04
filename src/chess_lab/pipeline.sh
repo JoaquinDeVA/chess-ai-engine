@@ -54,8 +54,6 @@ present_models() {
   echo "${out[*]:-}"
 }
 
-join() { local IFS=,; echo "$*"; }
-
 step_sidecars() {
   run "$PYTHON" -m chess_lab.datasets.build_sidecars --raw "$RAW" --out "$SIDECAR"
 }

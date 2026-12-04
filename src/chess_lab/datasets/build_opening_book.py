@@ -27,7 +27,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from chess_engine.uci import BOOK
-from chess_lab.datasets.book import MATE_SCORE, position_key
+from chess_lab.datasets.book import BOOK_MATE_CP, position_key
 from chess_lab.datasets.fen_index import hash_keys, sorted_index
 from chess_lab.datasets.fen_index import lookup as lookup_keys
 from chess_lab.datasets.raw_shards import list_shards
@@ -39,13 +39,13 @@ Lookup = Callable[[str], Optional[float]]
 def ranking_scores(cp: np.ndarray, mate: np.ndarray) -> np.ndarray:
     """Score that ranks the book moves: centipawns from White's point of view, mates as large scores.
 
-    Not the [0, 1] ``white_score`` of the models: the scale here is centipawns up to ``MATE_SCORE``.
+    Not the [0, 1] ``white_score`` of the models: the scale here is centipawns up to ``BOOK_MATE_CP``.
 
     :param cp: Centipawns of each row (NaN where the row is a mate).
     :param mate: Moves to mate, positive when White mates (NaN where the row is not a mate).
     :return: One score per row.
     """
-    return np.where(np.isnan(mate), cp, np.sign(mate) * (MATE_SCORE - np.abs(mate))).astype(
+    return np.where(np.isnan(mate), cp, np.sign(mate) * (BOOK_MATE_CP - np.abs(mate))).astype(
         np.float32
     )
 

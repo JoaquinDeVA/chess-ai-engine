@@ -30,7 +30,7 @@ def test_ranking_scores_turn_mates_into_large_signed_scores(script):
     mate = np.array([np.nan, 3.0, -2.0])
     result = script.ranking_scores(cp, mate)
     assert result[0] == 35.0
-    assert result[1] == script.MATE_SCORE - 3 and result[2] == -(script.MATE_SCORE - 2)
+    assert result[1] == script.BOOK_MATE_CP - 3 and result[2] == -(script.BOOK_MATE_CP - 2)
 
 
 def test_each_side_takes_the_move_that_is_best_for_itself(script):

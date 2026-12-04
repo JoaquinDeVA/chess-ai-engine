@@ -8,6 +8,7 @@ its sidecar and the samplers read only what they need.
 import hashlib
 import json
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import chess
@@ -28,7 +29,7 @@ SIDECAR_SCHEMA = pa.schema(
 )
 #: Columns returned by the samplers; ``depth`` is the raw search depth of the evaluation.
 SAMPLE_COLUMNS = ["fen", "cp", "mate", "best_move", "quiet", "white_to_move", "depth"]
-_RAW_COLUMNS = ["fen", "cp", "mate", "best_move", "depth"]
+_RAW_COLUMNS = ("fen", "cp", "mate", "best_move", "depth")
 #: Columns of the training batches: the ones ``encode_frame`` uses.
 BATCH_COLUMNS = ["fen", "cp", "mate", "white_to_move"]
 
@@ -114,61 +115,83 @@ def _kept_mates(fens: np.ndarray, is_mate: np.ndarray, mate_keep: float) -> np.n
     return keep
 
 
-def _eligible(
-    pair: tuple[pq.ParquetFile, pq.ParquetFile], split: int, quiet_only: bool, mate_keep: float
-) -> np.ndarray:
-    """Row indices of a shard in ``split``, quiet if requested, that survive the mate sampling.
+@dataclass(frozen=True)
+class Selection:
+    """Rows of the raw shards that the samplers read: one split, quiet if asked, fewer mates.
+
+    :param raw: Folder with the raw shards.
+    :param sidecar: Folder with their sidecars.
+    :param split: ``TRAIN``, ``VALIDATION`` or ``TEST``.
+    :param quiet_only: Keep only the quiet positions.
+    :param mate_keep: Share of the mate positions kept, in ``(0, 1]`` (see
+        :func:`~chess_lab.models.target.keep_mate_rows`).
+    :raises ValueError: If ``mate_keep`` is outside ``(0, 1]``.
+    """
+
+    raw: Path
+    sidecar: Path
+    split: int
+    quiet_only: bool = False
+    mate_keep: float = 1.0
+
+    def __post_init__(self) -> None:
+        validate_mate_keep(self.mate_keep)
+
+    def keep(self, frame: pd.DataFrame) -> np.ndarray:
+        """Rows of ``frame`` in the selection.
+
+        :param frame: Rows with ``split``, ``quiet`` if :attr:`quiet_only`, and ``fen`` and
+            ``mate`` if :attr:`mate_keep` is below 1.
+        :return: Boolean array, one entry per row.
+        """
+        mask = frame["split"].to_numpy() == self.split
+        if self.quiet_only:
+            mask &= frame["quiet"].to_numpy(dtype=bool)
+        if self.mate_keep < 1.0:
+            fens = frame["fen"].to_numpy(dtype=object)
+            mask &= _kept_mates(fens, frame["mate"].notna().to_numpy(), self.mate_keep)
+        return mask
+
+
+def _eligible(pair: tuple[pq.ParquetFile, pq.ParquetFile], selection: Selection) -> np.ndarray:
+    """Row indices of a shard in ``selection``.
+
+    Only the ``split`` and ``quiet`` columns of the sidecar are read; with ``mate_keep < 1`` the
+    ``fen`` and ``mate`` columns of the shard are read too.
 
     :param pair: Raw shard and its sidecar.
-    :param split: ``TRAIN``, ``VALIDATION`` or ``TEST``.
-    :param quiet_only: Keep only quiet positions.
-    :param mate_keep: Share of the mate positions kept.
+    :param selection: Rows wanted.
     :return: Row indices.
     """
     raw_file, side_file = pair
-    table = side_file.read(columns=["split", "quiet"])
-    mask = table["split"].to_numpy() == split
-    if quiet_only:
-        mask &= table["quiet"].to_numpy(zero_copy_only=False)
-    if mate_keep < 1.0:
+    frame = side_file.read(columns=["split", "quiet"]).to_pandas()
+    if selection.mate_keep < 1.0:
         raw = raw_file.read(columns=["fen", "mate"]).to_pandas()
-        is_mate = raw["mate"].notna().to_numpy()
-        mask &= _kept_mates(raw["fen"].to_numpy(dtype=object), is_mate, mate_keep)
-    return np.flatnonzero(mask)
+        frame["fen"], frame["mate"] = raw["fen"], raw["mate"]
+    return np.flatnonzero(selection.keep(frame))
 
 
-def count_rows(
-    raw_dir: Path, sidecar_dir: Path, split: int, quiet_only: bool = False, mate_keep: float = 1.0
-) -> int:
-    """Number of rows of ``split`` the streams yield: the same selection as :func:`load_sample`.
+def count_rows(selection: Selection) -> int:
+    """Number of rows the samplers yield for ``selection``.
 
-    Only the ``split`` and ``quiet`` columns of the sidecars are read; with ``mate_keep < 1`` the
-    ``fen`` and ``mate`` columns of the raw shards are read too.
-
-    :param raw_dir: Folder with the raw shards.
-    :param sidecar_dir: Folder with their sidecars.
-    :param split: ``TRAIN``, ``VALIDATION`` or ``TEST``.
-    :param quiet_only: Count only the quiet positions.
-    :param mate_keep: Share of the mate positions kept, in ``(0, 1]``.
+    :param selection: Rows wanted.
     :return: The row count (0 if there are no shards).
-    :raises ValueError: If ``mate_keep`` is outside ``(0, 1]`` or a shard and its sidecar differ.
+    :raises ValueError: If a shard and its sidecar differ.
     """
-    validate_mate_keep(mate_keep)
     return sum(
-        len(_eligible(pair, split, quiet_only, mate_keep))
-        for pair in _open_pairs(raw_dir, sidecar_dir)
+        len(_eligible(pair, selection)) for pair in _open_pairs(selection.raw, selection.sidecar)
     )
 
 
 def _read_group(
     pair: tuple[pq.ParquetFile, pq.ParquetFile],
     group: int,
-    raw_columns: list[str] = _RAW_COLUMNS,
+    raw_columns: tuple[str, ...] = _RAW_COLUMNS,
     side_columns: tuple[str, ...] = ("split", "quiet", "white_to_move"),
 ) -> pd.DataFrame:
     """One row group of a shard joined with the wanted columns of its sidecar."""
     raw_file, side_file = pair
-    frame = raw_file.read_row_group(group, columns=raw_columns).to_pandas()
+    frame = raw_file.read_row_group(group, columns=list(raw_columns)).to_pandas()
     side = side_file.read_row_group(group, columns=list(side_columns)).to_pandas()
     for column in side_columns:
         frame[column] = side[column]
@@ -182,35 +205,20 @@ def _group_bounds(raw_file: pq.ParquetFile) -> np.ndarray:
     return np.concatenate([[0], np.cumsum(sizes)])
 
 
-def load_sample(
-    raw_dir: Path,
-    sidecar_dir: Path,
-    split: int,
-    n: int,
-    seed: int = SAMPLE_SEED,
-    quiet_only: bool = False,
-    mate_keep: float = 1.0,
-) -> pd.DataFrame:
-    """Uniform random sample of ``n`` positions of a split, without loading whole shards.
+def load_sample(selection: Selection, n: int, seed: int = SAMPLE_SEED) -> pd.DataFrame:
+    """Uniform random sample of ``n`` rows of ``selection``, without loading whole shards.
 
     Memory scales with one shard (the per-shard sample sizes are drawn from eligible counts). The
     sampling is uniform by row, so most row groups are read once per call: the cost is I/O.
 
-    :param raw_dir: Directory with the raw shards.
-    :param sidecar_dir: Directory with their sidecars.
-    :param split: ``TRAIN``, ``VALIDATION`` or ``TEST``.
-    :param n: Rows wanted (fewer are returned if the split has fewer).
+    :param selection: Rows to sample from.
+    :param n: Rows wanted (fewer are returned if the selection has fewer).
     :param seed: Seed of the sample; the same seed gives the same rows.
-    :param quiet_only: Sample only quiet positions.
-    :param mate_keep: Share of the mate positions that are eligible (see
-        :func:`~chess_lab.models.target.keep_mate_rows`); ``n`` counts the rows after this filter.
     :return: DataFrame with columns :data:`SAMPLE_COLUMNS`.
-    :raises ValueError: If a sidecar is missing or misaligned with its shard, or ``mate_keep``
-        is outside ``(0, 1]``.
+    :raises ValueError: If a sidecar is missing or misaligned with its shard.
     """
-    validate_mate_keep(mate_keep)
-    pairs = _open_pairs(raw_dir, sidecar_dir)
-    eligible = [_eligible(pair, split, quiet_only, mate_keep).astype(np.int32) for pair in pairs]
+    pairs = _open_pairs(selection.raw, selection.sidecar)
+    eligible = [_eligible(pair, selection).astype(np.int32) for pair in pairs]
     sizes = np.array([len(rows) for rows in eligible], dtype=np.int64)
     total = int(sizes.sum())
     rng = np.random.default_rng(seed)
@@ -232,51 +240,29 @@ def load_sample(
 
 
 def iter_batches(
-    raw_dir: Path,
-    sidecar_dir: Path,
-    split: int,
-    batch_size: int,
-    n: int | None,
-    seed: int,
-    quiet_only: bool = False,
-    mate_keep: float = 1.0,
+    selection: Selection, batch_size: int, n: int | None, seed: int
 ) -> Iterator[pd.DataFrame]:
-    """Stream shuffled batches of a split (shuffled shard order, shuffled within row groups).
+    """Stream shuffled batches of ``selection`` (shuffled shard order, shuffled within row groups).
 
-    :param raw_dir: Directory with the raw shards.
-    :param sidecar_dir: Directory with their sidecars.
-    :param split: ``TRAIN``, ``VALIDATION`` or ``TEST``.
+    :param selection: Rows to stream.
     :param batch_size: Rows per batch (the last one may be smaller).
-    :param n: Stop after this many rows in total, or None for one pass over the split.
+    :param n: Stop after this many rows in total, or None for one pass over the selection.
     :param seed: Seed of the shuffling.
-    :param quiet_only: Yield only quiet positions.
-    :param mate_keep: Share of the mate positions yielded (see :func:`load_sample`).
     :return: Iterator of DataFrames with columns :data:`BATCH_COLUMNS`.
-    :raises ValueError: If a sidecar is missing or misaligned with its shard, or ``mate_keep``
-        is outside ``(0, 1]``.
+    :raises ValueError: If a sidecar is missing or misaligned with its shard.
     """
-    validate_mate_keep(mate_keep)
-    pairs = _open_pairs(raw_dir, sidecar_dir)
+    pairs = _open_pairs(selection.raw, selection.sidecar)
     rng = np.random.default_rng(seed)
     if n == 0:
         return
     remaining = n
-    side_columns = ("split", "white_to_move") + (("quiet",) if quiet_only else ())
+    side_columns = ("split", "white_to_move") + (("quiet",) if selection.quiet_only else ())
     buffer = pd.DataFrame(columns=BATCH_COLUMNS)
     for shard_index in rng.permutation(len(pairs)):
         pair = pairs[shard_index]
         for group in rng.permutation(pair[0].num_row_groups):
-            frame = _read_group(pair, int(group), ["fen", "cp", "mate"], side_columns)
-            keep = frame["split"] == split
-            if quiet_only:
-                keep &= frame["quiet"]
-            if mate_keep < 1.0:
-                keep &= _kept_mates(
-                    frame["fen"].to_numpy(dtype=object),
-                    frame["mate"].notna().to_numpy(),
-                    mate_keep,
-                )
-            frame = frame[keep]
+            frame = _read_group(pair, int(group), ("fen", "cp", "mate"), side_columns)
+            frame = frame[selection.keep(frame)]
             frame = frame.iloc[rng.permutation(len(frame))][BATCH_COLUMNS]
             buffer = pd.concat([buffer, frame], ignore_index=True)
             while len(buffer) >= batch_size:
@@ -318,4 +304,4 @@ def load_test_sample(raw_dir: Path, sidecar_dir: Path) -> pd.DataFrame:
     :param sidecar_dir: Directory with their sidecars.
     :return: DataFrame with columns :data:`SAMPLE_COLUMNS`.
     """
-    return load_sample(raw_dir, sidecar_dir, TEST, TEST_SAMPLE_ROWS, seed=SAMPLE_SEED)
+    return load_sample(Selection(raw_dir, sidecar_dir, TEST), TEST_SAMPLE_ROWS, seed=SAMPLE_SEED)

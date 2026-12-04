@@ -215,10 +215,10 @@
     }
   },
   "cost": {
-    "us_per_eval": 4.26,
+    "us_per_eval": 2.86,
     "samples": 1000,
-    "date": "2026-11-27",
-    "commit": "a077da3+dirty"
+    "date": "2026-12-05",
+    "commit": "a8c9e18+dirty"
   },
   "ordering": {
     "all": {

@@ -21,6 +21,7 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-05 | `a8c9e18` | perf | the pieces en prise come from attack bitboards per piece class, check included, and the stack of accumulators starts with two frames; same evaluation and node counts | `uci bench 20` nodes/s, median of 5 alternated runs (laptop); µs per eval from a FEN | 1.774 M → 1.907 M; 4.33 → 2.86 µs | +7.5 %; −34 % |
 | 2026-12-04 | `c07b2a8` | perf | the Zobrist key is updated from the move also for castlings, en passant, promotions, king moves and after a double pawn push, without copying the board; same node counts | `uci bench 20` nodes/s, median of 5 alternated runs (laptop) | 1.747 M → 1.782 M | +2.0 % |
 | 2026-12-04 | `224aa89` | perf | less repeated work per node (check computed once, no move list at quiescence leaves, no board copy to ask whether a quiet move checks, one copy for a null move); same node counts | `uci bench 20` nodes/s, median of 3 (laptop) | 1.455 M → 1.723 M | +18 % |
 | 2026-12-04 | `4dbbed8` | perf | `ttd` clears one table outside the clock instead of allocating one per position and waits for `ucinewgame`; with `search-diagnostics` it also counts evaluations of positions already in the table | not measurable (measuring tool) | — | — |

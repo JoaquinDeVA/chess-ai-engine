@@ -6,6 +6,9 @@
 //! Legal moves are listed in the order shakmaty generates them; among moves of equal value the
 //! search plays the first.
 
+use shakmaty::attacks::{
+    bishop_attacks, king_attacks, knight_attacks, pawn_attacks, queen_attacks, rook_attacks,
+};
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::zobrist::Zobrist64;
@@ -95,12 +98,20 @@ pub fn least_valuable_attacker(
     side: Color,
     occupied: Bitboard,
 ) -> Option<(Role, Square)> {
-    let attackers = board.attacks_to(square, side, occupied) & occupied;
-    Role::ALL.into_iter().find_map(|role| {
-        (attackers & board.by_role(role))
+    // Role by role, cheapest first, so the slider attacks are looked up only when no cheaper
+    // piece attacks.
+    let mine = board.by_color(side) & occupied;
+    let first = |role: Role, attacks: Bitboard| {
+        (attacks & board.by_role(role) & mine)
             .first()
             .map(|from| (role, from))
-    })
+    };
+    first(Role::Pawn, pawn_attacks(!side, square))
+        .or_else(|| first(Role::Knight, knight_attacks(square)))
+        .or_else(|| first(Role::Bishop, bishop_attacks(square, occupied)))
+        .or_else(|| first(Role::Rook, rook_attacks(square, occupied)))
+        .or_else(|| first(Role::Queen, queen_attacks(square, occupied)))
+        .or_else(|| first(Role::King, king_attacks(square)))
 }
 
 /// Whether the move is a capture or a promotion, the moves of the quiescence search.

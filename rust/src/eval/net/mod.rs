@@ -15,13 +15,23 @@ pub const MAX_BUCKETS: usize = 32;
 
 /// One dense layer: `weights` is row-major `(fan_in, fan_out)`.
 pub struct Layer {
-    pub fan_in: usize,
-    pub fan_out: usize,
-    pub weights: Vec<f32>,
-    pub bias: Vec<f32>,
+    fan_in: usize,
+    fan_out: usize,
+    weights: Vec<f32>,
+    bias: Vec<f32>,
 }
 
 impl Layer {
+    /// A layer of `fan_in` inputs and `fan_out` units; [`Net::new`] checks the lengths.
+    pub fn new(fan_in: usize, fan_out: usize, weights: Vec<f32>, bias: Vec<f32>) -> Layer {
+        Layer {
+            fan_in,
+            fan_out,
+            weights,
+            bias,
+        }
+    }
+
     /// The row of input `index`: its `fan_out` weights.
     fn row(&self, index: usize) -> &[f32] {
         &self.weights[index * self.fan_out..(index + 1) * self.fan_out]

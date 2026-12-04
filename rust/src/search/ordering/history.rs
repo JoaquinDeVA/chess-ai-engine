@@ -14,18 +14,42 @@ const HISTORY_BOUND: i32 = 1 << 14;
 /// Value above which the continuation history scores are halved.
 const CONTINUATION_HALVING_AT: i32 = 1 << 24;
 
+/// The scores of a history, shared by the threads of a search: a clone is another handle to them.
+#[derive(Clone)]
+struct Scores(Arc<[AtomicI32]>);
+
+impl Scores {
+    fn new(len: usize) -> Scores {
+        Scores((0..len).map(|_| AtomicI32::new(0)).collect())
+    }
+
+    fn clear(&self) {
+        for score in self.0.iter() {
+            score.store(0, Relaxed);
+        }
+    }
+}
+
+impl std::ops::Deref for Scores {
+    type Target = [AtomicI32];
+
+    fn deref(&self) -> &[AtomicI32] {
+        &self.0
+    }
+}
+
 /// How often each quiet move (by mover, origin and target) caused a cut-off, weighted by depth. A clone
 /// is another handle to the same scores: the threads of a search share them, with relaxed atomics
 /// (a lost update only blurs a heuristic).
 #[derive(Clone)]
 pub struct History {
-    scores: Arc<[AtomicI32]>,
+    scores: Scores,
 }
 
 impl Default for History {
     fn default() -> History {
         History {
-            scores: (0..2 * SQUARE_PAIRS).map(|_| AtomicI32::new(0)).collect(),
+            scores: Scores::new(2 * SQUARE_PAIRS),
         }
     }
 }
@@ -37,9 +61,7 @@ impl History {
     }
 
     pub fn clear(&self) {
-        for score in self.scores.iter() {
-            score.store(0, Relaxed);
-        }
+        self.scores.clear();
     }
 
     pub fn score(&self, color: Color, m: &Move) -> i32 {
@@ -77,15 +99,13 @@ pub fn piece_to(m: &Move) -> usize {
 /// (piece and target), weighted by depth. Shared by the threads like [`History`].
 #[derive(Clone)]
 pub struct ContinuationHistory {
-    scores: Arc<[AtomicI32]>,
+    scores: Scores,
 }
 
 impl Default for ContinuationHistory {
     fn default() -> ContinuationHistory {
         ContinuationHistory {
-            scores: (0..2 * PIECE_TO * PIECE_TO)
-                .map(|_| AtomicI32::new(0))
-                .collect(),
+            scores: Scores::new(2 * PIECE_TO * PIECE_TO),
         }
     }
 }
@@ -96,9 +116,7 @@ impl ContinuationHistory {
     }
 
     pub fn clear(&self) {
-        for score in self.scores.iter() {
-            score.store(0, Relaxed);
-        }
+        self.scores.clear();
     }
 
     pub fn score(&self, color: Color, previous: usize, m: &Move) -> i32 {

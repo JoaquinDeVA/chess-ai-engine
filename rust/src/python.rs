@@ -36,12 +36,12 @@ impl PyEvaluator {
     ) -> PyResult<PyEvaluator> {
         let layer = |(weights, bias): (PyReadonlyArray2<f64>, PyReadonlyArray1<f64>)| {
             let (fan_in, fan_out) = weights.as_array().dim();
-            Layer {
+            Layer::new(
                 fan_in,
                 fan_out,
-                weights: weights.as_array().iter().map(|&w| w as f32).collect(),
-                bias: bias.as_array().iter().map(|&b| b as f32).collect(),
-            }
+                weights.as_array().iter().map(|&w| w as f32).collect(),
+                bias.as_array().iter().map(|&b| b as f32).collect(),
+            )
         };
         let net = Net::new(layer(accumulator), layer(output)).map_err(value_error)?;
         Ok(PyEvaluator { net })

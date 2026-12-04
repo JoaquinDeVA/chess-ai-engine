@@ -49,12 +49,9 @@ impl OpeningBook {
         Ok(OpeningBook::from_entries(entries))
     }
 
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         self.moves.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.moves.is_empty()
     }
 
     /// The book move for `pos` if there is one and it is legal.

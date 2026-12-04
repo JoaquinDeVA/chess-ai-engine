@@ -19,21 +19,11 @@ pub(super) fn material() -> Net {
         let (unit, role) = (input / 384, (input % 384) / 64);
         weights[input * 8 + unit] = value(role) / 40.0;
     }
-    let first = Layer {
-        fan_in: INPUTS,
-        fan_out: 8,
-        weights,
-        bias: vec![0.0; 8],
-    };
+    let first = Layer::new(INPUTS, 8, weights, vec![0.0; 8]);
     // only the mover's accumulator counts; the opponent's half has no weight
     let mut output = vec![0.0; 16];
     output[..2].copy_from_slice(&[2.0, -2.0]);
-    let last = Layer {
-        fan_in: 16,
-        fan_out: 1,
-        weights: output,
-        bias: vec![0.0],
-    };
+    let last = Layer::new(16, 1, output, vec![0.0]);
     Net::new(first, last).unwrap()
 }
 

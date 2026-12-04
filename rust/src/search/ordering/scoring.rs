@@ -26,7 +26,7 @@ pub fn mvv_lva_score(m: &Move) -> i32 {
 /// Score of a move of the quiescence search: ten times what it wins (the victim plus what a pawn
 /// gains by promoting) minus the attacker, in the units of [`mvv_lva_score`]. Queening without
 /// capture is `10 * (5 - 1) - 1 = 39`, between `NxR` (38) and `PxQ` (49).
-pub fn noisy_score(m: &Move) -> i32 {
+fn noisy_score(m: &Move) -> i32 {
     let victim = match *m {
         Move::Normal {
             capture: Some(role),

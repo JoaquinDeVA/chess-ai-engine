@@ -216,7 +216,7 @@ Earlier matches of the UCI binary against itself, one change at a time, as expla
 
 | Judge | What it measures | Command |
 |---|---|---|
-| Static | Spearman correlation and error of the model against Stockfish on 200,000 test positions (seed 42), scored by the Rust core as the engine plays it (clipped to 0.01–0.99); µs per eval is the median of one core evaluation from a FEN over 1,000 positions | `python -m chess_lab.measure.evaluate --model net_pst_threats_w128_ob8_both@e100-lr1e-3` |
+| Static | Spearman correlation and error of the model against Stockfish on 200,000 test positions (seed 42), scored by the Rust core as the engine plays it (clipped to 0.01–0.99); µs per eval is the median of one core evaluation from a FEN over 1,000 positions (the playing network was re-timed on 2026-12-05 with `a8c9e18`; the other rows keep their 2026-11-27 timings and are not comparable with it) | `python -m chess_lab.measure.evaluate --model net_pst_threats_w128_ob8_both@e100-lr1e-3` |
 | Match | Games of the UCI binary against itself with fastchess, Elo with a 95 % interval | [Measurement](MEASUREMENT.md) |
 | Game positions | The same static metrics on 12,310 positions of the fixed-node screening games, scored by Stockfish at depth 14, saved as the `games` section of the card | `python -m chess_lab.datasets.build_game_positions --engine /usr/games/stockfish`, then `python -m chess_lab.measure.evaluate --model <name> --games data/results/game_positions.parquet` |
 
@@ -307,7 +307,7 @@ history, and measuring them again needs the code before `9aedf7d`.
 | `net_ctx_mpk_w128_both` | 401,537 | winprob-k0.00368-stm-quiet | 100 | 195.2 | 12 | 0.746 | 0.103 | 0.0738 | 21.7% / 56.9% | 4.8 |
 | `net_ctx_mpk_w256_both` | 803,073 | winprob-k0.00368-stm-quiet | 30 | 58.6 | 40 | 0.742 | 0.105 | 0.0747 | 21.8% / 56.9% | 7.5 |
 | `net_ctx_p_w128_both` | 102,785 | winprob-k0.00368-stm-quiet | 15 | 29.3 | 40 | 0.737 | 0.107 | 0.0765 | 21.9% / 57.7% | 4.3 |
-| `net_pst_threats_w128_ob8_both` | 101,128 | winprob-k0.00368-stm-quiet | 100 | 195.2 | 100 | 0.772 | 0.098 | 0.0654 | 26.0% / 61.1% | 4.3 |
+| `net_pst_threats_w128_ob8_both` | 101,128 | winprob-k0.00368-stm-quiet | 100 | 195.2 | 100 | 0.772 | 0.098 | 0.0654 | 26.0% / 61.1% | 2.9 |
 | `net_pst_threats_w64_both` | 49,665 | winprob-k0.00368-stm-quiet | 100 | 195.2 | 12 | 0.751 | 0.103 | 0.0696 | 24.7% / 60.0% | 3.3 |
 | `net_pst_w128_both` | 98,689 | winprob-k0.00368-stm-quiet | 15 | 29.3 | 40 | 0.744 | 0.105 | 0.0748 | 22.4% / 57.8% | 3.8 |
 | `net_pst_w128_ob8_both` | 100,488 | winprob-k0.00368-stm-quiet | 100 | 195.2 | 100 | 0.758 | 0.101 | 0.0714 | 23.3% / 58.4% | 4.2 |

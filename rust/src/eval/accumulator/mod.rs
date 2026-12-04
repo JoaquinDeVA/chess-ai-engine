@@ -33,8 +33,9 @@ fn sign(put: bool) -> f32 {
     }
 }
 
-/// Plies the stack of accumulators holds before it has to grow: more than any search reaches.
-const STACK_PLIES: usize = 128;
+/// Frames the stack of accumulators starts with: enough to follow one move, so that a state built
+/// for one evaluation allocates little. It doubles as the search goes deeper.
+const FIRST_FRAMES: usize = 2;
 
 /// The accumulator of the first layer for both sides to move, updated move by move.
 ///
@@ -68,7 +69,7 @@ impl<'a> NetState<'a> {
         let mut state = NetState {
             net,
             width,
-            stack: vec![0.0; 2 * width * STACK_PLIES],
+            stack: vec![0.0; 2 * width * FIRST_FRAMES],
             top: 0,
             with_dense: vec![0.0; width],
         };

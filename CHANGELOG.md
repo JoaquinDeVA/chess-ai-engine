@@ -21,6 +21,8 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-04 | `224aa89` | perf | less repeated work per node (check computed once, no move list at quiescence leaves, no board copy to ask whether a quiet move checks, one copy for a null move); same node counts | `uci bench 20` nodes/s, median of 3 (laptop) | 1.455 M → 1.723 M | +18 % |
+| 2026-12-04 | `4dbbed8` | perf | `ttd` clears one table outside the clock instead of allocating one per position and waits for `ucinewgame`; with `search-diagnostics` it also counts evaluations of positions already in the table | not measurable (measuring tool) | — | — |
 | 2026-12-04 | `0d78919` | feat | `pipeline.sh --help` prints the header with its variables; any other argument exits with code 2 instead of being ignored | not measurable (laboratory) | — | — |
 | 2026-12-04 | `db82391` | feat | the `effort_config` of a new model card keeps only `positions` and `trials` (the epoch limit is in `training.config`); `FitConfig.threads` sets the TensorFlow threads of the training process, and a checkpoint resumes with other `workers` or `threads` | not measurable (laboratory; the `RESULTS.md` model table is unchanged) | — | — |
 | 2026-12-04 | `7ddedb3` | retire | a trained model is one JSON file, `data/models/<name>.json` with `schema` 2 (`features`, `rep`, `layers`), that the engine reads as it is; `models/export_uci.py` and the model registry are removed, the old `.npz` files are no longer loaded, and checkpoints of earlier runs are refused (their recipe changed). The engine still reads `schema` 1 | `uci bench` nodes and `eval` of the reference positions | unchanged (91,665 nodes) | 0 % |

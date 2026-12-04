@@ -2,13 +2,13 @@
 
 /// Iterations that are always completed before the soft time limit may stop the deepening: the first,
 /// so that there is always an answer; after it the clock decides.
-pub const DEFAULT_MIN_DEPTH: usize = 1;
+const DEFAULT_MIN_DEPTH: usize = 1;
 /// Technical cap of the iterations; the clock stops the deepening long before in a real game.
 pub const MAX_DEPTH: usize = 30;
 /// Megabytes of the transposition table by default (the `Hash` option of the protocol).
 pub const DEFAULT_HASH_MB: usize = 64;
 /// Plies of quiescence search by default.
-pub const DEFAULT_QUIESCENCE_PLIES: u32 = 4;
+const DEFAULT_QUIESCENCE_PLIES: u32 = 4;
 
 /// Settings of a search.
 #[derive(Clone, Debug)]

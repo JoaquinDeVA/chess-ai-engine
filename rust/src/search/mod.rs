@@ -17,14 +17,19 @@ mod scores;
 mod stats;
 mod transposition_table;
 
-pub use alpha_beta::{alpha_beta, SearchResult};
-pub use control::*;
+pub use control::{Clock, Control, TimeLimits};
 pub use deepening::iterative_deepening;
-pub use diagnostics::*;
-pub use memory::*;
-pub use options::*;
-pub use scores::{INFINITE, MATE, MATE_BOUND};
-pub use stats::*;
+pub use diagnostics::SearchDiagnostics;
+pub use memory::Memory;
+pub use options::{Options, DEFAULT_HASH_MB, MAX_DEPTH};
+pub use stats::{IterationInfo, Stats, StopReason};
+
+// What the tests reach through `use crate::search::*` besides the public interface.
+#[cfg(test)]
+use {
+    alpha_beta::{alpha_beta, SearchResult},
+    scores::{MATE, MATE_BOUND},
+};
 
 #[cfg(test)]
 mod tests;

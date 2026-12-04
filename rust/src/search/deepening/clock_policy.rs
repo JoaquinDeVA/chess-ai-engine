@@ -1,6 +1,8 @@
 //! The clock policy of the deepening: how long the soft limit is stretched, and which iterations
 //! are not worth starting.
 
+use crate::search::control::Control;
+
 /// Time of an iteration over the time of the one before it, rounded down (measured: median 2.4,
 /// 46 % above 2.5, 23 % above 4).
 const NEXT_ITERATION_COST: f64 = 3.5;
@@ -17,9 +19,26 @@ const STABILITY_SCALE: [f64; 5] = [2.5, 1.2, 0.9, 0.8, 0.75];
 const NODE_SHARE_PIVOT: f64 = 1.5;
 const NODE_SHARE_SCALE: f64 = 1.35;
 
+/// Whether the deepening stops after completing `depth` in `seconds`: the soft limit, scaled by how
+/// settled the best move is, has passed, or the next iteration is not worth starting. The caller
+/// asks only from `min_depth` on, so the move always comes from a minimum of real search.
+pub(super) fn budget_spent(
+    control: &Control,
+    depth: usize,
+    stable_iterations: usize,
+    best_share: f64,
+    seconds: f64,
+) -> bool {
+    let clock = control.clock;
+    let soft = control
+        .limits
+        .scaled_soft(soft_scale(depth, stable_iterations, best_share));
+    clock() >= soft || !next_iteration_fits(clock(), seconds, control.limits.hard(), soft)
+}
+
 /// Factor of the soft limit after an iteration of `depth` whose best move has held `stable_iterations`
 /// iterations in a row and took `share` of the nodes.
-pub(super) fn soft_scale(depth: usize, stable_iterations: usize, share: f64) -> f64 {
+fn soft_scale(depth: usize, stable_iterations: usize, share: f64) -> f64 {
     if depth < SCALE_FROM_DEPTH {
         return 1.0;
     }
@@ -32,12 +51,7 @@ pub(super) fn soft_scale(depth: usize, stable_iterations: usize, share: f64) -> 
 /// seconds spent since the start of the search. An iteration costs about `NEXT_ITERATION_COST` times
 /// the last one: one that the hard limit would cut is not started (its work is thrown away), nor one
 /// that would end `SOFT_OVERRUN` times past the (scaled) soft limit.
-pub(super) fn next_iteration_fits(
-    elapsed: f64,
-    last_seconds: f64,
-    hard_limit: f64,
-    soft: f64,
-) -> bool {
+fn next_iteration_fits(elapsed: f64, last_seconds: f64, hard_limit: f64, soft: f64) -> bool {
     let predicted_end = elapsed + last_seconds * NEXT_ITERATION_COST;
     !(predicted_end >= hard_limit || predicted_end > soft * SOFT_OVERRUN)
 }

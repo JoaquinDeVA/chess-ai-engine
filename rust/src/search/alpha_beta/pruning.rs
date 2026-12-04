@@ -3,8 +3,7 @@
 use shakmaty::{Chess, Color, Move, Position};
 
 use super::reductions::null_move_reduction;
-use super::{NodeContext, NodeResult, Search, NULL_WINDOW_WIDTH};
-use crate::eval::EVAL_LIMIT;
+use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
 
 /// The null move is tried from this depth on.
 const NULL_MOVE_FROM_DEPTH: i32 = 3;
@@ -26,20 +25,18 @@ impl Search<'_> {
         &mut self,
         context: &NodeContext,
         depth_remaining: i32,
-        (alpha, beta): (i32, i32),
+        window: Window,
         static_cache: &mut Option<i32>,
     ) -> Option<i32> {
         if context.ply > 0
             && depth_remaining <= RFP_UP_TO_DEPTH
             && !context.in_check
-            && beta - alpha <= NULL_WINDOW_WIDTH
-            // A bound in the range of the mates is not one a static value can judge.
-            && alpha > -EVAL_LIMIT
-            && beta < EVAL_LIMIT
+            && window.is_null()
+            && window.is_eval()
         {
             let value = self.cached_static_value(static_cache);
             let margin = RFP_MARGIN_PER_PLY * depth_remaining;
-            if value - beta >= margin {
+            if value - window.beta >= margin {
                 return Some(value);
             }
         }
@@ -73,9 +70,12 @@ impl Search<'_> {
         // If passing the turn already cuts, playing a move will too: prune.
         let reduction = null_move_reduction(depth_remaining);
         self.apply_null();
+        let just_below_beta = Window {
+            alpha: beta - NULL_WINDOW_WIDTH,
+            beta,
+        };
         let (reply, _) = self.node(
-            -beta,
-            -beta + NULL_WINDOW_WIDTH,
+            just_below_beta.child(),
             depth_remaining - 1 - reduction,
             context.ply + 1,
             false,
@@ -93,13 +93,11 @@ impl Search<'_> {
         &mut self,
         context: &NodeContext,
         depth_remaining: i32,
-        (alpha, beta): (i32, i32),
+        window: Window,
         static_cache: &mut Option<i32>,
     ) -> Option<i32> {
-        let shallow = !context.in_check
-            && depth_remaining <= SHALLOW_UP_TO_DEPTH
-            && alpha > -EVAL_LIMIT
-            && beta < EVAL_LIMIT;
+        let shallow =
+            !context.in_check && depth_remaining <= SHALLOW_UP_TO_DEPTH && window.is_eval();
         shallow.then(|| self.cached_static_value(static_cache))
     }
 

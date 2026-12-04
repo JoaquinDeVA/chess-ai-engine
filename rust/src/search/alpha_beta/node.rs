@@ -3,25 +3,24 @@
 use shakmaty::{MoveList, Position};
 
 use super::reductions::internal_iterative_reduction;
-use super::{NodeContext, NodeResult, Search};
+use super::{NodeContext, NodeResult, Search, Window};
 use crate::board::legal_moves;
 
 impl Search<'_> {
-    /// Value of the node, searching `depth_remaining` more plies inside `(alpha, beta)`.
+    /// Value of the node, searching `depth_remaining` more plies inside `window`.
     ///
     /// The order of the checks matters: the table first (it can end the node for free), then game
     /// end and horizon, then the clock, and only then the techniques that cost a search.
     pub(super) fn node(
         &mut self,
-        mut alpha: i32,
-        mut beta: i32,
+        mut window: Window,
         depth_remaining: i32,
         ply: i32,
         allow_null: bool,
     ) -> NodeResult {
         // The window as it came in: the table flag is decided against it, not against the one
         // narrowed below by the table and by the moves.
-        let original_window = (alpha, beta);
+        let original_window = window;
         self.nodes += 1;
 
         let in_check = self.state.pos().is_check();
@@ -31,7 +30,7 @@ impl Search<'_> {
             depth_remaining
         };
         let key = self.state.key();
-        let probe = self.probe_table(key, depth_remaining, ply, &mut alpha, &mut beta);
+        let probe = self.probe_table(key, depth_remaining, ply, &mut window);
         if let Some(cut) = probe.cut {
             return cut;
         }
@@ -41,38 +40,18 @@ impl Search<'_> {
         // legal moves (and stalemate) only after reverse futility and the null move.
         let deferred = depth_remaining > 0 && ply > 0 && !in_check && !self.state.has_repeated();
         let mut moves = MoveList::new();
-        if deferred {
-            let pos = self.state.pos();
-            if pos.is_insufficient_material() || pos.halfmoves() >= 100 {
-                return (self.terminal_value(None, ply), None);
-            }
-        } else {
-            moves = legal_moves(self.state.pos());
-            if let Some(value) = self.finished_game_value(&moves, ply) {
-                return (value, None);
-            }
-            if depth_remaining <= 0 {
-                return (self.horizon_value(alpha, beta, ply, &moves), None);
-            }
-        }
-        // Checked after the horizon test so a cut never hides a quiescence value, and before any
-        // move is searched so a cut node stores nothing in the table.
-        if self.out_of_budget() {
-            self.truncated = true;
-            return (self.static_value(), None);
+        if let Some(value) =
+            self.value_before_moves(deferred, window, depth_remaining, ply, &mut moves)
+        {
+            return (value, None);
         }
 
         let context = self.node_context(ply, in_check);
         let mut static_cache: Option<i32> = None;
-        if let Some(value) =
-            self.reverse_futility_value(&context, depth_remaining, (alpha, beta), &mut static_cache)
-        {
-            return (value, None);
-        }
-        if let Some(cut) = self.null_move_cut(
+        if let Some(cut) = self.pruned_value(
             &context,
             depth_remaining,
-            beta,
+            window,
             allow_null,
             &mut static_cache,
         ) {
@@ -87,11 +66,11 @@ impl Search<'_> {
         let node_moves = self.node_moves(&context, &moves, depth_remaining, probe.table_move);
         let depth_remaining = internal_iterative_reduction(depth_remaining, ply, probe.table_move);
         let futility_value =
-            self.futility_value(&context, depth_remaining, (alpha, beta), &mut static_cache);
-        let (best_value, best_move) = self.search_moves(
+            self.futility_value(&context, depth_remaining, window, &mut static_cache);
+        let result = self.search_moves(
             &context,
             node_moves,
-            (alpha, beta),
+            window,
             depth_remaining,
             probe.table_move,
             futility_value,
@@ -100,14 +79,71 @@ impl Search<'_> {
         if !self.truncated && probe.fifty_move_safe {
             self.store_result(
                 key,
-                (best_value, best_move),
+                result,
                 depth_remaining,
                 original_window,
                 ply,
                 repetitions_before,
             );
         }
-        (best_value, best_move)
+        result
+    }
+
+    /// The value of a node that ends before its moves are searched: a finished game, the horizon,
+    /// or the clock. Unless `deferred`, it leaves the legal moves in `moves`.
+    fn value_before_moves(
+        &mut self,
+        deferred: bool,
+        window: Window,
+        depth_remaining: i32,
+        ply: i32,
+        moves: &mut MoveList,
+    ) -> Option<i32> {
+        if deferred {
+            let pos = self.state.pos();
+            if pos.is_insufficient_material() || pos.halfmoves() >= 100 {
+                return Some(self.terminal_value(None, ply));
+            }
+        } else {
+            *moves = legal_moves(self.state.pos());
+            if let Some(value) = self.finished_game_value(moves, ply) {
+                return Some(value);
+            }
+            if depth_remaining <= 0 {
+                return Some(self.horizon_value(window, ply, moves));
+            }
+        }
+        // Checked after the horizon test so a cut never hides a quiescence value, and before any
+        // move is searched so a cut node stores nothing in the table.
+        if self.out_of_budget() {
+            self.truncated = true;
+            return Some(self.static_value());
+        }
+        None
+    }
+
+    /// The value of a node that the techniques before the moves prune: reverse futility, then
+    /// the null move.
+    fn pruned_value(
+        &mut self,
+        context: &NodeContext,
+        depth_remaining: i32,
+        window: Window,
+        allow_null: bool,
+        static_cache: &mut Option<i32>,
+    ) -> Option<NodeResult> {
+        if let Some(value) =
+            self.reverse_futility_value(context, depth_remaining, window, static_cache)
+        {
+            return Some((value, None));
+        }
+        self.null_move_cut(
+            context,
+            depth_remaining,
+            window.beta,
+            allow_null,
+            static_cache,
+        )
     }
 
     /// Value of a node whose game is over (mate, stalemate, draw), `None` if it goes on.
@@ -125,9 +161,9 @@ impl Search<'_> {
     }
 
     /// Value of a node at the horizon: the quiescence search, or the static value without one.
-    fn horizon_value(&mut self, alpha: i32, beta: i32, ply: i32, moves: &MoveList) -> i32 {
+    fn horizon_value(&mut self, window: Window, ply: i32, moves: &MoveList) -> i32 {
         if self.options.quiescence_plies > 0 {
-            self.quiescence(alpha, beta, self.options.quiescence_plies, ply, moves)
+            self.quiescence(window, self.options.quiescence_plies, ply, moves)
         } else {
             self.static_value()
         }

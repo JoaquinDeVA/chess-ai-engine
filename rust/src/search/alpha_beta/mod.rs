@@ -26,10 +26,57 @@ use super::options::Options;
 use super::ordering::piece_to;
 use super::scores::{INFINITE, MATE};
 use crate::board::{legal_moves, move_id, GameState};
-use crate::eval::{Net, NetState};
+use crate::eval::{Net, NetState, EVAL_LIMIT};
 
 /// Width of the null window used by principal variation search: one unit of the score.
 const NULL_WINDOW_WIDTH: i32 = 1;
+
+/// The bounds of a node for the side to move: a value at or below `alpha` fails low (the side has
+/// better elsewhere), one at or above `beta` fails high (the opponent will not allow it).
+#[derive(Clone, Copy)]
+struct Window {
+    alpha: i32,
+    beta: i32,
+}
+
+impl Window {
+    const FULL: Window = Window {
+        alpha: -INFINITE,
+        beta: INFINITE,
+    };
+
+    /// The window of the child, for the side that moves there.
+    fn child(self) -> Window {
+        Window {
+            alpha: -self.beta,
+            beta: -self.alpha,
+        }
+    }
+
+    /// The null window just above `alpha`: it only asks whether a move improves on it.
+    fn null(self) -> Window {
+        Window {
+            alpha: self.alpha,
+            beta: self.alpha + NULL_WINDOW_WIDTH,
+        }
+    }
+
+    fn is_null(self) -> bool {
+        self.beta - self.alpha <= NULL_WINDOW_WIDTH
+    }
+
+    /// Whether both bounds are evaluations: a bound in the range of the mates is not one a static
+    /// value can judge.
+    fn is_eval(self) -> bool {
+        self.alpha > -EVAL_LIMIT && self.beta < EVAL_LIMIT
+    }
+
+    /// Raise `alpha` to `value` (if it is higher) and tell whether the node now fails high.
+    fn raise(&mut self, value: i32) -> bool {
+        self.alpha = self.alpha.max(value);
+        self.alpha >= self.beta
+    }
+}
 
 /// A value and the best move found for it (`None` when the node has none to give).
 type NodeResult = (i32, Option<u32>);
@@ -49,6 +96,8 @@ struct Search<'a> {
     options: &'a Options,
     control: &'a Control<'a>,
     max_depth: i32,
+    /// How many places a helper thread of Lazy SMP turns the moves of the root (0: the main thread).
+    root_rotation: usize,
     nodes: u64,
     truncated: bool,
     /// Node count from which the clock is read again (it is read every `CLOCK_EVERY_NODES`).
@@ -133,6 +182,20 @@ pub fn alpha_beta(
     max_depth: i32,
     control: &Control,
 ) -> SearchResult {
+    rotated_alpha_beta(state, net, memory, options, max_depth, control, 0)
+}
+
+/// [`alpha_beta`] for a helper thread of Lazy SMP, which turns the moves of the root `rotation`
+/// places so the helpers do not all search the same subtree.
+pub(in crate::search) fn rotated_alpha_beta(
+    state: &mut GameState,
+    net: &Net,
+    memory: &mut Memory,
+    options: &Options,
+    max_depth: i32,
+    control: &Control,
+    rotation: usize,
+) -> SearchResult {
     let root = state.pos().clone();
     let mut search = Search {
         state,
@@ -140,6 +203,7 @@ pub fn alpha_beta(
         options,
         control,
         max_depth,
+        root_rotation: rotation,
         nodes: 0,
         truncated: false,
         next_clock_check: 0,
@@ -147,7 +211,7 @@ pub fn alpha_beta(
         root_nodes: Vec::new(),
         played: Vec::new(),
     };
-    let (value, best) = search.node(-INFINITE, INFINITE, max_depth, 0, true);
+    let (value, best) = search.node(Window::FULL, max_depth, 0, true);
     let best_nodes: u64 = search
         .root_nodes
         .iter()

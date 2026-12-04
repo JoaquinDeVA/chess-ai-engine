@@ -3,7 +3,7 @@
 use shakmaty::Position;
 
 use super::reductions::late_move_reduction;
-use super::{NodeContext, Search, NULL_WINDOW_WIDTH};
+use super::{NodeContext, Search, Window};
 
 impl Search<'_> {
     /// Value of the child just played (the `index`-th move of the node).
@@ -15,13 +15,12 @@ impl Search<'_> {
         &mut self,
         context: &NodeContext,
         index: usize,
-        (alpha, beta): (i32, i32),
+        window: Window,
         depth_remaining: i32,
         late_quiet: Option<bool>,
     ) -> i32 {
         let ply = context.ply;
-        let null_window = (alpha, alpha + NULL_WINDOW_WIDTH);
-        let has_full_window = beta - alpha > NULL_WINDOW_WIDTH;
+        let null_window = window.null();
         if index > 0 && depth_remaining >= 2 {
             // A late quiet move that gives no check is searched shallower first; if even so it
             // improves on the best move, it is searched again to the full depth.
@@ -34,21 +33,21 @@ impl Search<'_> {
             if reduction_plies > 0 {
                 let shallow =
                     self.child_value(null_window, depth_remaining - 1 - reduction_plies, ply + 1);
-                if shallow <= alpha {
+                if shallow <= window.alpha {
                     return shallow;
                 }
             }
             let scout = self.child_value(null_window, depth_remaining - 1, ply + 1);
-            if scout > alpha && scout < beta && !self.truncated && has_full_window {
-                return self.child_value((alpha, beta), depth_remaining - 1, ply + 1);
+            if scout > window.alpha && scout < window.beta && !self.truncated && !window.is_null() {
+                return self.child_value(window, depth_remaining - 1, ply + 1);
             }
             return scout;
         }
-        self.child_value((alpha, beta), depth_remaining - 1, ply + 1)
+        self.child_value(window, depth_remaining - 1, ply + 1)
     }
 
     /// Value of the child just played for the side that played it, inside that side's window.
-    fn child_value(&mut self, (alpha, beta): (i32, i32), depth_remaining: i32, ply: i32) -> i32 {
-        -self.node(-beta, -alpha, depth_remaining, ply, true).0
+    fn child_value(&mut self, window: Window, depth_remaining: i32, ply: i32) -> i32 {
+        -self.node(window.child(), depth_remaining, ply, true).0
     }
 }

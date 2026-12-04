@@ -69,6 +69,14 @@ impl MovePicker {
                 }
             }
         }
+        // Captures, killers first; quiet killers; the other quiet moves.
+        let group = |capture: bool, is_killer: bool| {
+            moves
+                .iter()
+                .zip(&killer)
+                .filter(move |&(m, &k)| m.is_capture() == capture && k == is_killer)
+                .map(|(m, _)| *m)
+        };
         let mut picker = MovePicker {
             moves: MoveList::new(),
             keys: [0; MAX_MOVES],
@@ -76,54 +84,31 @@ impl MovePicker {
             killers_end: 0,
             cursor: 0,
             stage: Stage::TableMove,
-            table_move: None,
+            table_move,
         };
-        // Captures: killers first, then the rest.
-        picker.moves.extend(
-            moves
-                .iter()
-                .zip(&killer)
-                .filter(|&(m, &k)| m.is_capture() && k)
-                .map(|(m, _)| *m),
-        );
-        picker.moves.extend(
-            moves
-                .iter()
-                .zip(&killer)
-                .filter(|&(m, &k)| m.is_capture() && !k)
-                .map(|(m, _)| *m),
-        );
-        for (incoming, (slot, m)) in picker.keys.iter_mut().zip(picker.moves.iter()).enumerate() {
-            *slot = key(mvv_lva_score(m), incoming);
-        }
+        picker.moves.extend(group(true, true));
+        picker.moves.extend(group(true, false));
         picker.captures_end = picker.moves.len();
-        picker.moves.extend(
-            moves
-                .iter()
-                .zip(&killer)
-                .filter(|&(m, &k)| !m.is_capture() && k)
-                .map(|(m, _)| *m),
-        );
+        picker.moves.extend(group(false, true));
         picker.killers_end = picker.moves.len();
-        picker.moves.extend(
-            moves
-                .iter()
-                .zip(&killer)
-                .filter(|&(m, &k)| !m.is_capture() && !k)
-                .map(|(m, _)| *m),
-        );
-        let others = picker.killers_end;
-        for (incoming, (slot, m)) in picker.keys[others..]
+        picker.moves.extend(group(false, false));
+        picker.set_keys(0..picker.captures_end, mvv_lva_score);
+        picker.set_keys(picker.killers_end..picker.moves.len(), |m| {
+            history.score(color, m)
+                + continuation_history.map_or(0, |(cont, previous)| cont.score(color, previous, m))
+        });
+        picker
+    }
+
+    /// The keys of the moves in `range`, by `score` and position in the range.
+    fn set_keys(&mut self, range: std::ops::Range<usize>, score: impl Fn(&Move) -> i32) {
+        for (incoming, (slot, m)) in self.keys[range.clone()]
             .iter_mut()
-            .zip(picker.moves[others..].iter())
+            .zip(&self.moves[range])
             .enumerate()
         {
-            let score = history.score(color, m)
-                + continuation_history.map_or(0, |(cont, previous)| cont.score(color, previous, m));
-            *slot = key(score, incoming);
+            *slot = key(score(m), incoming);
         }
-        picker.table_move = table_move;
-        picker
     }
 
     /// The moves in exactly `list`, in that order (the root, which filters and rotates them).

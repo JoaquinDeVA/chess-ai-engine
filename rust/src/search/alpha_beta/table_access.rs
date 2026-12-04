@@ -2,7 +2,7 @@
 
 use shakmaty::Position;
 
-use super::{NodeResult, Search};
+use super::{NodeResult, Search, Window};
 use crate::search::scores::{at_ply, for_table};
 use crate::search::transposition_table::Bound;
 
@@ -17,14 +17,13 @@ pub(super) struct TableProbe {
 }
 
 impl Search<'_> {
-    /// Ask the table about the node, narrowing `alpha` and `beta` with a bound it gives.
+    /// Ask the table about the node, narrowing `window` with a bound it gives.
     pub(super) fn probe_table(
         &mut self,
         key: u64,
         depth_remaining: i32,
         ply: i32,
-        alpha: &mut i32,
-        beta: &mut i32,
+        window: &mut Window,
     ) -> TableProbe {
         // A value searched `depth_remaining` plies deep can depend on the fifty-move clock only if
         // the clock can reach 100 inside that search; then the entry gives its move and nothing
@@ -49,10 +48,10 @@ impl Search<'_> {
                         self.memory.diagnostics.table_cut();
                         cut = Some((value, entry.best));
                     }
-                    Bound::Lower => *alpha = (*alpha).max(value),
-                    Bound::Upper => *beta = (*beta).min(value),
+                    Bound::Lower => window.alpha = window.alpha.max(value),
+                    Bound::Upper => window.beta = window.beta.min(value),
                 }
-                if cut.is_none() && *alpha >= *beta {
+                if cut.is_none() && window.alpha >= window.beta {
                     self.memory.diagnostics.table_cut();
                     cut = Some((value, entry.best));
                 }
@@ -65,13 +64,13 @@ impl Search<'_> {
         }
     }
 
-    /// Store the result of a node searched in the window `(alpha, beta)` it came in with.
+    /// Store the result of a node searched in the window it came in with.
     pub(super) fn store_result(
         &mut self,
         key: u64,
         (value, best): NodeResult,
         depth_remaining: i32,
-        original_window: (i32, i32),
+        original_window: Window,
         ply: i32,
         repetitions_before: u64,
     ) {
@@ -82,8 +81,8 @@ impl Search<'_> {
             best,
             depth_remaining,
             (
-                for_table(original_window.0, ply),
-                for_table(original_window.1, ply),
+                for_table(original_window.alpha, ply),
+                for_table(original_window.beta, ply),
             ),
         );
         let over_repetition = self.memory.diagnostics.repetition_draws > repetitions_before;

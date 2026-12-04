@@ -3,18 +3,18 @@
 use shakmaty::{Move, MoveList};
 
 use super::move_list::NodeMoves;
-use super::{NodeContext, NodeResult, Search};
+use super::{NodeContext, NodeResult, Search, Window};
 use crate::board::{is_noisy, move_id};
 use crate::search::scores::INFINITE;
 
 impl Search<'_> {
-    /// Search the moves of the node inside `(alpha, beta)` and return the best value and move.
+    /// Search the moves of the node inside `window` and return the best value and move.
     /// `futility_value` is the static value for pruning quiet moves, `None` if none is skipped.
     pub(super) fn search_moves(
         &mut self,
         context: &NodeContext,
         node_moves: NodeMoves,
-        (mut alpha, beta): (i32, i32),
+        mut window: Window,
         depth_remaining: i32,
         table_move: Option<u32>,
         futility_value: Option<i32>,
@@ -41,14 +41,14 @@ impl Search<'_> {
                 .then(|| self.memory.history.score(mover, &m) > 0);
             if index > 0 && !is_noisy(&m) && !killers.contains(&id) {
                 if let Some(value) = futility_value {
-                    if self.is_futile(&m, value, depth_remaining, alpha) {
+                    if self.is_futile(&m, value, depth_remaining, window.alpha) {
                         continue;
                     }
                 }
             }
             let nodes_before = self.nodes;
             self.apply(m);
-            let child = self.search_child(context, index, (alpha, beta), depth_remaining, late);
+            let child = self.search_child(context, index, window, depth_remaining, late);
             self.undo();
             if ply == 0 {
                 self.root_nodes.push((id, self.nodes - nodes_before));
@@ -56,9 +56,8 @@ impl Search<'_> {
             if child > best_value {
                 best_value = child;
                 best_move = Some(id);
-                alpha = alpha.max(best_value);
             }
-            if alpha >= beta {
+            if window.raise(best_value) {
                 self.memory
                     .diagnostics
                     .cutoff(index == 0, &m, table_move, killers);

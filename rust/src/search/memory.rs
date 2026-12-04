@@ -14,11 +14,11 @@ use crate::board::{legal_moves, move_id, GameState};
 /// and continuation history, and how many threads search.
 pub struct Memory {
     /// Shared by every thread of a search.
-    pub(crate) table: Arc<Table>,
-    pub(crate) killers: Killers,
-    pub(crate) history: History,
-    pub(crate) continuation_history: ContinuationHistory,
-    pub(crate) threads: usize,
+    pub(super) table: Arc<Table>,
+    pub(super) killers: Killers,
+    pub(super) history: History,
+    pub(super) continuation_history: ContinuationHistory,
+    pub(super) threads: usize,
     pub diagnostics: SearchDiagnostics,
 }
 

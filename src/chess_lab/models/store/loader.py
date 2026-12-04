@@ -1,7 +1,7 @@
 """Where the trained models are saved.
 
-A saved model is a ``.npz`` file in :data:`ARTIFACTS_DIR` (``data/models/``, outside git); :mod:`chess_lab.models.definitions`
-reads and writes it and turns it into a ``_core.Evaluator``.
+A saved model is a JSON file in :data:`ARTIFACTS_DIR` (``data/models/``, outside git); :mod:`chess_lab.models.definitions`
+reads and writes it, and the UCI binary loads it.
 """
 
 from pathlib import Path
@@ -34,7 +34,7 @@ def artifact_path(spec: str) -> Path:
     """Where the artifact of a model specification is saved.
 
     :param spec: Model name, or ``name@tag``.
-    :return: ``ARTIFACTS_DIR/<spec>.npz``.
+    :return: ``ARTIFACTS_DIR/<spec>.json``.
     """
     split_spec(spec)
-    return ARTIFACTS_DIR / f"{spec}.npz"
+    return ARTIFACTS_DIR / f"{spec}.json"

@@ -1,4 +1,4 @@
-"""Target representations: score scale, point of view and the mate share kept."""
+"""Target representations: slope of the score, point of view and the mate share kept."""
 
 import chess
 import numpy as np
@@ -89,7 +89,9 @@ def test_mate_keep_is_part_of_the_name_only_when_not_default():
     assert Representation().to_dict()["mate_keep"] == 0.10
 
 
-def test_from_dict_accepts_the_quiet_filter_of_old_files_only():
+def test_from_dict_accepts_the_fields_of_old_files_with_their_only_value():
     assert Representation.from_dict({"scale": "winprob", "filter": "quiet"}) == Representation()
-    with pytest.raises(ValueError):
-        Representation.from_dict({"filter": "all"})
+    assert "scale" not in Representation().to_dict()
+    for field in ({"filter": "all"}, {"scale": "cp"}):
+        with pytest.raises(ValueError):
+            Representation.from_dict(field)

@@ -16,7 +16,7 @@ BLACK_UP_A_QUEEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1"
 
 # data/models/ is outside git: the tests of the trained files only run where they are installed.
 needs_trained_models = pytest.mark.skipif(
-    not (loader.ARTIFACTS_DIR / f"{SHIPPED}.npz").exists(),
+    not (loader.ARTIFACTS_DIR / f"{SHIPPED}.json").exists(),
     reason="the trained models are not installed (data/models/ is outside git)",
 )
 
@@ -31,12 +31,12 @@ def save_network(path, output_bias=0.0):
 
 @needs_trained_models
 def test_shipped_model_is_installed():
-    assert (loader.ARTIFACTS_DIR / f"{SHIPPED}.npz").exists()
+    assert (loader.ARTIFACTS_DIR / f"{SHIPPED}.json").exists()
 
 
 def test_missing_artifact_raises_file_not_found(tmp_path):
     with pytest.raises(FileNotFoundError):
-        load_evaluator(NAME, tmp_path / "missing.npz")
+        load_evaluator(NAME, tmp_path / "missing.json")
 
 
 @needs_trained_models
@@ -47,8 +47,8 @@ def test_core_scores_white_point_of_view():
 
 def test_tagged_spec_round_trip(tmp_path, monkeypatch):
     monkeypatch.setattr(loader, "ARTIFACTS_DIR", tmp_path)
-    save_network(tmp_path / f"{NAME}.npz")
-    save_network(tmp_path / f"{NAME}@x.npz", output_bias=1.0)
+    save_network(tmp_path / f"{NAME}.json")
+    save_network(tmp_path / f"{NAME}@x.json", output_bias=1.0)
 
     assert split_spec(f"{NAME}@x") == (NAME, "x")
     assert split_spec(NAME) == (NAME, None)

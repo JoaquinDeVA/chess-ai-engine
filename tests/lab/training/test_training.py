@@ -10,7 +10,7 @@ from chess_lab.datasets import sidecar
 from chess_lab.datasets.raw_shards import shard_path, write_shard
 from chess_lab.datasets.sidecar import build_sidecar, data_fingerprint
 from chess_lab.measure import evaluate as evaluate_cli
-from chess_lab.models import definitions
+from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.store import cards, loader
 from chess_lab.models.target import Representation
 from chess_lab.training import train as train_cli
@@ -103,7 +103,7 @@ class TestMateKeepGuards:
             '{"mate_keep": 0.05}', *shards,
         ]  # fmt: skip
         assert train_cli.main(representation) == 2
-        assert not list(tmp_path.glob("net_pst_threats_w128_ob8_both*.npz"))
+        assert not list(tmp_path.glob("net_pst_threats_w128_ob8_both*.json"))
         assert cards.load_card("net_pst_threats_w128_ob8_both") == {
             "name": "net_pst_threats_w128_ob8_both"
         }
@@ -171,7 +171,7 @@ class TestCommandLineWithDoubles:
     def test_init_starts_the_fit_from_the_source_and_names_it_in_the_card(
         self, fake_training, monkeypatch
     ):
-        source = new_model(definitions.get_model_class("net_pst_threats_w128_ob8_both"))
+        source = new_model(NeuralEvalModel)
         monkeypatch.setattr(train_cli, "load_model", lambda spec: source)
         calls = []
 
@@ -259,7 +259,7 @@ class TestCommandLineWithDoubles:
     ):
         cards.update_card("net_pst_threats_w128_ob8_both@e40", status="current", parameters=99)
         assert self.train("--tag", "x") == 0
-        assert (fake_training / "artifacts" / "net_pst_threats_w128_ob8_both@e40-x.npz").exists()
+        assert (fake_training / "artifacts" / "net_pst_threats_w128_ob8_both@e40-x.json").exists()
         assert cards.load_card("net_pst_threats_w128_ob8_both@e40-x")["training"]["effort"] == 40
         assert cards.load_card("net_pst_threats_w128_ob8_both@e40") == {
             "name": "net_pst_threats_w128_ob8_both@e40", "status": "current", "parameters": 99

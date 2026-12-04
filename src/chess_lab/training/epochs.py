@@ -284,7 +284,7 @@ def encode_frame(rep: Representation, frame: pd.DataFrame) -> EncodedFrame:
     The features come from the core (``_core.encode_many``); ``tests/core/reference.py`` is its reference.
     Module-level so that featurization workers can run it.
 
-    :param rep: Representation; its scale sets the targets.
+    :param rep: Representation; it sets the targets.
     :param frame: Rows with ``fen, cp, mate, white_to_move``.
     :return: ``(rows, cols, values, targets)``; ``rows`` is sorted and indexes ``targets``.
     """

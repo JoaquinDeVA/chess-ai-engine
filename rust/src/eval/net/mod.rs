@@ -13,6 +13,9 @@ use super::features::INPUTS;
 /// Most units of the output layer: one per piece count.
 pub const MAX_BUCKETS: usize = 32;
 
+/// The accumulator width is a multiple of this: the output reads it this many values at a time.
+pub const WIDTH_MULTIPLE: usize = 8;
+
 /// One dense layer: `weights` is row-major `(fan_in, fan_out)`.
 pub struct Layer {
     fan_in: usize,
@@ -53,7 +56,7 @@ pub struct Net {
 }
 
 impl Net {
-    /// A network of the accumulator, whose width is a multiple of 8, and the output layer, which
+    /// A network of the accumulator, whose width is a multiple of [`WIDTH_MULTIPLE`], and the output layer, which
     /// reads both sides' accumulators, which share the accumulator's weights (its `fan_in` is twice
     /// the accumulator width). The opponent's view of a piece is the other block of the same square;
     /// the dense inputs (the threats) are the mover's alone and only reach the mover's half. The
@@ -66,8 +69,10 @@ impl Net {
                 accumulator.fan_in
             ));
         }
-        if !accumulator.fan_out.is_multiple_of(8) {
-            return Err("the accumulator width must be a multiple of 8".into());
+        if !accumulator.fan_out.is_multiple_of(WIDTH_MULTIPLE) {
+            return Err(format!(
+                "the accumulator width must be a multiple of {WIDTH_MULTIPLE}"
+            ));
         }
         if output.fan_in != 2 * accumulator.fan_out {
             return Err("consecutive layers do not fit".into());

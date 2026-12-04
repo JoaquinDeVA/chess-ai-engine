@@ -27,7 +27,7 @@ from chess_lab.datasets.sidecar import load_test_sample
 from chess_lab.defaults import MOVE_RANKING_TABLE, RAW_DIR, SAMPLE_SEED, SIDECAR_DIR
 from chess_lab.measure.judge import by_quiet, judge, predictions, static_metrics
 from chess_lab.measure.ranking import judge_ranking
-from chess_lab.models.definitions import available_models, load_model
+from chess_lab.models.definitions import NeuralEvalModel, load_model
 from chess_lab.models.store.cards import current_commit, load_card, today, update_card
 from chess_lab.models.store.loader import artifact_path, split_spec
 
@@ -127,9 +127,9 @@ def model_spec_arg(text: str) -> str:
         name, _ = split_spec(text)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
-    if name not in available_models():
+    if name != NeuralEvalModel.name:
         raise argparse.ArgumentTypeError(
-            f"invalid choice: {name!r} (choose from {', '.join(available_models())})"
+            f"invalid choice: {name!r} (choose from {NeuralEvalModel.name})"
         )
     return text
 

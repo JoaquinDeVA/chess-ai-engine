@@ -29,7 +29,7 @@ def test_an_error_while_writing_keeps_the_previous_file_and_leaves_no_temporary(
 
 def test_a_cut_while_saving_a_model_keeps_the_previous_weights(tmp_path, monkeypatch):
     model = random_net(seed=1)
-    path = model.save(tmp_path / "net.npz")
+    path = model.save(tmp_path / "net.json")
     before = path.read_bytes()
 
     def cut(*_):

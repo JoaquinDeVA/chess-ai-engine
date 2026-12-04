@@ -1,7 +1,7 @@
 //! Static exchange evaluation: whether a capture wins material once both sides have traded.
 
-use crate::board::piece_value;
-use shakmaty::{Chess, Color, Move, Position, Role, Square};
+use crate::board::{least_valuable_attacker, piece_value};
+use shakmaty::{Chess, Move, Position, Role, Square};
 
 /// Static exchange evaluation: whether the capture `m` wins at least `threshold` pawns once both
 /// sides have traded on its target square, each always with its least valuable attacker and free to
@@ -38,37 +38,19 @@ pub fn see_ge(pos: &Chess, m: &Move, threshold: i32) -> bool {
     let mut result = true;
     loop {
         side = !side;
-        let attackers = (board.attacks_to(to, Color::White, occupied)
-            | board.attacks_to(to, Color::Black, occupied))
-            & occupied
-            & board.by_color(side);
-        if attackers.is_empty() {
+        let Some((role, first)) = least_valuable_attacker(board, to, side, occupied) else {
             return result;
-        }
+        };
         result = !result;
-        let role = [
-            Role::Pawn,
-            Role::Knight,
-            Role::Bishop,
-            Role::Rook,
-            Role::Queen,
-            Role::King,
-        ]
-        .into_iter()
-        .find(|r| (attackers & board.by_role(*r)).any())
-        .expect("a non-empty set has a piece");
         if role == Role::King {
             // The king can only capture if nobody defends the square any more.
-            let rest = (board.attacks_to(to, !side, occupied)) & occupied & board.by_color(!side);
-            return if rest.any() { !result } else { result };
+            let defended = least_valuable_attacker(board, to, !side, occupied).is_some();
+            return if defended { !result } else { result };
         }
         balance = piece_value(role) - balance;
         if balance < i32::from(result) {
             return result;
         }
-        let first = (attackers & board.by_role(role))
-            .first()
-            .expect("not empty");
         occupied.discard(first);
     }
 }

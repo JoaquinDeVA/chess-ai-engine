@@ -9,7 +9,10 @@
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::zobrist::Zobrist64;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Move, MoveList, Position, Role};
+use shakmaty::{
+    Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, Move, MoveList, Position, Role,
+    Square,
+};
 
 /// Key of a position in the transposition table: its Zobrist hash (placement, side to move,
 /// castling rights, legal en passant square). The move counters are not part of it, so the same
@@ -81,6 +84,23 @@ pub fn piece_value(role: Role) -> i32 {
         Role::Queen => 9,
         Role::King => 100,
     }
+}
+
+/// The least valuable piece of `side` that attacks `square`, and where it stands, among the pieces
+/// in `occupied` (the exchanges of the search lift the pieces that have already traded). Attacks
+/// are those of the board as it stands: no pins or en passant.
+pub fn least_valuable_attacker(
+    board: &Board,
+    square: Square,
+    side: Color,
+    occupied: Bitboard,
+) -> Option<(Role, Square)> {
+    let attackers = board.attacks_to(square, side, occupied) & occupied;
+    Role::ALL.into_iter().find_map(|role| {
+        (attackers & board.by_role(role))
+            .first()
+            .map(|from| (role, from))
+    })
 }
 
 /// Whether the move is a capture or a promotion, the moves of the quiescence search.

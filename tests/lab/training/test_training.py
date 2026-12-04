@@ -1,6 +1,6 @@
 """Tests of the training pipeline: targets, dataset split, cards, report and the CLIs."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +14,7 @@ from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.store import cards, loader
 from chess_lab.models.target import Representation
 from chess_lab.training import train as train_cli
-from chess_lab.training.effort import effort_config, fit_config
+from chess_lab.training.epochs import FitConfig
 from chess_lab.training.neural import new_model
 from tests.conftest import ACCURACY, material_cp, random_positions
 
@@ -198,19 +198,20 @@ class TestCommandLineWithDoubles:
 
         monkeypatch.setattr(train_cli, "fit", recording_fit)
         assert self.train("--lr", "5e-4") == 0
-        config = calls[0][6]
+        config = calls[0][4]
         assert config.lr == 5e-4 and config.l2 == 1e-3
         assert self.train("--l2", "2e-5") == 0
-        config = calls[1][6]
+        config = calls[1][4]
         assert config.lr == 1e-2 and config.l2 == 2e-5
 
     def test_the_recipe_is_the_same_at_every_effort_and_reaches_the_card(
         self, fake_training, capsys
     ):
         assert self.train() == 0
-        assert "  max_epochs: 100" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "  max_epochs: 100" in out and "  patience: 3" in out
         training = cards.load_card("net_pst_threats_w128_ob8_both@e40")["training"]
-        assert training["effort_config"]["patience"] == 3
+        assert training["effort_config"] == {"positions": 1000, "trials": 1}
         assert training["recipe"]["effort"] == 40 and training["recipe"]["init"] is None
         assert training["data"]["shards"] == 0 and "environment" in training
         assert "recipe" not in training["config"]
@@ -224,9 +225,8 @@ class TestCommandLineWithDoubles:
         )
 
     def test_a_resumed_fit_counts_the_setup_before_the_cut(self, fake_training, monkeypatch):
-        plan = effort_config(40, 1000)
         config = {
-            **asdict(fit_config(plan, 1e-3, 1e-2)),
+            **asdict(replace(FitConfig(workers=3), l2=1e-3, lr=1e-2)),
             "setup_seconds": 2.0,
             "recipe": self.recipe(),
         }
@@ -235,9 +235,8 @@ class TestCommandLineWithDoubles:
         assert cards.load_card("net_pst_threats_w128_ob8_both@e40")["training"]["seconds"] == 7.0
 
     def test_a_checkpoint_of_another_recipe_is_refused(self, fake_training, monkeypatch, capsys):
-        plan = effort_config(40, 1000)
         config = {
-            **asdict(fit_config(plan, 1e-3, 1e-2)),
+            **asdict(replace(FitConfig(workers=3), l2=1e-3, lr=1e-2)),
             "setup_seconds": 2.0,
             "recipe": self.recipe(),
         }

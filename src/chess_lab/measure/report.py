@@ -4,7 +4,8 @@ The file is hand-written except for the block between the ``BEGIN``/``END`` mark
 this module regenerates: ``python -m chess_lab.measure.report``.
 
 Each row reads the card sections ``accuracy`` and ``cost``, written by ``measure.evaluate``, and the
-positions and epochs the model was really trained with (``training.effort_config``).
+positions and the epoch limit the model was really trained with (``training.effort_config`` and
+``training.config``).
 A missing value shows a dash.
 """
 
@@ -155,7 +156,7 @@ def _row(card: Dict[str, Any], reference: Optional[str] = None) -> str:
         _representation(card),
         _DASH if effort is None else f"{effort}{' ' + _OLD_EFFORT if _old_effort(card) else ''}",
         _DASH if positions is None else f"{positions / 1e6:,.1f}",
-        _number(_dig(card, "training", "effort_config", "max_epochs"), 0),
+        _number(_dig(card, "training", "config", "max_epochs"), 0),
         _number(accuracy.get("spearman"), 3),
         _number(accuracy.get("mae"), 3),
         _number(accuracy.get("excess"), 4),

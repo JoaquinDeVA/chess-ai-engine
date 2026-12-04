@@ -11,9 +11,10 @@ to NumPy arrays, which are what the saved model stores.
 import json
 import math
 import time
+from concurrent.futures import Executor
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -36,8 +37,6 @@ from .epochs import (
 _ACCUMULATOR_STD = 0.05
 #: Seed of the initial weights, so that an untrained model is reproducible.
 _INIT_SEED = 0
-#: Intra-op threads of the training process; the other cores feed the featurization pool.
-_INTRA_OP_THREADS = 2
 #: Rows per call of the validation forward pass.
 _PREDICT_BATCH = 4096
 
@@ -118,16 +117,20 @@ def _import_keras() -> Any:
     return keras
 
 
-def _training_keras() -> Any:
-    """Keras, with the training process limited to a few intra-op threads.
+def _training_keras(threads: int) -> Any:
+    """Keras, with the training process limited to ``threads`` intra-op threads.
 
+    The setting is global to TensorFlow and only takes effect before its runtime starts; the
+    other cores feed the featurization pool.
+
+    :param threads: Intra-op threads (see :attr:`FitConfig.threads`).
     :return: The ``keras`` module.
     """
     keras = _import_keras()
     import tensorflow as tf
 
     try:
-        tf.config.threading.set_intra_op_parallelism_threads(_INTRA_OP_THREADS)
+        tf.config.threading.set_intra_op_parallelism_threads(threads)
     except RuntimeError:  # the TensorFlow runtime is already running: keep its setting
         pass
     return keras
@@ -306,9 +309,77 @@ def _load_checkpoint(path: Path, network: Any) -> Tuple[Dict[str, Any], List[Lay
     return loop, best
 
 
+class _KerasTrainer:
+    """The Keras network seen by :func:`~.epochs.run_epochs` (see :class:`~.epochs.Trainer`)."""
+
+    def __init__(
+        self,
+        network: Any,
+        parts: Sequence[Any],
+        rep: Representation,
+        batches: Callable[[], Iterable[pd.DataFrame]],
+        validation: pd.DataFrame,
+        config: FitConfig,
+        cache_dir: Optional[Path],
+    ):
+        self.network, self.parts, self.rep, self.batches = network, parts, rep, batches
+        self.config, self.cache_dir = config, cache_dir
+        self.val_index, self.val_value, self.val_y = self.prepare(encode_frame(rep, validation))
+
+    def frames(self, executor: Optional[Executor]) -> Iterable[EncodedFrame]:
+        return encoded_frames(
+            self.rep, self.batches(), self.config.workers, executor, self.cache_dir
+        )
+
+    def prepare(self, encoded: EncodedFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return _padded(encoded, _core.MAX_ENTRIES)
+
+    def train_batch(self, padded: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> Tuple[float, int]:
+        index, value, targets = padded
+        size, loss_sum = self.config.batch_size, 0.0
+        for start in range(0, len(targets), size):
+            stop = min(len(targets), start + size)
+            loss = self.network.train_on_batch(
+                [index[start:stop], value[start:stop]], targets[start:stop, None]
+            )
+            loss_sum += float(loss) * (stop - start)
+        return loss_sum, len(targets)
+
+    def validation_loss(self) -> float:
+        val_z = self.network.predict(
+            [self.val_index, self.val_value], batch_size=_PREDICT_BATCH, verbose=0
+        ).reshape(-1)
+        return float(np.mean(losses(val_z.astype(np.float64), self.val_y)))
+
+    def get_lr(self) -> float:
+        return float(self.network.optimizer.learning_rate.numpy())
+
+    def set_lr(self, lr: float) -> None:
+        self.network.optimizer.learning_rate.assign(lr)
+
+    def snapshot(self) -> List[Layer]:
+        return _export(self.parts)
+
+
+def _compiled_network(model: NeuralEvalModel, config: FitConfig) -> Tuple[Any, List[Any]]:
+    """The Keras network of ``model``, with its current layers and Adam at ``config.lr``.
+
+    :return: The network and its weight layers (see :func:`_keras_network`).
+    """
+    keras = _training_keras(config.threads)
+    shapes = [w.shape for w, _ in model.layers]
+    network, parts = _keras_network(keras, shapes, _core.MAX_ENTRIES, config.l2)
+    _assign(parts, model.layers)
+    network.compile(
+        optimizer=keras.optimizers.Adam(learning_rate=config.lr),
+        loss=keras.losses.BinaryCrossentropy(from_logits=True),
+    )
+    return network, parts
+
+
 def fit_stream(
     model: NeuralEvalModel,
-    batches: Iterable[pd.DataFrame],
+    batches: Callable[[], Iterable[pd.DataFrame]],
     validation: pd.DataFrame,
     config: FitConfig,
     cache_dir: Optional[Path] = None,
@@ -317,15 +388,16 @@ def fit_stream(
 ) -> Dict[str, Any]:
     """Train with Keras (Adam, binary cross-entropy against soft targets).
 
-    Training starts from the current layers. ``batches`` is read once per epoch, so it must be
-    re-iterable. The layers of the epoch with the lowest validation loss are kept. The train
-    losses include the ``l2`` penalty of the accumulator (negligible at the default ``l2``).
+    Training starts from the current layers. The layers of the epoch with the lowest validation
+    loss are kept. The train losses include the ``l2`` penalty of the accumulator (negligible at
+    the default ``l2``).
 
     With ``workers > 1`` the frames are featurized in a process pool, in order, while the
     main process trains; the result is the same as with one worker.
 
     :param model: The network to train; its layers are replaced by the best epoch.
-    :param batches: DataFrames with columns ``fen, cp, mate, white_to_move``.
+    :param batches: Called once per epoch, the DataFrames of that epoch, with columns
+        ``fen, cp, mate, white_to_move``.
     :param validation: Same columns, used for early stopping; must not be empty.
     :param config: Fit configuration.
     :param cache_dir: Directory of the encoded frames, or None for no cache.
@@ -342,57 +414,27 @@ def fit_stream(
     started = time.perf_counter()
     if len(validation) == 0:
         raise ValueError("validation set is empty; early stopping needs validation rows")
-    rep = Representation.from_dict(model.rep)
-    keras = _training_keras()
-    width = _core.MAX_ENTRIES
-    batch_size = config.batch_size
-    network, parts = _keras_network(keras, [w.shape for w, _ in model.layers], width, config.l2)
-    _assign(parts, model.layers)
-    network.compile(
-        optimizer=keras.optimizers.Adam(learning_rate=config.lr),
-        loss=keras.losses.BinaryCrossentropy(from_logits=True),
+    network, parts = _compiled_network(model, config)
+    trainer = _KerasTrainer(
+        network,
+        parts,
+        Representation.from_dict(model.rep),
+        batches,
+        validation,
+        config,
+        cache_dir,
     )
-    val_index, val_value, val_y = _padded(encode_frame(rep, validation), width)
     resume, initial_best = None, model.layers
-    if checkpoint is not None and Path(checkpoint).exists():
-        resume, initial_best = _load_checkpoint(Path(checkpoint), network)
+    save = None
+    if checkpoint is not None:
+        path = Path(checkpoint)
+        if path.exists():
+            resume, initial_best = _load_checkpoint(path, network)
 
-    def train_batch(padded: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> Tuple[float, int]:
-        index, value, targets = padded
-        loss_sum = 0.0
-        for start in range(0, len(targets), batch_size):
-            stop = min(len(targets), start + batch_size)
-            loss = network.train_on_batch(
-                [index[start:stop], value[start:stop]], targets[start:stop, None]
-            )
-            loss_sum += float(loss) * (stop - start)
-        return loss_sum, len(targets)
+        def save(loop: Dict[str, Any], best: List[Layer]) -> None:
+            _save_checkpoint(path, network, {**loop, "config": saved_config}, best)
 
-    def validation_loss() -> float:
-        val_z = network.predict(
-            [val_index, val_value], batch_size=_PREDICT_BATCH, verbose=0
-        ).reshape(-1)
-        return float(np.mean(losses(val_z.astype(np.float64), val_y)))
-
-    summary, best_layers = run_epochs(
-        cfg=config,
-        started=started,
-        frames=lambda executor: encoded_frames(rep, batches, config.workers, executor, cache_dir),
-        train_batch=train_batch,
-        prepare=lambda encoded: _padded(encoded, width),
-        validation_loss=validation_loss,
-        get_lr=lambda: float(network.optimizer.learning_rate.numpy()),
-        set_lr=network.optimizer.learning_rate.assign,
-        snapshot=lambda: _export(parts),
-        initial_best=initial_best,
-        resume=resume,
-        save=None
-        if checkpoint is None
-        else lambda loop, best: _save_checkpoint(
-            Path(checkpoint), network, {**loop, "config": saved_config}, best
-        ),
-    )
-    model.layers = best_layers
+    summary, model.layers = run_epochs(config, trainer, started, initial_best, resume, save)
     del summary["lr_history"]  # not part of this model's summary
     summary["config"] = saved_config
     return summary

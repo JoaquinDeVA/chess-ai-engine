@@ -118,7 +118,6 @@
       "workers": 6,
       "lr_decay": 0.5,
       "min_lr": 1e-05,
-      "decay_patience": true,
       "setup_seconds": 19661.361
     },
     "train_samples": 195204918,

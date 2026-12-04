@@ -43,3 +43,12 @@ def test_a_failed_model_fails_the_pipeline_after_the_others(tmp_path):
     assert result.returncode == 1
     assert "train good" in result.stdout
     assert not (state / "train.done").exists()
+
+
+def test_help_prints_the_header_and_an_argument_is_refused(tmp_path):
+    env = {**os.environ, "STATE_DIR": str(tmp_path / "state")}
+    help_ = subprocess.run(["bash", str(SCRIPT), "--help"], env=env, capture_output=True, text=True)
+    assert help_.returncode == 0 and help_.stdout.startswith("The reproducible pipeline")
+    assert "=== repository" not in help_.stdout and not (tmp_path / "state").exists()
+    other = subprocess.run(["bash", str(SCRIPT), "train"], env=env, capture_output=True, text=True)
+    assert other.returncode == 2 and not (tmp_path / "state").exists()

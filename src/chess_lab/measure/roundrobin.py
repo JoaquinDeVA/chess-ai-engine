@@ -173,6 +173,51 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)  # noqa: UP017
 
 
+def settle(state: Dict[str, Any], failed: bool, found: Dict[str, Any], capped: bool) -> None:
+    """Update the failures and the status of a job after a turn.
+
+    :param state: Its state, changed in place.
+    :param failed: True when fastchess failed without playing a round.
+    :param found: Output of :func:`parse_log`.
+    :param capped: True when the match reached ``max_rounds``.
+    """
+    if failed:
+        state["failures"] = state.get("failures", 0) + 1
+        if state["failures"] >= MAX_FAILURES:
+            state["status"] = "error"
+    else:
+        state["failures"] = 0
+    if found["verdict"]:
+        state["status"] = found["verdict"]
+    elif capped:
+        state["status"] = "cap"
+
+
+def append_llr(path: Path, games: int, found: Dict[str, Any], status: str) -> None:
+    """Append a line to ``llr.csv``, with its header when the file is new.
+
+    :param path: ``results/<name>/llr.csv``.
+    :param games: Games played so far.
+    :param found: Output of :func:`parse_log`.
+    :param status: Status of the job after the turn.
+    """
+    new = not path.exists()
+    with path.open("a", newline="") as handle:
+        writer = csv.writer(handle)
+        if new:
+            writer.writerow(["utc", "games", "llr", "elo", "err", "status"])
+        writer.writerow(
+            [
+                utcnow().isoformat(timespec="seconds"),
+                games,
+                found["llr"],
+                found["elo"],
+                found["err"],
+                status,
+            ]
+        )
+
+
 class Queue:
     """The jobs, their state files and the turn loop."""
 
@@ -225,11 +270,7 @@ class Queue:
         name = job["name"]
         directory = self.root / "results" / name
         directory.mkdir(parents=True, exist_ok=True)
-        config, pgn, log = (
-            directory / "config.json",
-            directory / "match.pgn",
-            directory / "match.log",
-        )
+        config = directory / "config.json"
         max_rounds = job.get("max_rounds", DEFAULT_MAX_ROUNDS)
         try:
             data = saved_config(job, directory)
@@ -237,25 +278,15 @@ class Queue:
             self.save_state(name, {**self.state(name), "status": "error", "reason": str(error)})
             self.log(f"{name}: {error}")
             return
-        resume = data is not None
-        played = rounds_played(data) if resume else 0
+        played = rounds_played(data) if data is not None else 0
         target = next_rounds(played, job.get("chunk_rounds", self.chunk), max_rounds)
-        if resume:
+        if data is not None:
             data["rounds"] = target
             write_atomic(config, json.dumps(data))
-        with log.open("ab") as out:
-            self.child = subprocess.Popen(
-                command(job, target, self.concurrency, config, pgn, resume),
-                cwd=self.root,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-            )
-            code = self.child.wait()
-        self.child = None
+        code = self.play(job, target, directory, resume=data is not None)
         state = self.state(name)  # read after the match: it may have been closed meanwhile
-        tail = log.read_bytes()[-200_000:].decode("utf-8", "replace")
-        found = parse_log(tail)
+        tail = (directory / "match.log").read_bytes()[-200_000:]
+        found = parse_log(tail.decode("utf-8", "replace"))
         try:
             played_now = (
                 rounds_played(json.loads(config.read_text())) if config.exists() else played
@@ -263,37 +294,35 @@ class Queue:
         except ValueError as error:
             played_now = played
             state.update(status="error", reason=f"unreadable config.json: {error}")
-        if code != 0 and played_now == played:
-            state["failures"] = state.get("failures", 0) + 1
-            if state["failures"] >= MAX_FAILURES:
-                state["status"] = "error"
-        else:
-            state["failures"] = 0
-        if found["verdict"]:
-            state["status"] = found["verdict"]
-        elif played_now >= max_rounds:
-            state["status"] = "cap"
+        settle(state, code != 0 and played_now == played, found, played_now >= max_rounds)
         state.update(rounds=played_now, llr=found["llr"], elo=found["elo"], err=found["err"])
         self.save_state(name, state)
-        csv_path = directory / "llr.csv"
-        new = not csv_path.exists()
-        with csv_path.open("a", newline="") as handle:
-            writer = csv.writer(handle)
-            if new:
-                writer.writerow(["utc", "games", "llr", "elo", "err", "status"])
-            writer.writerow(
-                [
-                    utcnow().isoformat(timespec="seconds"),
-                    2 * played_now,
-                    found["llr"],
-                    found["elo"],
-                    found["err"],
-                    state["status"],
-                ]
-            )
+        append_llr(directory / "llr.csv", 2 * played_now, found, state["status"])
         self.log(
             f"{name}: {2 * played_now} games, LLR {found['llr']}, Elo {found['elo']} +/- {found['err']}, {state['status']}"
         )
+
+    def play(self, job: Dict[str, Any], rounds: int, directory: Path, resume: bool) -> int:
+        """Run fastchess for one turn, appending its output to ``match.log``.
+
+        :param job: Entry of the queue.
+        :param rounds: Rounds to reach (see :func:`command`).
+        :param directory: ``results/<name>``.
+        :param resume: True to continue from its ``config.json``.
+        :return: Exit code of fastchess.
+        """
+        config, pgn = directory / "config.json", directory / "match.pgn"
+        with (directory / "match.log").open("ab") as out:
+            self.child = subprocess.Popen(
+                command(job, rounds, self.concurrency, config, pgn, resume),
+                cwd=self.root,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+            )
+            code = self.child.wait()
+        self.child = None
+        return code
 
     def run(self) -> None:
         """Turns until every job has left the queue or a stop is asked."""

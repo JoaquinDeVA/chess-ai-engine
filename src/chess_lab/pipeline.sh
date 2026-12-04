@@ -14,7 +14,13 @@
 #
 #   Dry run:   DRY_RUN=1 bash src/chess_lab/pipeline.sh
 #   Real run:  nohup setsid bash src/chess_lab/pipeline.sh > data/results/pipeline/pipeline.log 2>&1 &
+#   Help:      bash src/chess_lab/pipeline.sh --help (this text; the script takes no other argument)
 set -euo pipefail
+case "${1:-}" in
+  "") ;;
+  -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
+  *) echo "pipeline.sh takes no arguments, only variables (see --help): $1" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/../.."
 
 EFFORT="${EFFORT:-100}"

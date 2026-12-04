@@ -59,6 +59,8 @@ class UciEngine:
     def new_game(self) -> None:
         """Forget what the previous game left in the table."""
         self._send("ucinewgame")
+        self._send("isready")
+        self._wait_for("readyok")
 
     def bestmove(self, board: chess.Board, limits: str) -> Optional[chess.Move]:
         """Search the position the board shows.

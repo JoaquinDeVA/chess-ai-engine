@@ -75,6 +75,9 @@ _THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 #: Frames the reading thread keeps ready ahead of the training step.
 _PREFETCH_DEPTH = 3
 
+#: Seconds between the progress lines inside an epoch.
+_PROGRESS_SECONDS = 60.0
+
 #: File of a cache directory that holds the number of frames, written once all are stored.
 _COMPLETE = "complete"
 
@@ -237,13 +240,25 @@ def run_epochs(
 def _train_epoch(trainer: Trainer, executor: Optional[Executor]) -> Tuple[float, int]:
     """Train on every frame once; the mean loss and the rows seen.
 
+    A line with the rows, the mean loss and the rate so far is printed every
+    :data:`_PROGRESS_SECONDS`.
+
     :raises ValueError: If there are no rows.
     """
     loss_sum, rows = 0.0, 0
+    started = last = time.perf_counter()
     for prepared in _prefetched(trainer.frames(executor), trainer.prepare):
         frame_loss, frame_rows = trainer.train_batch(prepared)
         loss_sum += frame_loss
         rows += frame_rows
+        now = time.perf_counter()
+        if now - last >= _PROGRESS_SECONDS:
+            last = now
+            print(
+                f"  {rows:,} rows, loss {loss_sum / rows:.5f}, "
+                f"{rows / (now - started):,.0f} rows/s, {now - started:.0f} s",
+                flush=True,
+            )
     if rows == 0:
         raise ValueError("batches yielded no rows")
     return loss_sum / rows, rows

@@ -223,15 +223,16 @@ validation loss and lost −104.9 ± 23.7 Elo at 10+0.2 ([Results](RESULTS.md#ne
 width passes screening when its validation loss clears the threshold **and**, at a fixed node count, the Elo interval
 is not entirely below 0. Quality (fixed nodes) and cost (`uci bench 5 <file>.json`, `uci ttd`) are reported apart, so
 a network that is good per node but slow is told from one that is simply worse. The node count is the median nodes
-per move of the base at the time control of the SPRT it would face: for `net_pst_w128_both@e15` at 10+0.2 on the
-compute node, 0.22 s per move (median of the last 600 games of `sprt_pst_w256_e15_vs_pst_w128_e15`) × about 615,000
-nodes/s (`uci bench` of the base, median, node loaded with the round robin) ≈ `nodes=135000`. The jobs carry `tc=60+1` as
-well, only so that a game cannot hang; at that budget the clock never decides.
+per move of the base at the time control of the SPRT it would face: for `net_pst_threats_w128_ob8_both@e100-lr1e-3`
+at 10+0.2 on the compute node, `nodes=190000`. Measured 2026-12-05 with the binary of `1a33ebb`: the base against
+itself, 56 games, 7 at a time, `Hash` 16, median of the `n=` that fastchess writes for each move in the PGN
+(`nodes=true`), mate scores left out: 192,302 nodes over 9,199 moves (quartiles 128,876 and 298,489; 0.214 s per
+move). The jobs carry `tc=60+1` as well, only so that a game cannot hang; at that budget the clock never decides.
 
 Since `6694ea2` (2026-12-05) `nodes=N` bounds the whole move (with one thread, as the matches play; with more, it counts the
 main thread's nodes and the helpers add theirs); before, it bounded each iteration of the deepening, so a
-move searched several times `N`. Matches at 135,000 nodes were played with the old meaning: the node count has to be
-calibrated again before the next screening, and results from the two meanings are not mixed.
+move searched several times `N`. The matches named in this document at 135,000 nodes were played with the old meaning
+and their node count does not compare with this one.
 
 ### Playing one opening book against another
 

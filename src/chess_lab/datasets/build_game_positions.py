@@ -1,41 +1,50 @@
 #!/usr/bin/env python3
-"""Build the game-position test set: positions of engine games, scored by Stockfish.
+"""Label positions of engine games with Stockfish, as raw shards.
 
-The Lichess test sample holds positions people reached; the engine evaluates the positions its own
-search reaches. This set draws them from the fixed-node screening games of the round robin
-(fastchess PGN files, which start from ``openings.epd`` and use no opening book): up to
-``--per-game`` positions per game, chosen at random among those reached after the starting
-position, skipping finished positions and repeats. Stockfish scores each one at a fixed depth from
-White's point of view, and its best move gives the quiet flag, as in the sidecars.
+The Lichess data holds positions people reached; the engine evaluates the positions its own search
+reaches. This draws them from the fixed-node screening games of the round robin (fastchess PGN
+files, which start from ``openings.epd`` and use no opening book): up to ``--per-game`` positions
+per game, chosen at random among those reached after the starting position, skipping finished
+positions and repeats. Stockfish scores each one at a fixed node count from White's point of view.
 
-    python -m chess_lab.datasets.build_game_positions --engine /usr/games/stockfish --depth 14 --jobs 6
+The output is a folder of ``part-NNNNN.parquet`` shards with the schema of the Lichess export
+(:data:`~.raw_shards.RAW_SCHEMA`, four-field FEN), written one at a time: a run that is cut resumes
+at the first shard it had not written. ``build_sidecars`` and ``measure.evaluate --games`` read it.
+
+    python -m chess_lab.datasets.build_game_positions --engine /usr/games/stockfish --jobs 6
 """
 
 import argparse
 from pathlib import Path
-from typing import Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional
 
 import chess
 import chess.engine
 import chess.pgn
 import numpy as np
-import pandas as pd
 
 from chess_engine.paths import ROOT
-from chess_lab.atomic import atomic_path
 from chess_lab.datasets.book import fen_key
+from chess_lab.datasets.raw_shards import (
+    ROW_GROUP_SIZE,
+    WHITE,
+    list_shards,
+    read_metadata,
+    shard_path,
+    write_shard,
+)
+from chess_lab.datasets.sidecar import sample_hash
 from chess_lab.datasets.stockfish import cp_mate, label_parallel
-from chess_lab.models.target import is_quiet
 
 #: Default PGN files: the fixed-node screenings fetched from the node.
 GAMES = ROOT / "data" / "results" / "roundrobin"
 GAMES_GLOB = "nodes_*/match.pgn"
-#: Default output file.
-OUT = ROOT / "data" / "results" / "game_positions.parquet"
+#: Default output folder.
+OUT = ROOT / "data" / "results" / "game_positions"
 #: Seed of the choice of positions within each game.
 SEED = 0
-
-Row = Tuple[str, float, float, Optional[str]]
+#: Positions per shard: what a cut run can lose.
+SHARD_ROWS = ROW_GROUP_SIZE
 
 
 def game_positions(pgn: Path, per_game: int, rng: np.random.Generator) -> List[str]:
@@ -78,34 +87,56 @@ def unique(fens: Iterable[str]) -> List[str]:
     return kept
 
 
-def label_position(engine: chess.engine.SimpleEngine, fen: str, depth: int) -> Row:
-    """Stockfish score and best move of a position.
+def label_position(engine: chess.engine.SimpleEngine, fen: str, nodes: int) -> Dict[str, Any]:
+    """Stockfish score and best move of a position, as a raw record.
 
     :param engine: Open UCI engine.
-    :param fen: Position to analyse.
-    :param depth: Fixed search depth.
-    :return: ``(fen, cp, mate, best_move)`` from White's point of view; ``cp`` is NaN on a mate
-        score and ``mate`` is NaN otherwise (positive when White mates); ``best_move`` is None
-        when the engine gives no line.
+    :param fen: Position to analyse (four fields are enough).
+    :param nodes: Node limit.
+    :return: A record of :data:`~.raw_shards.RAW_SCHEMA`, from White's point of view; ``cp`` is
+        None on a mate score and ``mate`` is None otherwise (positive when White mates);
+        ``best_move`` is None when the engine gives no line.
     """
-    info = engine.analyse(chess.Board(fen), chess.engine.Limit(depth=depth))
+    # A new ``game`` per position makes the engine forget the previous one: the score does not
+    # depend on how the positions were shared between processes.
+    info = engine.analyse(chess.Board(fen), chess.engine.Limit(nodes=nodes), game=fen)
     cp, mate = cp_mate(info["score"].white())
     pv = info.get("pv")
-    return fen, cp, mate, pv[0].uci() if pv else None
+    return {
+        "fen": fen,
+        "cp": None if np.isnan(cp) else int(cp),
+        "mate": None if np.isnan(mate) else int(mate),
+        "depth": info.get("depth", 0),
+        "knodes": info.get("nodes", 0) // 1000,
+        "best_move": pv[0].uci() if pv else None,
+        "n_evals": 1,
+        "n_pvs": 1,
+    }
 
 
-def table_of(rows: List[Row]) -> pd.DataFrame:
-    """The labelled positions as the columns ``judge`` reads, plus the quiet flag.
+def write_shards(engine: str, nodes: int, fens: List[str], jobs: int, out: Path) -> None:
+    """Label the positions shard by shard, skipping the shards already written.
 
-    :param rows: ``(fen, cp, mate, best_move)`` per position.
-    :return: Columns ``fen``, ``cp``, ``mate``, ``best_move``, ``quiet``.
+    :param engine: Path of the engine binary.
+    :param nodes: Node limit per position.
+    :param fens: Positions, in the order they are stored.
+    :param jobs: Engine processes.
+    :param out: Output folder.
+    :raises SystemExit: If the folder holds shards of other positions or another node limit.
     """
-    table = pd.DataFrame(rows, columns=["fen", "cp", "mate", "best_move"])
-    table["quiet"] = [
-        is_quiet(chess.Board(fen), best)
-        for fen, best in zip(table["fen"], table["best_move"], strict=True)
-    ]
-    return table
+    out.mkdir(parents=True, exist_ok=True)
+    metadata = {"perspective": WHITE, "nodes": nodes, "positions": sample_hash(fens)}
+    for path in list_shards(out):
+        if read_metadata(path) != metadata:
+            raise SystemExit(f"{path} holds other positions or another node limit: use a new --out")
+    for index, start in enumerate(range(0, len(fens), SHARD_ROWS)):
+        path = shard_path(out, index)
+        if path.exists():
+            continue
+        chunk = fens[start : start + SHARD_ROWS]
+        labels = dict(label_parallel(engine, nodes, chunk, jobs, label_position))
+        write_shard(path, [labels[fen] for fen in chunk], metadata)
+        print(f"{path.name}: {start + len(chunk)}/{len(fens)} positions", flush=True)
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -116,19 +147,19 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--engine", required=True, help="path of a UCI engine (Stockfish)")
-    parser.add_argument("--depth", type=int, default=14, help="fixed Stockfish depth")
+    parser.add_argument("--nodes", type=int, default=200_000, help="Stockfish nodes per position")
     parser.add_argument("--per-game", type=int, default=4, help="maximum positions per game")
     parser.add_argument("--jobs", type=int, default=4, help="engine processes")
     parser.add_argument(
         "--pgn", type=Path, nargs="*", help=f"PGN files (default: {GAMES}/{GAMES_GLOB})"
     )
     parser.add_argument("--limit", type=int, help="label only the first N positions (dry run)")
-    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--out", type=Path, default=OUT, help="output folder")
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """Draw the positions, label them and write the parquet file.
+    """Draw the positions and label them into shards.
 
     :param argv: Arguments; None reads ``sys.argv``.
     :return: Exit code.
@@ -137,18 +168,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     pgns = args.pgn or sorted(GAMES.glob(GAMES_GLOB))
     rng = np.random.default_rng(SEED)
     fens = unique(fen for pgn in pgns for fen in game_positions(pgn, args.per_game, rng))
-    fens = fens[: args.limit] if args.limit else fens
-    rows = [
-        row for _, row in label_parallel(args.engine, args.depth, fens, args.jobs, label_position)
-    ]
-    table = table_of(rows).sort_values("fen", kind="stable", ignore_index=True)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with atomic_path(args.out) as temporary:
-        table.to_parquet(temporary, index=False)
-    print(
-        f"{len(pgns)} PGN files, {len(table)} positions ({int(table['quiet'].sum())} quiet), "
-        f"depth {args.depth} -> {args.out}"
-    )
+    fens = [fen_key(fen) for fen in (fens[: args.limit] if args.limit else fens)]
+    write_shards(args.engine, args.nodes, fens, args.jobs, args.out)
+    print(f"{len(pgns)} PGN files, {len(fens)} positions, {args.nodes} nodes -> {args.out}")
     return 0
 
 

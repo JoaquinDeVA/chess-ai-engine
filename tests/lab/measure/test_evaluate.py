@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from chess_lab.datasets.raw_shards import shard_path, write_shard
 from chess_lab.measure import evaluate as evaluate_cli
 from chess_lab.measure.evaluate import games_benchmark
 from chess_lab.models.store import cards, loader
@@ -26,6 +27,17 @@ def test_games_benchmark_judges_each_quiet_slice(stub_model, tmp_path):
     assert report["file"] == "games.parquet"
     assert (report["all"]["n"], report["quiet"]["n"], report["non_quiet"]["n"]) == (12, 8, 4)
     assert report["all"]["excess"] < 1e-3  # the stub scores exactly its label, up to the clip
+
+
+def test_games_benchmark_reads_shards_and_derives_the_quiet_flag(stub_model, tmp_path):
+    # a capture and a king move from the same position, as the shard records them
+    fen = "4k3/8/8/3p4/4P3/8/8/4K3 w - -"
+    for index, best in enumerate(("e4d5", "e1d1")):
+        record = {"fen": fen, "cp": 10, "mate": None, "depth": 1, "knodes": 0}
+        record |= {"best_move": best, "n_evals": 1, "n_pvs": 1}
+        write_shard(shard_path(tmp_path, index), [record], {})
+    report = games_benchmark(stub_model, tmp_path)
+    assert (report["all"]["n"], report["quiet"]["n"], report["non_quiet"]["n"]) == (2, 1, 1)
 
 
 def test_evaluation_with_a_tag_writes_the_tagged_card(isolated_cards, stub_model, monkeypatch):

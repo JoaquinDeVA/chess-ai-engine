@@ -69,14 +69,14 @@ def label_position(
 
 def _label_chunk(args: tuple[str, int, list[str], Callable]) -> list[tuple[str, object]]:
     """Worker: label a list of positions with its own engine."""
-    path, depth, fens, label = args
+    path, limit, fens, label = args
     with open_engine(path) as engine:
-        return [(fen, label(engine, fen, depth)) for fen in fens]
+        return [(fen, label(engine, fen, limit)) for fen in fens]
 
 
 def label_parallel(
     path: str,
-    depth: int,
+    limit: int,
     fens: list[str],
     jobs: int,
     label: Callable[[chess.engine.SimpleEngine, str, int], T],
@@ -84,13 +84,13 @@ def label_parallel(
     """Label positions with one engine process per job.
 
     :param path: Path of the engine binary.
-    :param depth: Fixed search depth.
+    :param limit: Search effort per position, in the unit ``label`` takes (depth or nodes).
     :param fens: Positions to label.
     :param jobs: Engine processes.
-    :param label: Module-level function ``(engine, fen, depth) -> result`` (it must be picklable).
+    :param label: Module-level function ``(engine, fen, limit) -> result`` (it must be picklable).
     :return: ``(fen, result)`` per position, grouped by chunk: sort them if the order matters.
     """
     count = jobs * CHUNKS_PER_JOB
-    chunks = [(path, depth, fens[i::count], label) for i in range(count)]
+    chunks = [(path, limit, fens[i::count], label) for i in range(count)]
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         return [pair for part in pool.map(_label_chunk, chunks) for pair in part]

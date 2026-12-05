@@ -17,7 +17,8 @@ pub struct Options {
     pub min_depth: usize,
     /// Nodes the move may visit, all iterations together (`None`: no limit): the iteration that
     /// reaches it is cut. With one thread a fixed-node search is deterministic whatever the
-    /// machine. A direct `alpha_beta` call counts only its own nodes.
+    /// machine. With more, the limit counts the main thread's nodes: the helpers search until it
+    /// stops, and their nodes come on top. A direct `alpha_beta` call counts only its own nodes.
     pub node_limit: Option<u64>,
     /// Ids (`board::move_id`) of the only moves the root may play (`None`: all of them). The endgame
     /// tables use it to leave out the moves that throw the result away.

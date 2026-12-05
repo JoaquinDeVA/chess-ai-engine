@@ -233,28 +233,27 @@ def _keras_network(
 def _assign(parts: Sequence[Any], layers: Sequence[Layer]) -> None:
     """Copy NumPy weights into the Keras weight layers (accumulator table without padding row).
 
-    :param parts: The accumulator and the output layer.
+    :param parts: The accumulator and then the dense layers.
     :param layers: ``(weights, bias)`` per layer, same order.
     """
-    (accumulator, output), ((weights, bias), (output_weights, output_bias)) = parts, layers
+    (accumulator, *dense), ((weights, bias), *dense_layers) = parts, layers
     table = np.vstack([np.zeros((1, weights.shape[1])), weights])
     accumulator.table.assign(table.astype(np.float32))
     accumulator.bias.assign(bias.astype(np.float32))
-    output.kernel.assign(output_weights.astype(np.float32))
-    output.bias.assign(output_bias.astype(np.float32))
+    for part, (kernel, dense_bias) in zip(dense, dense_layers, strict=True):
+        part.kernel.assign(kernel.astype(np.float32))
+        part.bias.assign(dense_bias.astype(np.float32))
 
 
 def _export(parts: Sequence[Any]) -> List[Layer]:
     """NumPy copies of the Keras weights, accumulator first (padding row dropped).
 
-    :param parts: The accumulator and the output layers.
+    :param parts: The accumulator and then the dense layers.
     :return: ``(weights, bias)`` per layer, in float64.
     """
-    accumulator, output = parts
-    layers = [
-        (np.asarray(accumulator.table)[1:], np.asarray(accumulator.bias)),
-        (np.asarray(output.kernel), np.asarray(output.bias)),
-    ]
+    accumulator, *dense = parts
+    layers = [(np.asarray(accumulator.table)[1:], np.asarray(accumulator.bias))]
+    layers += [(np.asarray(part.kernel), np.asarray(part.bias)) for part in dense]
     return [(np.asarray(w, dtype=np.float64), np.asarray(b, dtype=np.float64)) for w, b in layers]
 
 

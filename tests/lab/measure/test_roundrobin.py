@@ -50,6 +50,12 @@ def test_command_adjudicates_only_the_jobs_that_ask(script):
     assert "-resign" in asked and "-draw" in asked
 
 
+def test_a_job_without_elo_bounds_runs_no_sprt(script, tmp_path):
+    job = {"name": "m", "uci": "bin/uci"}
+    args = script.command(job, 10, 1, tmp_path / "c.json", tmp_path / "g.pgn", False)
+    assert "-sprt" not in args and args[args.index("-rounds") + 1] == "10"
+
+
 def test_command_first_turn_and_resume(script):
     job = {
         "name": "x",

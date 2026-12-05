@@ -19,10 +19,11 @@ from chess_lab.models.target import Representation
 
 #: Version of the encoded-batch cache; bump it when the encoding changes without a visible key.
 #: 2: the key holds the fingerprint of the data and the split.
-CACHE_VERSION = 2
+#: 3: padded frames in narrow types (about 100 bytes per row instead of 610).
+CACHE_VERSION = 3
 
-#: One encoded frame: ``rows, cols, values, targets`` (see ``epochs.encode_frame``).
-EncodedFrame = Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+#: One encoded frame: ``index, threats, targets`` (see ``epochs.encode_frame``).
+EncodedFrame = Tuple[np.ndarray, np.ndarray, np.ndarray]
 
 
 def cache_path(
@@ -73,12 +74,12 @@ def load_frame(cache_dir: Optional[Path], index: int) -> Optional[EncodedFrame]:
     if not path.exists():
         return None
     with np.load(path) as data:
-        return data["rows"], data["cols"], data["values"], data["targets"]
+        return data["index"], data["threats"], data["targets"]
 
 
 def save_frame(cache_dir: Path, index: int, encoded: EncodedFrame) -> None:
     """Write an encoded frame to the cache, atomically (temporary name, then rename)."""
     path = cache_dir / f"{index:07d}.npz"
-    rows, cols, values, targets = encoded
+    index, threats, targets = encoded
     with atomic_path(path) as temporary, open(temporary, "wb") as handle:
-        np.savez(handle, rows=rows, cols=cols, values=values, targets=targets)
+        np.savez(handle, index=index, threats=threats, targets=targets)

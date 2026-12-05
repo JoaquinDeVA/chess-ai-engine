@@ -86,26 +86,20 @@ def warm_layers(source: NeuralEvalModel, model_class: type) -> List[Layer]:
     return [(weights.copy(), bias.copy()) for weights, bias in source.layers]
 
 
-def _padded(encoded: EncodedFrame, width: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Turn sparse entries into fixed-width arrays for the accumulator.
+def _padded(encoded: EncodedFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The tensors of an encoded frame for the accumulator.
 
-    Feature ``i`` becomes index ``i + 1``; index ``0`` is padding, whose value is ``0``.
+    Index ``0`` is padding, whose value is ``0``; a piece entry is worth 1 and the threat entries
+    of each row, which follow its pieces, take the values of ``threats`` in order.
 
-    :param encoded: ``(rows, cols, values, targets)`` as made by :func:`encode_frame`; ``rows``
-        is sorted.
-    :param width: Number of slots per row; at least the most entries of any row.
+    :param encoded: ``(index, threats, targets)`` as made by :func:`encode_frame`.
     :return: ``(index, value, targets)`` with ``index`` of dtype int32 and ``value`` of float32,
-        both of shape ``(rows, width)``.
+        both of shape ``(rows, MAX_ENTRIES)``.
     """
-    rows, cols, vals, targets = encoded
-    count = len(targets)
-    starts = np.searchsorted(rows, np.arange(count))
-    position = np.arange(rows.size) - starts[rows]
-    index = np.zeros((count, width), dtype=np.int32)
-    value = np.zeros((count, width), dtype=np.float32)
-    index[rows, position] = cols + 1
-    value[rows, position] = vals
-    return index, value, targets
+    index, threats, targets = encoded
+    value = (index != 0).astype(np.float32)
+    value[index > _core.PIECE_INPUTS] = threats.ravel()
+    return index.astype(np.int32), value, targets
 
 
 def _import_keras() -> Any:
@@ -332,7 +326,7 @@ class _KerasTrainer:
         )
 
     def prepare(self, encoded: EncodedFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return _padded(encoded, _core.MAX_ENTRIES)
+        return _padded(encoded)
 
     def train_batch(self, padded: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> Tuple[float, int]:
         index, value, targets = padded

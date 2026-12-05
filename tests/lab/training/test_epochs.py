@@ -11,7 +11,9 @@ import pytest
 from chess_engine import _core
 from chess_lab.models.target import Representation
 from chess_lab.training import epochs
+from chess_lab.training.neural import _padded
 from tests.conftest import random_positions
+from tests.core.reference import active
 from tests.lab.models.positions import frame
 
 
@@ -29,13 +31,16 @@ def _same(a, b):
     return all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))
 
 
-def test_encode_frame_gives_one_target_per_row_and_sorted_rows():
-    rows, cols, values, targets = epochs.encode_frame(
-        Representation(), frame(random_positions(10, seed=3))
-    )
+def test_an_encoded_frame_gives_the_tensors_of_the_reference():
+    boards = random_positions(10, seed=3)
+    index, value, targets = _padded(epochs.encode_frame(Representation(), frame(boards)))
+    assert index.dtype == np.int32 and value.dtype == targets.dtype == np.float32
     assert len(targets) == 10
-    assert np.all(np.diff(rows) >= 0) and rows.max() == 9
-    assert cols.max() < _core.INPUTS and np.all(values[cols < _core.PIECE_INPUTS] == 1.0)
+    for row, board in enumerate(boards):
+        indices, wanted = active(board)
+        padding = [0] * (_core.MAX_ENTRIES - len(indices))
+        assert index[row].tolist() == [i + 1 for i in indices] + padding
+        np.testing.assert_allclose(value[row], wanted + padding, rtol=1e-6)
 
 
 def test_the_cache_gives_the_same_frames_and_a_second_run_does_not_encode(tmp_path, monkeypatch):

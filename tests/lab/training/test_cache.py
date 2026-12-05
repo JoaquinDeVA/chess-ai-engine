@@ -97,7 +97,7 @@ def test_cache_path_changes_when_a_shard_is_rewritten(data):
 
 
 def test_a_cut_between_writing_and_renaming_an_encoded_frame_leaves_no_frame(tmp_path, monkeypatch):
-    encoded = (np.zeros(1, int), np.zeros(1, int), np.ones(1), np.ones(1))
+    encoded = (np.zeros((1, 2), np.uint16), np.ones((1, 1)), np.ones(1))
 
     def cut(*_):
         raise OSError("cut")
@@ -111,7 +111,7 @@ def test_a_cut_between_writing_and_renaming_an_encoded_frame_leaves_no_frame(tmp
 
 
 def test_a_saved_frame_is_read_back(tmp_path):
-    encoded = (np.arange(3), np.arange(3) + 5, np.ones(3), np.array([0.25, 0.5]))
+    encoded = (np.arange(4).reshape(2, 2), np.ones((2, 1)), np.array([0.25, 0.5]))
     save_frame(tmp_path, 4, encoded)
     assert (tmp_path / "0000004.npz").exists()
     for got, want in zip(load_frame(tmp_path, 4), encoded, strict=True):

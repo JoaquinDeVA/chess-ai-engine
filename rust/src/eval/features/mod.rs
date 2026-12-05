@@ -9,7 +9,8 @@ mod threats;
 pub use encode::encode;
 
 use shakmaty::{Chess, Color, Role, Square};
-use threats::{threats, THREAT_INPUTS};
+use threats::threats;
+pub use threats::THREAT_INPUTS;
 
 /// Name of these inputs: the only `features` a model file may carry.
 pub const FEATURES: &str = "pst_threats";

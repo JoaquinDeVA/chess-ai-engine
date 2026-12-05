@@ -132,6 +132,12 @@ def test_each_epoch_line_ends_with_its_seconds(capsys):
     assert all(re.search(r" lr \S+ in \d+ s$", line) for line in lines)
 
 
+def test_a_long_epoch_prints_its_progress(capsys, monkeypatch):
+    monkeypatch.setattr(epochs, "_PROGRESS_SECONDS", 0.0)
+    _run([0.5], max_epochs=1)
+    assert " rows, loss " in capsys.readouterr().out
+
+
 def test_a_non_finite_validation_loss_is_refused():
     with pytest.raises(ValueError, match="not finite"):
         _run([0.5, float("nan")])

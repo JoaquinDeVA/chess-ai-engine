@@ -71,10 +71,11 @@ class GamePage(QWidget):
     new_game = Signal()
     rematch = Signal()
 
-    def __init__(self, setup: MatchSetup, parent=None):
+    def __init__(self, setup: MatchSetup, bots=None, parent=None):
         """Build the page and start the game.
 
         :param setup: Players, clock and starting position.
+        :param bots: Engines by colour kept from a game of the same setup, or None to start them.
         :param parent: Parent widget.
         """
         super().__init__(parent)
@@ -82,7 +83,9 @@ class GamePage(QWidget):
         clock = Clock(setup.base, setup.increment) if setup.base is not None else None
         self.model = GameModel(setup.fen, clock)
         self.players = {chess.WHITE: setup.white, chess.BLACK: setup.black}
-        self.bots = {c: UciBot(p.ai) for c, p in self.players.items() if p.ai is not None}
+        self.bots = bots
+        if bots is None:
+            self.bots = {c: UciBot(p.ai) for c, p in self.players.items() if p.ai is not None}
         self.names = {c: p.label for c, p in self.players.items()}
         if setup.white.label == setup.black.label:
             self.names = {
@@ -413,13 +416,18 @@ class GamePage(QWidget):
         self.status.setText("Game over")
         self._update_controls()
 
-    def close_game(self) -> None:
-        """Stop the clocks and wait for a running search; call before leaving the page."""
+    def close_game(self, keep_bots: bool = False) -> None:
+        """Stop the clocks and the running search; call before leaving the page.
+
+        :param keep_bots: Leave the engines running, for a rematch.
+        """
         self._token += 1
         self._ended = True
         self._timer.stop()
         if self._thread is not None:
+            self._thread.bot.stop()
             self._thread.wait()
             self._thread = None
-        for bot in self.bots.values():
-            bot.close()
+        if not keep_bots:
+            for bot in self.bots.values():
+                bot.close()

@@ -41,8 +41,7 @@ pub fn iterative_deepening(
 ) -> (Option<Move>, Stats) {
     memory.table.new_search();
     if memory.threads <= 1 {
-        let (best, stats, _) = deepen(state, net, memory, options, max_depth, control, None);
-        return (best, stats);
+        return deepen(state, net, memory, options, max_depth, control, None);
     }
     // Helpers only fill the shared table; the main thread alone decides the move, so the result
     // does not depend on how the threads interleave. They stop when the main thread is done.
@@ -50,7 +49,7 @@ pub fn iterative_deepening(
     let helper_nodes = AtomicU64::new(0);
     let main_depth = AtomicUsize::new(0);
     let reports: Vec<Report> = (1..memory.threads).map(|_| Mutex::new(None)).collect();
-    let (best, mut stats, value) = std::thread::scope(|scope| {
+    let (best, mut stats) = std::thread::scope(|scope| {
         for (index, report) in reports.iter().enumerate() {
             let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
             let helper_control = Control {
@@ -89,7 +88,7 @@ pub fn iterative_deepening(
         result
     });
     stats.nodes_visited += helper_nodes.load(Relaxed);
-    let best = match value {
+    let best = match stats.value {
         Some(value) => vote((stats.completed_depth, value, best), &reports),
         None => best,
     };

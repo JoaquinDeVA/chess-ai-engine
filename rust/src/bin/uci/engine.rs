@@ -28,6 +28,8 @@ struct EngineSettings {
     threads: usize,
     hash_mb: usize,
     net: Arc<Net>,
+    /// The compiled-in network, to go back to it without parsing it again.
+    embedded: Arc<Net>,
     book: Option<OpeningBook>,
     in_book: bool,
     tablebase: Option<EndgameTablebase>,
@@ -49,6 +51,7 @@ impl UciEngine {
         let settings = EngineSettings {
             threads: 1,
             hash_mb: DEFAULT_HASH_MB,
+            embedded: net.clone(),
             net,
             book: None,
             in_book: false,
@@ -58,10 +61,7 @@ impl UciEngine {
         Self {
             settings,
             memory,
-            position: UciPosition {
-                fen: START_FEN.to_string(),
-                moves: Vec::new(),
-            },
+            position: position::parse(START_FEN.into(), &[], None),
             running: None,
         }
     }
@@ -151,7 +151,7 @@ impl UciEngine {
                     .parse::<bool>()
                     .map_err(|_| "Ponder needs true or false")?;
             }
-            "Model" if value == MODEL_NAME => self.settings.net = Arc::new(load_embedded_model()?),
+            "Model" if value == MODEL_NAME => self.settings.net = self.settings.embedded.clone(),
             "Model" => {
                 let text = std::fs::read_to_string(value)
                     .map_err(|e| format!("Model is {MODEL_NAME} or a JSON file: {value}: {e}"))?;
@@ -187,9 +187,12 @@ impl UciEngine {
 
     fn set_position(&mut self, args: &[&str]) {
         match args.first() {
-            Some(&"startpos") => self.position = position::parse(START_FEN.into(), &args[1..]),
+            Some(&"startpos") => {
+                self.position = position::parse(START_FEN.into(), &args[1..], Some(&self.position))
+            }
             Some(&"fen") if args.len() >= 7 => {
-                self.position = position::parse(args[1..7].join(" "), &args[7..])
+                self.position =
+                    position::parse(args[1..7].join(" "), &args[7..], Some(&self.position))
             }
             _ => println!("info string position needs startpos or fen"),
         }

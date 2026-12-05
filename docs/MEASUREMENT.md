@@ -228,7 +228,8 @@ compute node, 0.22 s per move (median of the last 600 games of `sprt_pst_w256_e1
 nodes/s (`uci bench` of the base, median, node loaded with the round robin) ≈ `nodes=135000`. The jobs carry `tc=60+1` as
 well, only so that a game cannot hang; at that budget the clock never decides.
 
-Since `6694ea2` (2026-12-05) `nodes=N` bounds the whole move; before, it bounded each iteration of the deepening, so a
+Since `6694ea2` (2026-12-05) `nodes=N` bounds the whole move (with one thread, as the matches play; with more, it counts the
+main thread's nodes and the helpers add theirs); before, it bounded each iteration of the deepening, so a
 move searched several times `N`. Matches at 135,000 nodes were played with the old meaning: the node count has to be
 calibrated again before the next screening, and results from the two meanings are not mixed.
 

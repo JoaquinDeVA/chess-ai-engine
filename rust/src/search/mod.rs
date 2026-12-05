@@ -22,14 +22,12 @@ pub use deepening::iterative_deepening;
 pub use diagnostics::SearchDiagnostics;
 pub use memory::Memory;
 pub use options::{Options, DEFAULT_HASH_MB, MAX_DEPTH};
+pub use scores::{MATE, MATE_BOUND};
 pub use stats::{IterationInfo, Stats, StopReason};
 
 // What the tests reach through `use crate::search::*` besides the public interface.
 #[cfg(test)]
-use {
-    alpha_beta::{alpha_beta, SearchResult},
-    scores::{MATE, MATE_BOUND},
-};
+use alpha_beta::{alpha_beta, SearchResult};
 
 #[cfg(test)]
 mod tests;

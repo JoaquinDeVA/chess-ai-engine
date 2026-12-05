@@ -318,12 +318,18 @@ impl GameState {
     /// The state reached from `root_fen` by playing `moves` (UCI), with the history of the game.
     pub fn from_moves(root_fen: &str, moves: &[String]) -> Result<GameState, String> {
         let mut state = GameState::new(position_from_fen(root_fen)?);
-        for uci in moves {
-            let m = parse_move(&state.pos, uci)?;
-            state.apply(m);
-        }
-        state.undo_stack.clear();
+        state.play_moves(moves)?;
         Ok(state)
+    }
+
+    /// Play `moves` (UCI) as moves of the game: part of its history, not to be taken back.
+    pub fn play_moves(&mut self, moves: &[String]) -> Result<(), String> {
+        for uci in moves {
+            let m = parse_move(&self.pos, uci)?;
+            self.apply(m);
+        }
+        self.undo_stack.clear();
+        Ok(())
     }
 
     /// The position.

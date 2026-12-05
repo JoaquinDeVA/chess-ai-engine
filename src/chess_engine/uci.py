@@ -77,6 +77,10 @@ class UciEngine:
         uci = self._wait_for("bestmove").split()[1]
         return None if uci == "0000" else chess.Move.from_uci(uci)
 
+    def stop(self) -> None:
+        """Cut the search in progress, from another thread than the one waiting for its move."""
+        self._send("stop")
+
     def close(self) -> None:
         """Let the engine exit: closing its input makes it finish and quit."""
         self._process.stdin.close()
@@ -125,6 +129,10 @@ class UciBot:
         :return: The move, or None if the engine found none.
         """
         return self.engine.bestmove(board, self._limits(clocks, increment))
+
+    def stop(self) -> None:
+        """Cut the search in progress."""
+        self.engine.stop()
 
     def close(self) -> None:
         """Stop the engine process."""

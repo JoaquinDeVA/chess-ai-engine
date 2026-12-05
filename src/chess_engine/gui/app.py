@@ -32,15 +32,17 @@ class MainWindow(QMainWindow):
         self.centred = centred
         self.game: Optional[GamePage] = None
 
-    def start_game(self, setup: MatchSetup) -> None:
+    def start_game(self, setup: MatchSetup, rematch: bool = False) -> None:
         """Replace any game with a new one.
 
         :param setup: Players, clock and position of the game.
+        :param rematch: The same setup again: the engines of the last game play it.
         """
-        self._drop_game()
-        self.game = GamePage(setup)
+        bots = self.game.bots if rematch and self.game is not None else None
+        self._drop_game(keep_bots=bots is not None)
+        self.game = GamePage(setup, bots)
         self.game.new_game.connect(self.show_setup)
-        self.game.rematch.connect(lambda: self.start_game(setup))
+        self.game.rematch.connect(lambda: self.start_game(setup, rematch=True))
         self.stack.addWidget(self.game)
         self.stack.setCurrentWidget(self.game)
 
@@ -49,9 +51,9 @@ class MainWindow(QMainWindow):
         self._drop_game()
         self.stack.setCurrentWidget(self.centred)
 
-    def _drop_game(self) -> None:
+    def _drop_game(self, keep_bots: bool = False) -> None:
         if self.game is not None:
-            self.game.close_game()
+            self.game.close_game(keep_bots)
             self.stack.removeWidget(self.game)
             self.game.deleteLater()
             self.game = None

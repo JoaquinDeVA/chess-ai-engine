@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use _core::board::{legal_moves, uci_string};
 use _core::eval::Net;
-use _core::search::{self, Control, Memory, Options, TimeLimits};
+use _core::search::{self, Control, Memory, Options, TimeLimits, MATE, MATE_BOUND};
 
 use crate::clock::TimeBudget;
 use crate::limits::SearchLimits;
@@ -126,8 +126,18 @@ fn search_job(mut memory: Memory, net: Arc<Net>, job: SearchJob) -> Memory {
     memory
 }
 
+/// The `score` field of an `info` line, from the point of view of the side to move: centipawns,
+/// or the moves to the mate (negative when the engine is the one mated).
+fn uci_score(value: i32) -> String {
+    match value {
+        v if v >= MATE_BOUND => format!(" score mate {}", (MATE - v + 1) / 2),
+        v if v <= -MATE_BOUND => format!(" score mate {}", -(MATE + v) / 2),
+        v => format!(" score cp {v}"),
+    }
+}
+
 fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove, String> {
-    let mut state = job.position.state()?;
+    let mut state = job.position.state()?.clone();
     let signals = &job.signals;
     let options = Options {
         node_limit: job.limits.node_limit,
@@ -146,8 +156,9 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
         &control,
     );
     println!(
-        "info depth {} nodes {} time {}",
+        "info depth {}{} nodes {} time {}",
         stats.completed_depth,
+        stats.value.map_or(String::new(), uci_score),
         stats.nodes_visited,
         (clock() * 1000.0) as u64
     );
@@ -178,10 +189,18 @@ mod tests {
         RunningSearch::start(
             Memory::new(1, 1),
             Arc::new(load_embedded_model().unwrap()),
-            position::parse(START_FEN.into(), &[]),
+            position::parse(START_FEN.into(), &[], None),
             parse_go(go, true, 1),
             None,
         )
+    }
+
+    #[test]
+    fn the_score_counts_mates_in_moves_from_the_side_to_move() {
+        assert_eq!(uci_score(-35), " score cp -35");
+        assert_eq!(uci_score(MATE - 1), " score mate 1");
+        assert_eq!(uci_score(MATE - 3), " score mate 2");
+        assert_eq!(uci_score(2 - MATE), " score mate -1");
     }
 
     /// A pondering search that ends by itself holds its `bestmove` until `ponderhit` or `stop`.

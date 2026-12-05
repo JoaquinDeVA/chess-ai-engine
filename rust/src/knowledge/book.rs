@@ -13,6 +13,11 @@ pub fn fen_key(fen: &str) -> String {
     fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
 }
 
+/// Whether `fen` is already its own [`fen_key`].
+fn is_key(fen: &str) -> bool {
+    fen.split(' ').count() == 4 && fen.split(' ').all(|field| !field.is_empty())
+}
+
 /// Read-only opening book. If a position appears more than once the first entry wins.
 #[derive(Default)]
 pub struct OpeningBook {
@@ -37,15 +42,15 @@ impl OpeningBook {
 
     /// A book from the text of a JSON object `{fen: uci}`.
     pub fn from_json(text: &str) -> Result<OpeningBook, String> {
-        let raw: serde_json::Map<String, serde_json::Value> =
+        let moves: HashMap<String, String> =
             serde_json::from_str(text).map_err(|e| format!("invalid opening book: {e}"))?;
-        let mut entries = Vec::with_capacity(raw.len());
-        for (fen, uci) in raw {
-            let uci = uci
-                .as_str()
-                .ok_or_else(|| format!("the move of {fen:?} is not a string"))?;
-            entries.push((fen, uci.to_string()));
+        // The book the project builds already has its keys trimmed to four fields.
+        if moves.keys().all(|fen| is_key(fen)) {
+            return Ok(OpeningBook { moves });
         }
+        // In key order, so that which of two entries of a position wins does not depend on hashing.
+        let mut entries: Vec<(String, String)> = moves.into_iter().collect();
+        entries.sort_unstable();
         Ok(OpeningBook::from_entries(entries))
     }
 

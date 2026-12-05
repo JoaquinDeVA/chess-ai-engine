@@ -33,6 +33,9 @@ pub struct Stats {
     /// Whether the search was cut before it had any move.
     pub truncated: bool,
     pub completed_depth: usize,
+    /// Value of the last completed iteration for the side to move (see `SearchResult::value`),
+    /// `None` if no iteration was completed.
+    pub value: Option<i32>,
     pub iterations: Vec<IterationInfo>,
     pub stop_reason: StopReason,
 }

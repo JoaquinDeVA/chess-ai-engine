@@ -13,9 +13,8 @@ use crate::search::memory::Memory;
 use crate::search::options::*;
 use crate::search::stats::*;
 
-/// The deepening of one thread. Besides the move and the statistics it returns the value of the
-/// last completed iteration, for the vote. With helper threads, it keeps `main_depth` on the depth
-/// it is searching.
+/// The deepening of one thread: the move and the statistics, which carry the value of the last
+/// completed iteration. With helper threads, it keeps `main_depth` on the depth it is searching.
 pub(super) fn deepen(
     state: &mut GameState,
     net: &Net,
@@ -24,7 +23,7 @@ pub(super) fn deepen(
     max_depth: usize,
     control: &Control,
     main_depth: Option<&AtomicUsize>,
-) -> (Option<Move>, Stats, Option<i32>) {
+) -> (Option<Move>, Stats) {
     let clock = control.clock;
     let mut best_move: Option<Move> = None;
     let mut total_nodes = 0u64;
@@ -81,8 +80,9 @@ pub(super) fn deepen(
         nodes_visited: total_nodes,
         truncated: stop_reason == StopReason::Truncated && best_move.is_none(),
         completed_depth,
+        value: last_value,
         iterations,
         stop_reason,
     };
-    (best_move, stats, last_value)
+    (best_move, stats)
 }

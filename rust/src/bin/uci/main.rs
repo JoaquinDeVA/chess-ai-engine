@@ -27,12 +27,16 @@ mod search_job;
 /// `bench` measures fixed-position search performance, `ttd` measures the time to reach a
 /// depth for one FEN per line, and no mode starts the interactive UCI protocol on `stdin`.
 fn main() {
-    let net = Arc::new(load_embedded_model().expect("the compiled-in model is valid"));
     match std::env::args().nth(1).as_deref() {
-        Some("ttd") => run_time_to_depth(&net),
-        Some("bench") => run_bench(&net),
-        _ => UciEngine::new(net).run(),
+        Some("ttd") => run_time_to_depth(),
+        Some("bench") => run_bench(),
+        _ => UciEngine::new(Arc::new(embedded_model())).run(),
     }
+}
+
+/// The compiled-in network, parsed only by the modes that play it.
+fn embedded_model() -> Net {
+    load_embedded_model().expect("the compiled-in model is valid")
 }
 
 /// Runs the `ttd` tool.
@@ -47,7 +51,7 @@ fn main() {
 /// `<depth>` is the target search depth, `<positions>` is a file containing one FEN per line,
 /// `[limit_s]` is an optional per-position time limit in seconds and `[model.json]`, when
 /// present, replaces the compiled-in network.
-fn run_time_to_depth(net: &Net) {
+fn run_time_to_depth() {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let depth = args.first().and_then(|depth| depth.parse().ok());
     let limit = args.get(2).map_or(Some(f64::INFINITY), |s| s.parse().ok());
@@ -56,7 +60,7 @@ fn run_time_to_depth(net: &Net) {
             Some(model) => {
                 load_model_file(model).and_then(|net| time_to_depth(&net, depth, path, limit))
             }
-            None => time_to_depth(net, depth, path, limit),
+            None => time_to_depth(&embedded_model(), depth, path, limit),
         },
         _ => Err("usage: uci ttd <depth> <positions> [limit_s] [model.json]".to_string()),
     };
@@ -76,7 +80,7 @@ fn run_time_to_depth(net: &Net) {
 /// ```
 ///
 /// `[repetitions]` defaults to 5. `[model.json]`, when present, replaces the compiled-in network.
-fn run_bench(net: &Net) {
+fn run_bench() {
     let repetitions = std::env::args()
         .nth(2)
         .and_then(|n| n.parse().ok())
@@ -86,7 +90,7 @@ fn run_bench(net: &Net) {
             &load_model_file(&path).unwrap_or_else(|e| panic!("bench model {path}: {e}")),
             repetitions,
         ),
-        None => bench(net, repetitions),
+        None => bench(&embedded_model(), repetitions),
     }
 }
 

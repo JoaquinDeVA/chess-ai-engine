@@ -42,6 +42,14 @@ def test_rounds_played_and_next_rounds(script):
     assert script.next_rounds(5950, 100, 6000) == 6000
 
 
+def test_command_adjudicates_only_the_jobs_that_ask(script):
+    job = {"name": "m", "uci": "bin/uci", "elo0": 0, "elo1": 5}
+    plain = script.command(job, 100, 4, Path("c"), Path("p"), False)
+    asked = script.command({**job, "adjudicate": True}, 100, 4, Path("c"), Path("p"), False)
+    assert "-resign" not in plain and "-draw" not in plain
+    assert "-resign" in asked and "-draw" in asked
+
+
 def test_command_first_turn_and_resume(script):
     job = {
         "name": "x",

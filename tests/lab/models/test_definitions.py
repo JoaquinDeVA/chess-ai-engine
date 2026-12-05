@@ -26,10 +26,13 @@ def test_the_width_and_the_buckets_set_the_shapes_and_come_back_from_the_file(
     assert [w.shape for w, _ in loaded.layers] == cls.layer_shapes()
 
 
-def test_a_head_gives_every_bucket_its_own_hidden_layer():
+def test_a_head_gives_every_bucket_its_own_hidden_layer_and_comes_back_from_the_file(tmp_path):
     assert HeadModel.layer_shapes() == [(773, 128), (256, 8 * 16), (16, 8)]
     model = untrained_model(HeadModel, Representation())
     assert model.count_parameters() == 773 * 128 + 128 + 256 * 128 + 128 + 16 * 8 + 8
+    loaded = load_model(HeadModel.name, model.save(tmp_path / "m.json"))
+    assert type(loaded) is HeadModel
+    assert [w.shape for w, _ in loaded.layers] == HeadModel.layer_shapes()
 
 
 def test_models_are_looked_up_by_name():

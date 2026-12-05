@@ -48,11 +48,11 @@ def output_logit(model: NeuralEvalModel, h: np.ndarray, board: chess.Board) -> f
     return float(hidden @ w2[:, bucket] + b2[bucket])
 
 
-#: One output, and the size of the model that plays (eight buckets).
-BOTH_MODELS = [SmallModel, NeuralEvalModel]
+#: One output, the size of the model that plays (eight buckets) and the same with a head per bucket.
+CORE_MODELS = [SmallModel, NeuralEvalModel, HeadModel]
 
 
-@pytest.mark.parametrize("model_class", BOTH_MODELS)
+@pytest.mark.parametrize("model_class", CORE_MODELS)
 def test_core_score_matches_a_dense_numpy_reference(model_class):
     model = random_net(seed=6, model_class=model_class)
     evaluator = model.evaluator()
@@ -76,7 +76,7 @@ def keras_logits(model: NeuralEvalModel, boards: list[chess.Board]) -> np.ndarra
     return np.asarray(network.predict([index, value], verbose=0)).reshape(-1)
 
 
-@pytest.mark.parametrize("model_class", [*BOTH_MODELS, HeadModel])
+@pytest.mark.parametrize("model_class", CORE_MODELS)
 def test_the_training_graph_computes_what_the_core_does(model_class):
     model = random_net(seed=5, model_class=model_class)
     boards = random_positions(40, seed=9)
@@ -97,16 +97,9 @@ def one_board_per_bucket() -> list[chess.Board]:
     return boards
 
 
-def test_the_training_graph_computes_the_head_of_every_bucket():
-    model = random_net(seed=4, model_class=HeadModel)
-    boards = one_board_per_bucket()
-    assert [reference_bucket(model, b) for b in boards] == list(range(8))
-    for board, logit in zip(boards, keras_logits(model, boards), strict=True):
-        assert logit == pytest.approx(dense_logit(model, board), abs=1e-4)
-
-
-def test_every_output_bucket_is_read_alike_by_the_core_and_the_training_graph():
-    model = random_net(seed=4, model_class=NeuralEvalModel)
+@pytest.mark.parametrize("model_class", [NeuralEvalModel, HeadModel])
+def test_every_output_bucket_is_read_alike_by_the_core_and_the_training_graph(model_class):
+    model = random_net(seed=4, model_class=model_class)
     boards = one_board_per_bucket()
     assert [reference_bucket(model, b) for b in boards] == list(range(8))
     evaluator = model.evaluator()
@@ -158,7 +151,7 @@ EDGE_FENS = [
 ]
 
 
-@pytest.mark.parametrize("model_class", BOTH_MODELS)
+@pytest.mark.parametrize("model_class", CORE_MODELS)
 def test_the_core_agrees_with_the_reference_on_the_rare_cases_of_every_input_rule(model_class):
     model = random_net(seed=7, model_class=model_class)
     evaluator = model.evaluator()
@@ -169,7 +162,7 @@ def test_the_core_agrees_with_the_reference_on_the_rare_cases_of_every_input_rul
         ), fen
 
 
-@pytest.mark.parametrize("model_class", BOTH_MODELS)
+@pytest.mark.parametrize("model_class", CORE_MODELS)
 def test_the_two_sides_score_a_position_as_complements(model_class):
     model = random_net(seed=3, model_class=model_class)
     evaluator = model.evaluator()

@@ -15,8 +15,9 @@ const DEFAULT_QUIESCENCE_PLIES: u32 = 4;
 pub struct Options {
     pub quiescence_plies: u32,
     pub min_depth: usize,
-    /// Nodes an iteration may visit before it is cut (`None`: no limit). Each iteration counts
-    /// its own nodes, so a fixed-node search is deterministic whatever the machine.
+    /// Nodes the move may visit, all iterations together (`None`: no limit): the iteration that
+    /// reaches it is cut. With one thread a fixed-node search is deterministic whatever the
+    /// machine. A direct `alpha_beta` call counts only its own nodes.
     pub node_limit: Option<u64>,
     /// Ids (`board::move_id`) of the only moves the root may play (`None`: all of them). The endgame
     /// tables use it to leave out the moves that throw the result away.

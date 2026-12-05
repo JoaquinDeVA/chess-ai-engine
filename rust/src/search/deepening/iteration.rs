@@ -38,7 +38,17 @@ pub(super) fn deepen(
             main_depth.store(depth, Relaxed);
         }
         let iteration_start = clock();
-        let result = alpha_beta(state, net, memory, options, depth as i32, control);
+        // The node limit is for the whole move: each iteration gets what is left of it.
+        let remaining = options.node_limit.map(|limit| Options {
+            node_limit: Some(limit.saturating_sub(total_nodes)),
+            ..options.clone()
+        });
+        if depth > 1 && remaining.as_ref().is_some_and(|o| o.node_limit == Some(0)) {
+            stop_reason = StopReason::Budget;
+            break;
+        }
+        let options_now = remaining.as_ref().unwrap_or(options);
+        let result = alpha_beta(state, net, memory, options_now, depth as i32, control);
         let seconds = clock() - iteration_start;
         iterations.push(IterationInfo {
             depth,

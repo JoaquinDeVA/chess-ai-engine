@@ -19,9 +19,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import chess
 import pandas as pd
 
 from chess_engine import _core
+from chess_lab.datasets.raw_shards import list_shards
 from chess_lab.datasets.sidecar import load_test_sample, sample_hash
 from chess_lab.defaults import (
     MOVE_RANKING_TABLE,
@@ -33,6 +35,7 @@ from chess_lab.measure.ranking import judge_ranking
 from chess_lab.models.definitions import NeuralEvalModel, load_model
 from chess_lab.models.store.cards import current_commit, load_card, today, update_card
 from chess_lab.models.store.loader import artifact_path, split_spec
+from chess_lab.models.target import is_quiet
 
 #: Positions of the fixed test sample (the first rows of a seeded sample of the test split).
 #: Leading sample rows used for best-move agreement (each costs one search step).
@@ -89,10 +92,17 @@ def games_benchmark(evaluator: _core.Evaluator, games: Path) -> Dict[str, Any]:
     """Static metrics of an evaluation on the game-position set, overall and per quiet slice.
 
     :param evaluator: Evaluation to judge, as the engine plays it.
-    :param games: Parquet file with ``fen``, ``cp``, ``mate`` and ``quiet``.
+    :param games: Folder of ``build_game_positions`` shards, or a Parquet file with ``fen``,
+        ``cp``, ``mate`` and ``quiet``.
     :return: ``{"all", "quiet", "non_quiet"}`` of :func:`~.judge.static_metrics`, plus ``file``.
     """
-    table = pd.read_parquet(games)
+    files = list_shards(games) if games.is_dir() else [games]
+    table = pd.concat([pd.read_parquet(path) for path in files], ignore_index=True)
+    if "quiet" not in table:
+        table["quiet"] = [
+            is_quiet(chess.Board(fen), best)
+            for fen, best in zip(table["fen"], table["best_move"], strict=True)
+        ]
     pred, truth = predictions(evaluator, table)
     report: Dict[str, Any] = by_quiet(
         lambda mask: static_metrics(pred[mask], truth[mask]), table["quiet"].to_numpy(dtype=bool)

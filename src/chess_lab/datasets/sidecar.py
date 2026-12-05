@@ -7,7 +7,7 @@ its sidecar and the samplers read only what they need.
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -19,11 +19,16 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from chess_lab.atomic import atomic_path
-from chess_lab.defaults import SAMPLE_SEED
+from chess_lab.defaults import CACHE_ROOT, SAMPLE_SEED, SPLIT_SEED
 from chess_lab.models.target import is_quiet, keep_mate_rows, validate_mate_keep
 
 from .raw_shards import list_shards
-from .split import TEST, assign_split
+from .split import (
+    DEFAULT_TEST_FRACTION,
+    DEFAULT_VALIDATION_FRACTION,
+    TEST,
+    assign_split,
+)
 
 SIDECAR_SCHEMA = pa.schema(
     [("split", pa.int8()), ("quiet", pa.bool_()), ("white_to_move", pa.bool_())]
@@ -302,11 +307,53 @@ def data_fingerprint(raw_dir: Path, sidecar_dir: Path) -> dict[str, int | str]:
 TEST_SAMPLE_ROWS = 200_000
 
 
-def load_test_sample(raw_dir: Path, sidecar_dir: Path) -> pd.DataFrame:
+def sample_hash(fens: Iterable[str]) -> str:
+    """Fingerprint of a test sample: the first 16 hex digits of the SHA-256 of its FENs, in order.
+
+    The sample is the first rows of a seeded draw, so its identity is the list of positions and
+    their order (``agreement_n`` and the cost section read the leading rows). It reads only the
+    sample already in memory (0.03 s for 200,000 rows), and two cards with the same value were
+    judged on the same positions however many shards the raw had.
+
+    :param fens: Positions of the sample, in sample order.
+    :return: 16 hex digits.
+    """
+    digest = hashlib.sha256()
+    for fen in fens:
+        digest.update(fen.encode())
+        digest.update(b"\n")
+    return digest.hexdigest()[:16]
+
+
+def load_test_sample(raw_dir: Path, sidecar_dir: Path, root: Path = CACHE_ROOT) -> pd.DataFrame:
     """The fixed test sample: ``TEST_SAMPLE_ROWS`` positions of the test split, seeded.
+
+    Drawing it reads almost every row group, so it is kept in ``root`` as
+    ``test_sample-<key>-<sample hash>.parquet``. The key holds the data, the split and the size
+    of the sample; a file whose positions do not give its hash is drawn again.
 
     :param raw_dir: Directory with the raw shards.
     :param sidecar_dir: Directory with their sidecars.
+    :param root: Directory of the cache.
     :return: DataFrame with columns :data:`SAMPLE_COLUMNS`.
     """
-    return load_sample(Selection(raw_dir, sidecar_dir, TEST), TEST_SAMPLE_ROWS, seed=SAMPLE_SEED)
+    data = data_fingerprint(raw_dir, sidecar_dir)
+    parts = (
+        data["shards"],
+        data["sha12"],
+        SAMPLE_SEED,
+        TEST_SAMPLE_ROWS,
+        SPLIT_SEED,
+        DEFAULT_TEST_FRACTION,
+        DEFAULT_VALIDATION_FRACTION,
+        SAMPLE_COLUMNS,
+    )
+    key = hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:16]
+    for path in root.glob(f"test_sample-{key}-*.parquet"):
+        sample = pd.read_parquet(path)
+        if path.stem.endswith(sample_hash(sample["fen"])):
+            return sample
+    sample = load_sample(Selection(raw_dir, sidecar_dir, TEST), TEST_SAMPLE_ROWS, seed=SAMPLE_SEED)
+    with atomic_path(root / f"test_sample-{key}-{sample_hash(sample['fen'])}.parquet") as temporary:
+        sample.to_parquet(temporary, index=False)
+    return sample

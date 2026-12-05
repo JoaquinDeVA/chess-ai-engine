@@ -263,3 +263,21 @@ def test_data_fingerprint_changes_with_any_shard_or_sidecar(tmp_path):
     assert second["shards"] == 2 and second["sha12"] != first["sha12"]
     side.joinpath("part-00001.sidecar.parquet").unlink()
     assert data_fingerprint(raw, side)["sha12"] != second["sha12"]
+
+
+def test_the_test_sample_is_drawn_once_per_data(dirs, tmp_path, monkeypatch):
+    raw, side = dirs
+    root = tmp_path / "cache"
+    drawn = sidecar.load_test_sample(raw, side, root)
+    (cached,) = root.iterdir()
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the sample was drawn again")
+
+    monkeypatch.setattr(sidecar, "load_sample", refuse)
+    pd.testing.assert_frame_equal(sidecar.load_test_sample(raw, side, root), drawn)
+
+    # a file that is not the sample its name says is drawn again
+    drawn.iloc[::-1].to_parquet(cached, index=False)
+    with pytest.raises(AssertionError, match="drawn again"):
+        sidecar.load_test_sample(raw, side, root)

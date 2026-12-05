@@ -6,7 +6,8 @@ python roundrobin.py queue.json --chunk-rounds 100 --concurrency 6
 Runs on the worker (standard library only), from ``~/chessai/roundrobin`` where ``bin/``, ``fastchess`` and ``openings.epd`` are.
 Each turn resumes one match for ``--chunk-rounds`` rounds (or the ``chunk_rounds`` of the job) (2 games per round) and appends a line to
 ``results/<name>/llr.csv``. A match leaves the queue when fastchess ends its SPRT (H0 or H1 accepted) or when it reaches
-``max_rounds`` (no verdict). The queue file is read again before every pass, so jobs can be added while it runs; a job removed from it
+``max_rounds`` (no verdict). A job may set its own ``concurrency`` (taken on its first turn; only a match at a fixed
+node count should run more games than cores, because the clock does not decide its moves). The queue file is read again before every pass, so jobs can be added while it runs; a job removed from it
 loses its next turn, and while it cannot be read the last one read stands. To close a job without a verdict, set ``"status": "stopped"``
 (and a ``reason``) in its ``state.json``: it gets no more turns, even if it is being played.
 ``touch results/STOP`` finishes the current turn and exits; SIGTERM does the same at once (fastchess gets SIGINT, which
@@ -321,7 +322,7 @@ class Queue:
         config, pgn = directory / "config.json", directory / "match.pgn"
         with (directory / "match.log").open("ab") as out:
             self.child = subprocess.Popen(
-                command(job, rounds, self.concurrency, config, pgn, resume),
+                command(job, rounds, job.get("concurrency", self.concurrency), config, pgn, resume),
                 cwd=self.root,
                 stdout=out,
                 stderr=subprocess.STDOUT,

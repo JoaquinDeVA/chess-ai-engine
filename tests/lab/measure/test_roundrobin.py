@@ -79,6 +79,21 @@ def test_command_first_turn_and_resume(script):
     ]
 
 
+def test_a_job_may_set_its_own_concurrency(script, tmp_path, monkeypatch):
+    runner = script.Queue(tmp_path / "queue.json", tmp_path, chunk=1, concurrency=7)
+    played = []
+
+    def fake_command(job, rounds, concurrency, *args):
+        played.append(concurrency)
+        raise InterruptedError
+
+    monkeypatch.setattr(script, "command", fake_command)
+    for job in ({"name": "own", "concurrency": 8}, {"name": "queue"}):
+        with pytest.raises(InterruptedError):
+            runner.play(job, 100, tmp_path, resume=False)
+    assert played == [8, 7]
+
+
 def test_job_removed_from_the_queue_loses_its_turn(script, tmp_path):
     queue = tmp_path / "queue.json"
     queue.write_text('{"jobs": [{"name": "first"}, {"name": "second"}]}')

@@ -14,16 +14,15 @@ Playing strength is measured with the UCI engine and fastchess instead.
 """
 
 import argparse
-import hashlib
 import statistics
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
 from chess_engine import _core
-from chess_lab.datasets.sidecar import load_test_sample
+from chess_lab.datasets.sidecar import load_test_sample, sample_hash
 from chess_lab.defaults import (
     MOVE_RANKING_TABLE,
     SAMPLE_SEED,
@@ -52,24 +51,6 @@ def _median_us(evaluator: _core.Evaluator, fens: List[str], warmup: int) -> floa
         evaluator.evaluate(fen, True)
         timings.append((time.perf_counter() - started) * 1e6)
     return statistics.median(timings)
-
-
-def sample_hash(fens: Iterable[str]) -> str:
-    """Fingerprint of a test sample: the first 16 hex digits of the SHA-256 of its FENs, in order.
-
-    The sample is the first rows of a seeded draw, so its identity is the list of positions and
-    their order (``agreement_n`` and the cost section read the leading rows). It reads only the
-    sample already in memory (0.03 s for 200,000 rows), and two cards with the same value were
-    judged on the same positions however many shards the raw had.
-
-    :param fens: Positions of the sample, in sample order.
-    :return: 16 hex digits.
-    """
-    digest = hashlib.sha256()
-    for fen in fens:
-        digest.update(fen.encode())
-        digest.update(b"\n")
-    return digest.hexdigest()[:16]
 
 
 def sample_benchmark(

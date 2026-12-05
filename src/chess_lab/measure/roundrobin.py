@@ -6,7 +6,7 @@ python roundrobin.py queue.json --chunk-rounds 100 --concurrency 6
 Runs on the worker (standard library only), from ``~/chessai/roundrobin`` where ``bin/``, ``fastchess`` and ``openings.epd`` are.
 Each turn resumes one match for ``--chunk-rounds`` rounds (or the ``chunk_rounds`` of the job) (2 games per round) and appends a line to
 ``results/<name>/llr.csv``. A match leaves the queue when fastchess ends its SPRT (H0 or H1 accepted) or when it reaches
-``max_rounds`` (no verdict). A job may set its own ``concurrency`` (taken on its first turn; only a match at a fixed
+``max_rounds`` (no verdict). A job without ``elo0``/``elo1`` runs no SPRT and plays its ``max_rounds``. A job may set its own ``concurrency`` (taken on its first turn; only a match at a fixed
 node count should run more games than cores, because the clock does not decide its moves). The queue file is read again before every pass, so jobs can be added while it runs; a job removed from it
 loses its next turn, and while it cannot be read the last one read stands. To close a job without a verdict, set ``"status": "stopped"``
 (and a ``reason``) in its ``state.json``: it gets no more turns, even if it is being played.
@@ -102,6 +102,14 @@ def next_rounds(played: int, chunk: int, max_rounds: int) -> int:
     return min(played + chunk, max_rounds)
 
 
+def sprt_arguments(job: Dict[str, Any]) -> List[str]:
+    """``-sprt`` of a job with ``elo0`` and ``elo1``; a job without them just plays its rounds."""
+    if "elo0" not in job:
+        return []
+    bounds = [f"elo0={job['elo0']}", f"elo1={job['elo1']}"]
+    return ["-sprt", *bounds, "alpha=0.05", "beta=0.05", "model=normalized"]
+
+
 def command(
     job: Dict[str, Any], rounds: int, concurrency: int, config: Path, pgn: Path, resume: bool
 ) -> List[str]:
@@ -125,14 +133,7 @@ def command(
         *(ADJUDICATION if job.get("adjudicate") else []),
         *["-openings", f"file={job.get('openings', 'openings.epd')}", "format=epd", "order=random"],
         *["-pgnout", f"file={pgn}"],
-        *[
-            "-sprt",
-            f"elo0={job['elo0']}",
-            f"elo1={job['elo1']}",
-            "alpha=0.05",
-            "beta=0.05",
-            "model=normalized",
-        ],
+        *sprt_arguments(job),
         *["-rounds", str(rounds), "-games", "2", "-concurrency", str(concurrency)],
         *[
             "-ratinginterval",

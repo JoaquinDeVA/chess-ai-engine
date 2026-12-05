@@ -137,7 +137,7 @@ impl NetState<'_> {
 mod tests {
     use super::*;
     use crate::board::{legal_moves, position_from_fen};
-    use crate::eval::net::dummy::net;
+    use crate::eval::net::dummy::{head_net, net};
 
     /// The incremental and the full sums add the same `f32` terms in another order.
     const TOLERANCE: f32 = 1e-4;
@@ -199,5 +199,10 @@ mod tests {
     #[test]
     fn incremental_equals_full() {
         check_net(&net());
+    }
+
+    #[test]
+    fn incremental_equals_full_with_a_head_per_bucket() {
+        check_net(&head_net());
     }
 }

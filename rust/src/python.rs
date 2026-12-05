@@ -26,13 +26,15 @@ struct PyEvaluator {
 
 #[pymethods]
 impl PyEvaluator {
-    /// Build the network from its accumulator and its output layer (see `Net::new`).
+    /// Build the network from its accumulator, its output layer and at most a head (see `Net::new`).
     ///
     /// Each layer is a Python `(weights, bias)` pair. Weights are copied into Rust-owned storage.
     #[staticmethod]
+    #[pyo3(signature = (accumulator, output, head=None))]
     fn network(
         accumulator: (PyReadonlyArray2<f64>, PyReadonlyArray1<f64>),
         output: (PyReadonlyArray2<f64>, PyReadonlyArray1<f64>),
+        head: Option<(PyReadonlyArray2<f64>, PyReadonlyArray1<f64>)>,
     ) -> PyResult<PyEvaluator> {
         let layer = |(weights, bias): (PyReadonlyArray2<f64>, PyReadonlyArray1<f64>)| {
             let (fan_in, fan_out) = weights.as_array().dim();
@@ -43,7 +45,8 @@ impl PyEvaluator {
                 bias.as_array().iter().map(|&b| b as f32).collect(),
             )
         };
-        let net = Net::new(layer(accumulator), layer(output)).map_err(value_error)?;
+        let net =
+            Net::new(layer(accumulator), layer(output), head.map(layer)).map_err(value_error)?;
         Ok(PyEvaluator { net })
     }
 

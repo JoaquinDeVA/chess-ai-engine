@@ -13,6 +13,7 @@ mod diagnostics;
 mod memory;
 mod options;
 mod ordering;
+mod params;
 mod scores;
 mod stats;
 mod transposition_table;
@@ -22,6 +23,8 @@ pub use deepening::iterative_deepening;
 pub use diagnostics::SearchDiagnostics;
 pub use memory::Memory;
 pub use options::{Options, DEFAULT_HASH_MB, MAX_DEPTH};
+#[cfg(feature = "tune")]
+pub use params::{set_param, Param, PARAMS};
 pub use scores::{MATE, MATE_BOUND};
 pub use stats::{IterationInfo, Stats, StopReason};
 

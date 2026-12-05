@@ -21,6 +21,8 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-05 | `193b2ba` | feat | the core reads a model file with a third layer: a hidden head of its own per output bucket, eight hidden units at a time; a file without it keeps the linear path | bench 5 nps, default net (3 alternated runs) | 1,185,000 → 1,175,000; nodes 52,219 → 52,219 | −0.8 % |
+| 2026-12-05 | `ed137c0` | feat | laboratory: `net_pst_threats_w128_ob8h16_both`, the playing network with a `256 → 16 → 1` head in each of its 8 buckets | not measured | — | — |
 | 2026-12-05 | `0dfb6fc` | feat | measure: an SPSA tuner of the search constants of a `tune` build over fastchess game pairs (`measure/spsa.py`), resumable and with a progress line every minute | not measured | — | — |
 | 2026-12-05 | `f79593c` | feat | training prints rows, mean loss and rows per second every minute inside an epoch | not measured | — | — |
 | 2026-12-05 | `07ac8f3` | feat | datasets: game positions are labelled at a Stockfish node limit (`--nodes`, replacing `--depth`) into resumable shards with the schema of the Lichess export; `evaluate --games` reads the folder | not measured | — | — |

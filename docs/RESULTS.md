@@ -223,7 +223,7 @@ Earlier matches of the UCI binary against itself, one change at a time, as expla
 |---|---|---|
 | Static | Spearman correlation and error of the model against Stockfish on 200,000 test positions (seed 42), scored by the Rust core as the engine plays it (clipped to 0.01–0.99); µs per eval is the median of one core evaluation from a FEN over 1,000 positions (the playing network was re-timed on 2026-12-05 with `a8c9e18`; the other rows keep their 2026-11-27 timings and are not comparable with it) | `python -m chess_lab.measure.evaluate --model net_pst_threats_w128_ob8_both@e100-lr1e-3` |
 | Match | Games of the UCI binary against itself with fastchess, Elo with a 95 % interval | [Measurement](MEASUREMENT.md) |
-| Game positions | The same static metrics on 12,310 positions of the fixed-node screening games, scored by Stockfish at depth 14, saved as the `games` section of the card | `python -m chess_lab.datasets.build_game_positions --engine /usr/games/stockfish`, then `python -m chess_lab.measure.evaluate --model <name> --games data/results/game_positions.parquet` |
+| Game positions | The same static metrics on 12,310 positions of the fixed-node screening games, scored by Stockfish at depth 14, saved as the `games` section of the card. The builder now labels at a node limit (`07ac8f3`): a new set is not comparable with this one | `python -m chess_lab.measure.evaluate --model <name> --games data/results/game_positions.parquet` (that file was built by `build_game_positions` before `07ac8f3`) |
 
 Static accuracy does not rank close networks by strength. Against `net_pst_w128_both@e15` on the game positions
 (paired, 95 %), `net_ctx_m_w128_both` has a lower mean error (−0.0024 ± 0.0010) and `net_ctx_mpk_w128_both` too

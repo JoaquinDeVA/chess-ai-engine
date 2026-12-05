@@ -193,7 +193,8 @@ A queue of SPRTs on one worker is played in turns by `src/chess_lab/measure/roun
 saves, and so on until every match is closed. After each turn it appends the games, LLR, Elo and error to
 `results/<name>/llr.csv`. A match leaves the queue when fastchess accepts H0 or H1 (the LLR left `[−2.94, 2.94]`) or when
 it reaches `max_rounds` (6,000 by default) without a verdict. `queue.json` is read again before every turn, so matches
-can be added while it runs, and a match whose `state.json` says `stopped` gets no more turns; `touch results/STOP` or
+can be added while it runs, and a match whose `state.json` says `stopped` gets no more turns. A job without `elo0` and
+`elo1` runs no SPRT: it plays its rounds and ends at `max_rounds`; `touch results/STOP` or
 SIGTERM stops it cleanly. Each result keeps the `job.json` it was started with: a job that no longer matches it, or a
 match that cannot be read, ends as `error` instead of resuming something else, and a changed job needs a new name. The queue is a JSON file kept on the compute node, outside git (its format is in the
 script); each job names its binary in `uci` (`bin/<hash>/uci`,
@@ -226,6 +227,10 @@ per move of the base at the time control of the SPRT it would face: for `net_pst
 compute node, 0.22 s per move (median of the last 600 games of `sprt_pst_w256_e15_vs_pst_w128_e15`) × about 615,000
 nodes/s (`uci bench` of the base, median, node loaded with the round robin) ≈ `nodes=135000`. The jobs carry `tc=60+1` as
 well, only so that a game cannot hang; at that budget the clock never decides.
+
+Since `6694ea2` (2026-12-05) `nodes=N` bounds the whole move; before, it bounded each iteration of the deepening, so a
+move searched several times `N`. Matches at 135,000 nodes were played with the old meaning: the node count has to be
+calibrated again before the next screening, and results from the two meanings are not mixed.
 
 ### Playing one opening book against another
 

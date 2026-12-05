@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from chess_engine import _core
+from chess_lab.atomic import atomic_path
 from chess_lab.models.target import Representation, target
 
 from .cache import EncodedFrame, load_frame, save_frame
@@ -74,6 +75,9 @@ _THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 #: Frames the reading thread keeps ready ahead of the training step.
 _PREFETCH_DEPTH = 3
 
+#: File of a cache directory that holds the number of frames, written once all are stored.
+_COMPLETE = "complete"
+
 
 def encoded_frames(
     rep: Representation,
@@ -85,7 +89,8 @@ def encoded_frames(
     """Encoded frames in order, featurized by the pool when there is one.
 
     At most ``2 * workers`` frames are in flight, so memory stays bounded. With a cache, a
-    frame already stored is read instead of encoded, and a new one is stored once encoded.
+    frame already stored is read instead of encoded, and a new one is stored once encoded; after
+    a whole pass the cache is marked complete, and later passes read it without ``batches``.
 
     :param rep: Representation of the target.
     :param batches: The frames of one epoch.
@@ -94,12 +99,20 @@ def encoded_frames(
     :param cache_dir: Directory of the encoded frames, or None for no cache.
     :return: Iterator of :data:`EncodedFrame`, in the order of ``batches``.
     """
+    complete = None
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
+        complete = cache_dir / _COMPLETE
+        if complete.exists():
+            for index in range(int(complete.read_text())):
+                yield load_frame(cache_dir, index)
+            return
     encode = functools.partial(encode_frame, rep)
     window = 2 * workers
     pending: deque = deque()  # (index, future)
+    count = 0
     for index, frame in enumerate(batches):
+        count = index + 1
         cached = load_frame(cache_dir, index)
         if cached is not None:
             pending.append((index, cached))
@@ -114,6 +127,9 @@ def encoded_frames(
             yield _resolve(pending.popleft(), cache_dir)
     while pending:
         yield _resolve(pending.popleft(), cache_dir)
+    if complete is not None:
+        with atomic_path(complete) as temporary:
+            temporary.write_text(str(count))
 
 
 class Trainer(Protocol):

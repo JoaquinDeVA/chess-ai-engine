@@ -8,13 +8,14 @@ its sidecar and the samplers read only what they need.
 import hashlib
 import json
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import chess
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from chess_lab.atomic import atomic_path
@@ -157,7 +158,8 @@ def _eligible(pair: tuple[pq.ParquetFile, pq.ParquetFile], selection: Selection)
     """Row indices of a shard in ``selection``.
 
     Only the ``split`` and ``quiet`` columns of the sidecar are read; with ``mate_keep < 1`` the
-    ``fen`` and ``mate`` columns of the shard are read too.
+    ``fen`` and ``mate`` columns of the shard are read too, and only the FENs of the mates of the
+    split become Python strings.
 
     :param pair: Raw shard and its sidecar.
     :param selection: Rows wanted.
@@ -165,10 +167,13 @@ def _eligible(pair: tuple[pq.ParquetFile, pq.ParquetFile], selection: Selection)
     """
     raw_file, side_file = pair
     frame = side_file.read(columns=["split", "quiet"]).to_pandas()
+    rows = np.flatnonzero(replace(selection, mate_keep=1.0).keep(frame))
     if selection.mate_keep < 1.0:
-        raw = raw_file.read(columns=["fen", "mate"]).to_pandas()
-        frame["fen"], frame["mate"] = raw["fen"], raw["mate"]
-    return np.flatnonzero(selection.keep(frame))
+        raw = raw_file.read(columns=["fen", "mate"])
+        mates = rows[~pc.is_null(raw["mate"], nan_is_null=True).to_numpy()[rows]]
+        kept = keep_mate_rows(raw["fen"].take(mates).to_pylist(), selection.mate_keep)
+        rows = np.setdiff1d(rows, mates[~kept], assume_unique=True)
+    return rows
 
 
 def count_rows(selection: Selection) -> int:

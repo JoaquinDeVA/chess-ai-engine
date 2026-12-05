@@ -48,8 +48,12 @@ def test_the_cache_gives_the_same_frames_and_a_second_run_does_not_encode(tmp_pa
     def never(*_):
         raise AssertionError("encoded a batch despite the cache")
 
+    def unread():
+        raise AssertionError("read the data despite the complete cache")
+        yield
+
     monkeypatch.setattr(epochs, "encode_frame", never)
-    again = _encoded(_batches(), cache_dir=tmp_path)
+    again = _encoded(unread(), cache_dir=tmp_path)
     assert all(_same(a, b) for a, b in zip(plain, again, strict=True))
 
 

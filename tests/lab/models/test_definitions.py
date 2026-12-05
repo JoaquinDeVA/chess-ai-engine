@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from chess_engine import _core
-from chess_lab.models.definitions import NeuralEvalModel, load_model
+from chess_lab.models.definitions import HeadModel, NeuralEvalModel, load_model, model_class
 from chess_lab.models.store import loader
 from chess_lab.models.target import Representation
 from tests.conftest import SmallModel, untrained_model
@@ -24,6 +24,19 @@ def test_the_width_and_the_buckets_set_the_shapes_and_come_back_from_the_file(
     assert model.count_parameters() == 773 * width + width + 2 * width * buckets + buckets
     loaded = NeuralEvalModel.load(model.save(tmp_path / "m.json"))
     assert [w.shape for w, _ in loaded.layers] == cls.layer_shapes()
+
+
+def test_a_head_gives_every_bucket_its_own_hidden_layer():
+    assert HeadModel.layer_shapes() == [(773, 128), (256, 8 * 16), (16, 8)]
+    model = untrained_model(HeadModel, Representation())
+    assert model.count_parameters() == 773 * 128 + 128 + 256 * 128 + 128 + 16 * 8 + 8
+
+
+def test_models_are_looked_up_by_name():
+    assert model_class(NAME) is NeuralEvalModel
+    assert model_class("net_pst_threats_w128_ob8h16_both") is HeadModel
+    with pytest.raises(KeyError, match="available"):
+        model_class("net_pst_w64_both")
 
 
 def test_the_file_is_the_one_the_core_reads(tmp_path):

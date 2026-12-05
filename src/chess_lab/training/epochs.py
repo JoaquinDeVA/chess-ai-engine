@@ -1,7 +1,7 @@
 """Shared training plumbing: encoding of the frames, their cache and the epoch loop.
 
 The networks are trained in :mod:`chess_lab.training.neural`; this module turns the frames
-into sparse features with their soft targets and runs the epochs with early stopping.
+into network inputs with their soft targets and runs the epochs with early stopping.
 """
 
 import functools
@@ -304,28 +304,24 @@ def _resolve(item: Tuple[int, Any], cache_dir: Optional[Path]) -> EncodedFrame:
 
 
 def encode_frame(rep: Representation, frame: pd.DataFrame) -> EncodedFrame:
-    """Sparse features of the rows of a frame, with their soft targets.
+    """Active inputs of the rows of a frame, with their soft targets.
 
     The features come from the core (``_core.encode_many``); ``tests/core/reference.py`` is its reference.
     Module-level so that featurization workers can run it.
 
     :param rep: Representation; it sets the targets.
     :param frame: Rows with ``fen, cp, mate, white_to_move``.
-    :return: ``(rows, cols, values, targets)``; ``rows`` is sorted and indexes ``targets``.
+    :return: ``(index, threats, targets)``: the padded input indices (uint16) and the threat
+        values (float32) of ``_core.encode_many``, and one float32 target per row.
     """
-    rows, cols, vals = _core.encode_many(frame["fen"].tolist())
+    index, threats = _core.encode_many(frame["fen"].tolist())
     y = target(
         np.asarray(frame["cp"], dtype=np.float64),
         np.asarray(frame["mate"], dtype=np.float64),
         np.asarray(frame["white_to_move"], dtype=bool),
         rep,
     )
-    return (
-        rows.astype(np.intp),
-        cols.astype(np.intp),
-        vals.astype(np.float64),
-        np.asarray(y, dtype=np.float64),
-    )
+    return index, threats, np.asarray(y, dtype=np.float32)
 
 
 @contextmanager

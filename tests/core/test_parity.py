@@ -61,7 +61,7 @@ def keras_logits(model: NeuralEvalModel, boards: list[chess.Board]) -> np.ndarra
         _training_keras(FitConfig.threads), [w.shape for w, _ in model.layers], width, 0.0
     )
     _assign(parts, model.layers)
-    index, value, _ = _padded(encode_frame(Representation(), frame(boards)), width)
+    index, value, _ = _padded(encode_frame(Representation(), frame(boards)))
     return np.asarray(network.predict([index, value], verbose=0)).reshape(-1)
 
 

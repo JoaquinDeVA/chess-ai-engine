@@ -21,13 +21,15 @@ def test_the_fen_file_has_over_a_thousand_positions():
 
 @pytest.mark.slow  # python-chess encodes each position at ~100 us
 def test_the_core_encodes_every_position_like_python():
-    rows, cols, values = _core.encode_many(FENS)
-    assert rows.tolist() == sorted(rows.tolist())
+    index, threats = _core.encode_many(FENS)
+    assert index.shape == (len(FENS), _core.MAX_ENTRIES)
+    assert threats.shape == (len(FENS), _core.THREAT_INPUTS)
     for row, fen in enumerate(FENS):
         indices, wanted = active(chess.Board(fen))
-        at = rows == row
-        assert cols[at].tolist() == indices, fen
-        assert np.allclose(values[at], wanted, rtol=1e-6, atol=0), fen
+        padding = [0] * (_core.MAX_ENTRIES - len(indices))
+        assert index[row].tolist() == [i + 1 for i in indices] + padding, fen
+        values = [1.0] * (len(indices) - _core.THREAT_INPUTS) + threats[row].tolist()
+        assert np.allclose(values, wanted, rtol=1e-6, atol=0), fen
 
 
 def test_an_illegal_fen_is_a_value_error():

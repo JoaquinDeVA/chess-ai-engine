@@ -3,7 +3,7 @@
 The first weight layer is the accumulator: the rows of the active features are summed, and the
 sum is clipped to ``[0, 1]``. The output is a linear layer over the accumulators of both sides,
 of which each position reads the unit of its piece count (one unit unless the model has output
-buckets).
+buckets); with a head, every bucket first has its own hidden layer, clipped to ``[0, 1]``.
 Keras (imported lazily by :func:`fit_stream`) trains the network and its weights are exported
 to NumPy arrays, which are what the saved model stores.
 """
@@ -197,13 +197,42 @@ def _accumulator_class(keras: Any) -> type:
     return SparseAccumulator
 
 
+def _heads_class(keras: Any) -> type:
+    """The layer of the bucket heads, defined once Keras is imported.
+
+    :param keras: The ``keras`` module.
+    :return: A Keras layer class.
+    """
+
+    class BucketHeads(keras.layers.Layer):
+        """One linear unit per bucket over that bucket's block of ``head`` hidden units."""
+
+        def __init__(self, head: int, buckets: int, **kwargs: Any):
+            super().__init__(**kwargs)
+            self.head, self.buckets = head, buckets
+
+        def build(self, _input_shape: Any) -> None:
+            self.kernel = self.add_weight(
+                name="kernel", shape=(self.head, self.buckets), initializer="he_normal"
+            )
+            self.bias = self.add_weight(name="bias", shape=(self.buckets,), initializer="zeros")
+
+        def call(self, hidden: Any) -> Any:
+            # Hidden unit ``b * head + k`` is unit ``k`` of bucket ``b``.
+            blocks = keras.ops.reshape(hidden, (-1, self.buckets, self.head))
+            return keras.ops.einsum("nbk,kb->nb", blocks, self.kernel) + self.bias
+
+    return BucketHeads
+
+
 def _keras_network(
     keras: Any, shapes: Sequence[Tuple[int, int]], width: int, l2: float
 ) -> Tuple[Any, List[Any]]:
-    """The training network: the accumulator and the output layer of ``shapes``.
+    """The training network: the accumulator and the output layers of ``shapes``.
 
     With several output units, each row keeps the one of its bucket: its pieces are the entries
-    below ``PIECE_INPUTS``, as the core counts them.
+    below ``PIECE_INPUTS``, as the core counts them. Three layers are a head per bucket: every
+    bucket's hidden units and output are computed, and the row keeps its bucket's.
 
     :param keras: The ``keras`` module.
     :param shapes: ``(fan_in, fan_out)`` of the weight layers, accumulator first (see
@@ -218,8 +247,13 @@ def _keras_network(
     index_in = keras.Input(shape=(width,), dtype="int32")
     value_in = keras.Input(shape=(width,), dtype="float32")
     buckets = shapes[-1][1]
-    output = keras.layers.Dense(buckets, kernel_initializer="he_normal", name="dense1")
+    output = keras.layers.Dense(shapes[1][1], kernel_initializer="he_normal", name="dense1")
+    parts = [accumulator, output]
     logits = output(accumulator([index_in, value_in]))
+    if len(shapes) == 3:
+        heads = _heads_class(keras)(head=shapes[2][0], buckets=buckets, name="heads")
+        parts.append(heads)
+        logits = heads(keras.ops.clip(logits, 0.0, 1.0))
     if buckets > 1:
         ops = keras.ops
         piece = ops.logical_and(index_in > 0, index_in - 1 < PIECE_INPUTS)
@@ -227,7 +261,7 @@ def _keras_network(
         bucket = ops.minimum((pieces - 1) * buckets // _core.MAX_OUTPUT_BUCKETS, buckets - 1)
         logits = ops.take_along_axis(logits, ops.expand_dims(bucket, -1), axis=1)
     model = keras.Model([index_in, value_in], logits)
-    return model, [accumulator, output]
+    return model, parts
 
 
 def _assign(parts: Sequence[Any], layers: Sequence[Layer]) -> None:

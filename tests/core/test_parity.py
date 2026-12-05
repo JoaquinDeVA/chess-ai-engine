@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from chess_engine import _core
-from chess_lab.models.definitions import NeuralEvalModel
+from chess_lab.models.definitions import HeadModel, NeuralEvalModel
 from chess_lab.models.target import Representation
 from tests.conftest import SmallModel, mover_score, random_net, random_positions
 from tests.core.reference import INPUTS, PIECE_INPUTS, active
@@ -33,8 +33,19 @@ def dense_logit(model: NeuralEvalModel, board: chess.Board) -> float:
         if index < PIECE_INPUTS:
             rival[(index + PIECE_INPUTS // 2) % PIECE_INPUTS] += value
     h = np.concatenate([h, np.clip(rival @ w0 + b0, 0.0, 1.0)])
+    return output_logit(model, h, board)
+
+
+def output_logit(model: NeuralEvalModel, h: np.ndarray, board: chess.Board) -> float:
+    """The output of ``board`` over both accumulators ``h``: linear, or its bucket's head."""
+    bucket = reference_bucket(model, board)
     w1, b1 = model.layers[1]
-    return float((h @ w1 + b1)[reference_bucket(model, board)])
+    if len(model.layers) == 2:
+        return float((h @ w1 + b1)[bucket])
+    (w2, b2), head = model.layers[2], model.layers[2][0].shape[0]
+    columns = slice(bucket * head, (bucket + 1) * head)
+    hidden = np.clip(h @ w1[:, columns] + b1[columns], 0.0, 1.0)
+    return float(hidden @ w2[:, bucket] + b2[bucket])
 
 
 #: One output, and the size of the model that plays (eight buckets).
@@ -65,7 +76,7 @@ def keras_logits(model: NeuralEvalModel, boards: list[chess.Board]) -> np.ndarra
     return np.asarray(network.predict([index, value], verbose=0)).reshape(-1)
 
 
-@pytest.mark.parametrize("model_class", BOTH_MODELS)
+@pytest.mark.parametrize("model_class", [*BOTH_MODELS, HeadModel])
 def test_the_training_graph_computes_what_the_core_does(model_class):
     model = random_net(seed=5, model_class=model_class)
     boards = random_positions(40, seed=9)
@@ -84,6 +95,14 @@ def one_board_per_bucket() -> list[chess.Board]:
             board.remove_piece_at(square)
         boards.append(board)
     return boards
+
+
+def test_the_training_graph_computes_the_head_of_every_bucket():
+    model = random_net(seed=4, model_class=HeadModel)
+    boards = one_board_per_bucket()
+    assert [reference_bucket(model, b) for b in boards] == list(range(8))
+    for board, logit in zip(boards, keras_logits(model, boards), strict=True):
+        assert logit == pytest.approx(dense_logit(model, board), abs=1e-4)
 
 
 def test_every_output_bucket_is_read_alike_by_the_core_and_the_training_graph():

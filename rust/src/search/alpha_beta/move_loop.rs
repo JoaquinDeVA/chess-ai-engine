@@ -5,6 +5,7 @@ use shakmaty::{Move, MoveList};
 use super::move_list::NodeMoves;
 use super::{NodeContext, NodeResult, Search, Window};
 use crate::board::{is_noisy, move_id};
+use crate::search::params;
 use crate::search::scores::INFINITE;
 
 impl Search<'_> {
@@ -39,8 +40,8 @@ impl Search<'_> {
             let ordinary = quiet && !killers.contains(&id);
             // Reducible: a quiet move, not a killer, in a node that is not in check. `Some` carries
             // whether the history says the move has cut before.
-            let late =
-                (!context.in_check && ordinary).then(|| self.memory.history.score(mover, &m) > 0);
+            let late = (!context.in_check && ordinary)
+                .then(|| self.memory.history.score(mover, &m) > params::lmr_history_threshold());
             if index > 0 && ordinary {
                 if let Some(value) = futility_value {
                     if self.is_futile(&m, value, depth_remaining, window.alpha) {

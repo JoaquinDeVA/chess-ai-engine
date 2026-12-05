@@ -6,11 +6,10 @@ use std::sync::Arc;
 use shakmaty::{Color, Move};
 
 use crate::board::move_id;
+use crate::search::params;
 
 /// Origin and target squares: 64 by 64.
 const SQUARE_PAIRS: usize = 64 * 64;
-/// Bound of the history scores: a bonus pushes a score less the closer it is to it.
-const HISTORY_BOUND: i32 = 1 << 14;
 /// Value above which the continuation history scores are halved.
 const CONTINUATION_HALVING_AT: i32 = 1 << 24;
 
@@ -78,12 +77,15 @@ impl History {
         self.add(color, m, -depth * depth);
     }
 
-    /// Move the score towards the bonus, the more slowly the closer it is to `HISTORY_BOUND`
-    /// (history gravity): the scores stay inside `±HISTORY_BOUND` with no halving of the table.
+    /// Move the score towards the bonus, the more slowly the closer it is to `history_bound`
+    /// (history gravity): the scores stay inside `±history_bound` with no halving of the table.
     fn add(&self, color: Color, m: &Move, amount: i32) {
         let score = &self.scores[History::slot(color, m)];
         let old = score.load(Relaxed);
-        score.store(old + amount - old * amount.abs() / HISTORY_BOUND, Relaxed);
+        score.store(
+            old + amount - old * amount.abs() / params::history_bound(),
+            Relaxed,
+        );
     }
 }
 

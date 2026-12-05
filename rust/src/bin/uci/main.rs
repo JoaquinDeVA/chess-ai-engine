@@ -21,6 +21,7 @@ mod search_job;
 /// ```text
 /// uci bench [repetitions] [model.json]
 /// uci ttd <depth> <positions> [limit_s] [model.json]
+/// uci spsa    (only with the `tune` feature)
 /// uci
 /// ```
 ///
@@ -30,7 +31,21 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("ttd") => run_time_to_depth(),
         Some("bench") => run_bench(),
+        #[cfg(feature = "tune")]
+        Some("spsa") => print_spsa(),
         _ => UciEngine::new(Arc::new(embedded_model())).run(),
+    }
+}
+
+/// The parameters of a `tune` build, one per line, in the format of an SPSA tuner:
+/// `name, int, value, min, max, c_end, r_end`.
+#[cfg(feature = "tune")]
+fn print_spsa() {
+    for p in _core::search::PARAMS {
+        println!(
+            "{}, int, {}, {}, {}, {}, 0.002",
+            p.name, p.default, p.min, p.max, p.step
+        );
     }
 }
 

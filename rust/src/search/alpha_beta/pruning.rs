@@ -5,19 +5,7 @@ use shakmaty::{Chess, Color, Move, Position};
 use super::reductions::null_move_reduction;
 use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
 use crate::board::gives_check;
-
-/// The null move is tried from this depth on.
-const NULL_MOVE_FROM_DEPTH: i32 = 3;
-
-/// Reverse futility pruning works up to this depth, and prunes when the static value is beyond the
-/// bound by `RFP_MARGIN_PER_PLY` per ply left (80 centipawns; 60 lost its SPRT).
-const RFP_UP_TO_DEPTH: i32 = 6;
-const RFP_MARGIN_PER_PLY: i32 = 80;
-
-/// Futility pruning works up to this depth, with a margin of `FUTILITY_MARGIN_PER_PLY` per ply left
-/// (90 centipawns; it was 120).
-const SHALLOW_UP_TO_DEPTH: i32 = 3;
-const FUTILITY_MARGIN_PER_PLY: i32 = 90;
+use crate::search::params;
 
 impl Search<'_> {
     /// Reverse futility: a static value far beyond the bound, in a window of no width and not in
@@ -30,13 +18,13 @@ impl Search<'_> {
         static_cache: &mut Option<i32>,
     ) -> Option<i32> {
         if context.ply > 0
-            && depth_remaining <= RFP_UP_TO_DEPTH
+            && depth_remaining <= params::rfp_up_to_depth()
             && !context.in_check
             && window.is_null()
             && window.is_eval()
         {
             let value = self.cached_static_value(static_cache);
-            let margin = RFP_MARGIN_PER_PLY * depth_remaining;
+            let margin = params::rfp_margin_per_ply() * depth_remaining;
             if value - window.beta >= margin {
                 return Some(value);
             }
@@ -58,7 +46,7 @@ impl Search<'_> {
     ) -> Option<NodeResult> {
         if !(allow_null
             && context.ply > 0
-            && depth_remaining >= NULL_MOVE_FROM_DEPTH
+            && depth_remaining >= params::null_move_from_depth()
             && !context.in_check
             && has_pieces(self.state.pos(), context.mover))
         {
@@ -99,8 +87,9 @@ impl Search<'_> {
         window: Window,
         static_cache: &mut Option<i32>,
     ) -> Option<i32> {
-        let shallow =
-            !context.in_check && depth_remaining <= SHALLOW_UP_TO_DEPTH && window.is_eval();
+        let shallow = !context.in_check
+            && depth_remaining <= params::shallow_up_to_depth()
+            && window.is_eval();
         shallow.then(|| self.cached_static_value(static_cache))
     }
 
@@ -113,7 +102,7 @@ impl Search<'_> {
         depth_remaining: i32,
         alpha: i32,
     ) -> bool {
-        let margin = FUTILITY_MARGIN_PER_PLY * depth_remaining;
+        let margin = params::futility_margin_per_ply() * depth_remaining;
         if alpha - static_value < margin {
             return false;
         }

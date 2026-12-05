@@ -109,6 +109,13 @@ impl UciEngine {
         println!("option name Book type string default");
         println!("option name Tablebase type string default");
         println!("option name Model type string default {MODEL_NAME}");
+        #[cfg(feature = "tune")]
+        for p in _core::search::PARAMS {
+            println!(
+                "option name {} type spin default {} min {} max {}",
+                p.name, p.default, p.min, p.max
+            );
+        }
         println!("uciok");
     }
 
@@ -170,6 +177,9 @@ impl UciEngine {
                     path => Some(EndgameTablebase::open(Path::new(path))?),
                 };
             }
+            #[cfg(feature = "tune")]
+            other => _core::search::set_param(other, value)?,
+            #[cfg(not(feature = "tune"))]
             other => return Err(format!("unknown option {other:?}")),
         }
         Ok(name == "Hash" || name == "Threads")

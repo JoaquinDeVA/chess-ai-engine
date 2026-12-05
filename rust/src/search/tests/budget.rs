@@ -93,3 +93,16 @@ fn an_iteration_that_would_end_far_past_the_soft_limit_is_not_started() {
     assert!(stats.iterations.iter().all(|it| !it.truncated));
     assert!(best.is_some());
 }
+
+#[test]
+fn the_node_limit_covers_all_the_iterations_of_a_move() {
+    let options = Options {
+        node_limit: Some(3000),
+        ..Options::default()
+    };
+    let (best, stats) = run(START, &options, 12, 1e9, 1e12, 0.0);
+    assert!(best.is_some());
+    assert!(stats.completed_depth >= 1);
+    // The cut is seen when a node is entered: the nodes already open add a few.
+    assert!(stats.nodes_visited < 3100, "{stats:?}");
+}

@@ -10,7 +10,6 @@ use _core::board::{legal_moves, uci_string};
 use _core::eval::Net;
 use _core::search::{self, Control, Memory, Options, TimeLimits, MATE, MATE_BOUND};
 
-use crate::clock::TimeBudget;
 use crate::limits::SearchLimits;
 use crate::position::UciPosition;
 
@@ -44,8 +43,8 @@ pub struct RunningSearch {
     ponder: bool,
     /// Whether some limit ends the search once it is not pondering.
     bounded: bool,
-    /// What the `ponderhit` gives the search.
-    budget: TimeBudget,
+    /// What the `ponderhit` gives the search: soft and hard limit, in seconds.
+    budget: (f64, f64),
 }
 
 impl RunningSearch {
@@ -57,10 +56,11 @@ impl RunningSearch {
         threads: usize,
         root_moves: Option<Vec<u32>>,
     ) -> Self {
-        let (ponder, bounded, budget) = (limits.ponder, limits.bounded(), limits.budget);
+        let (ponder, bounded) = (limits.ponder, limits.bounded());
+        let budget = (limits.time.soft(), limits.time.hard());
         let time = match ponder {
             true => TimeLimits::new(f64::INFINITY, f64::INFINITY),
-            false => TimeLimits::new(budget.soft_limit, budget.hard_limit),
+            false => TimeLimits::new(budget.0, budget.1),
         };
         let signals = Arc::new(Signals {
             stop: AtomicBool::new(false),
@@ -94,8 +94,8 @@ impl RunningSearch {
         if self.ponder && !self.signals.ponder_hit.swap(true, Relaxed) {
             self.signals.limits.start_budget(
                 self.signals.origin.elapsed().as_secs_f64(),
-                self.budget.soft_limit,
-                self.budget.hard_limit,
+                self.budget.0,
+                self.budget.1,
             );
         }
     }

@@ -8,7 +8,6 @@ use bench::{bench, time_to_depth};
 use engine::{load_embedded_model, UciEngine};
 
 mod bench;
-mod clock;
 mod engine;
 mod limits;
 mod position;

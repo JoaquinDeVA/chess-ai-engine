@@ -1,6 +1,4 @@
-use _core::search::MAX_DEPTH;
-
-use crate::clock::{allocate_time, TimeBudget};
+use _core::search::{TimeLimits, MAX_DEPTH};
 
 /// Limits requested by one UCI `go` command.
 pub struct SearchLimits {
@@ -8,15 +6,14 @@ pub struct SearchLimits {
     pub node_limit: Option<u64>,
     /// Whether the search ponders: it has no time limits until `ponderhit` gives it the budget.
     pub ponder: bool,
-    pub budget: TimeBudget,
+    /// The time of the move; a pondering search gets it on `ponderhit`.
+    pub time: TimeLimits,
 }
 
 impl SearchLimits {
     /// Whether some limit ends the search: `go infinite` or a bare `go` have none.
     pub fn bounded(&self) -> bool {
-        self.max_depth < MAX_DEPTH
-            || self.node_limit.is_some()
-            || self.budget.hard_limit.is_finite()
+        self.max_depth < MAX_DEPTH || self.node_limit.is_some() || self.time.hard().is_finite()
     }
 }
 
@@ -55,22 +52,18 @@ pub fn parse_go(args: &[&str], white_to_move: bool, move_number: u32) -> SearchL
     } else {
         (black_time, black_increment)
     };
-    let budget = match (move_time, time_left) {
-        (Some(seconds), _) => TimeBudget {
-            soft_limit: seconds,
-            hard_limit: seconds,
-        },
-        (None, Some(seconds)) => allocate_time(seconds, increment, moves_to_go, move_number),
-        (None, None) => TimeBudget {
-            soft_limit: f64::INFINITY,
-            hard_limit: f64::INFINITY,
-        },
+    let time = match (move_time, time_left) {
+        (Some(seconds), _) => TimeLimits::new(seconds, seconds),
+        (None, Some(seconds)) => {
+            TimeLimits::for_clock(seconds, increment, moves_to_go, move_number)
+        }
+        (None, None) => TimeLimits::new(f64::INFINITY, f64::INFINITY),
     };
     SearchLimits {
         max_depth: depth.unwrap_or(MAX_DEPTH).max(1),
         node_limit: nodes,
         ponder,
-        budget,
+        time,
     }
 }
 
@@ -89,10 +82,10 @@ mod tests {
             false,
             60,
         );
-        assert!(close(black.budget.soft_limit, 1.48) && close(black.budget.hard_limit, 11.1));
+        assert!(close(black.time.soft(), 1.48) && close(black.time.hard(), 11.1));
 
         let fixed = parse_go(&["movetime", "500", "wtime", "60000"], true, 1);
-        assert!(close(fixed.budget.soft_limit, 0.5) && close(fixed.budget.hard_limit, 0.5));
+        assert!(close(fixed.time.soft(), 0.5) && close(fixed.time.hard(), 0.5));
     }
 
     #[test]
@@ -105,6 +98,6 @@ mod tests {
             1,
         );
         assert!(limits.ponder);
-        assert!(close(limits.budget.soft_limit, 0.5));
+        assert!(close(limits.time.soft(), 0.5));
     }
 }

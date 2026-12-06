@@ -59,25 +59,38 @@ pub(super) fn state(fen: &str) -> GameState {
 /// `tick` seconds.
 pub(super) fn run(
     fen: &str,
-    options: &Options,
     max_depth: usize,
     soft_limit: f64,
     hard_limit: f64,
     tick: f64,
+) -> (Option<String>, Stats) {
+    run_with(fen, soft_limit, hard_limit, tick, |control| {
+        control.max_depth = max_depth
+    })
+}
+
+/// `run` with the limits of the search set by `limits`.
+pub(super) fn run_with(
+    fen: &str,
+    soft_limit: f64,
+    hard_limit: f64,
+    tick: f64,
+    limits: impl FnOnce(&mut Control),
 ) -> (Option<String>, Stats) {
     let clock = FakeClock::default();
     let now = || {
         clock.advance(tick);
         clock.now()
     };
-    let limits = TimeLimits::new(soft_limit, hard_limit);
+    let time = TimeLimits::new(soft_limit, hard_limit);
+    let mut control = Control::new(&time, &now);
+    limits(&mut control);
     let (best, stats) = iterative_deepening(
         &mut state(fen),
         &material(),
         &mut Memory::default(),
-        options,
-        max_depth,
-        &Control::new(&limits, &now),
+        &Options::default(),
+        &control,
     );
     (best.as_ref().map(uci_string), stats)
 }

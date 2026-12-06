@@ -27,6 +27,7 @@ struct Signals {
 struct SearchJob {
     position: UciPosition,
     limits: SearchLimits,
+    threads: usize,
     root_moves: Option<Vec<u32>>,
     signals: Arc<Signals>,
 }
@@ -53,6 +54,7 @@ impl RunningSearch {
         net: Arc<Net>,
         position: UciPosition,
         limits: SearchLimits,
+        threads: usize,
         root_moves: Option<Vec<u32>>,
     ) -> Self {
         let (ponder, bounded, budget) = (limits.ponder, limits.bounded(), limits.budget);
@@ -69,6 +71,7 @@ impl RunningSearch {
         let job = SearchJob {
             position,
             limits,
+            threads,
             root_moves,
             signals: signals.clone(),
         };
@@ -140,21 +143,18 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
     let mut state = job.position.state()?.clone();
     let signals = &job.signals;
     let options = Options {
-        node_limit: job.limits.node_limit,
         root_moves: job.root_moves,
         ..Options::default()
     };
     let clock = || signals.origin.elapsed().as_secs_f64();
-    let mut control = Control::new(&signals.limits, &clock);
-    control.stop = Some(&signals.stop);
-    let (best, stats) = search::iterative_deepening(
-        &mut state,
-        net,
-        memory,
-        &options,
-        job.limits.max_depth,
-        &control,
-    );
+    let control = Control {
+        stop: Some(&signals.stop),
+        max_depth: job.limits.max_depth,
+        node_limit: job.limits.node_limit,
+        threads: job.threads,
+        ..Control::new(&signals.limits, &clock)
+    };
+    let (best, stats) = search::iterative_deepening(&mut state, net, memory, &options, &control);
     println!(
         "info depth {}{} nodes {} time {}",
         stats.completed_depth,
@@ -187,10 +187,11 @@ mod tests {
 
     fn start(go: &[&str]) -> RunningSearch {
         RunningSearch::start(
-            Memory::new(1, 1),
+            Memory::new(1),
             Arc::new(load_embedded_model().unwrap()),
             position::parse(START_FEN.into(), &[], None),
             parse_go(go, true, 1),
+            1,
             None,
         )
     }

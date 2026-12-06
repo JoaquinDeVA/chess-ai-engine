@@ -57,7 +57,7 @@ impl UciEngine {
             in_book: false,
             tablebase: None,
         };
-        let memory = Some(Memory::new(settings.threads, settings.hash_mb));
+        let memory = Some(Memory::new(settings.hash_mb));
         Self {
             settings,
             memory,
@@ -131,7 +131,7 @@ impl UciEngine {
         self.finish_search();
         match self.apply_option(args) {
             Ok(true) => {
-                self.memory = Some(Memory::new(self.settings.threads, self.settings.hash_mb));
+                self.memory = Some(Memory::new(self.settings.hash_mb));
             }
             Ok(false) => {}
             Err(error) => println!("info string {error}"),
@@ -236,6 +236,7 @@ impl UciEngine {
             self.settings.net.clone(),
             self.position.clone(),
             limits,
+            self.settings.threads,
             root_moves,
         ));
     }

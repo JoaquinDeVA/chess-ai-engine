@@ -20,7 +20,6 @@ pub(super) fn deepen(
     net: &Net,
     memory: &mut Memory,
     options: &Options,
-    max_depth: usize,
     control: &Control,
     main_depth: Option<&AtomicUsize>,
 ) -> (Option<Move>, Stats) {
@@ -33,22 +32,23 @@ pub(super) fn deepen(
     let mut stable_iterations = 0usize;
     let mut last_value: Option<i32> = None;
 
-    for depth in 1..=max_depth {
+    for depth in 1..=control.max_depth {
         if let Some(main_depth) = main_depth {
             main_depth.store(depth, Relaxed);
         }
         let iteration_start = clock();
         // The node limit is for the whole move: each iteration gets what is left of it.
-        let remaining = options.node_limit.map(|limit| Options {
-            node_limit: Some(limit.saturating_sub(total_nodes)),
-            ..options.clone()
-        });
-        if depth > 1 && remaining.as_ref().is_some_and(|o| o.node_limit == Some(0)) {
+        let remaining = Control {
+            node_limit: control
+                .node_limit
+                .map(|limit| limit.saturating_sub(total_nodes)),
+            ..*control
+        };
+        if depth > 1 && remaining.node_limit == Some(0) {
             stop_reason = StopReason::Budget;
             break;
         }
-        let options_now = remaining.as_ref().unwrap_or(options);
-        let result = alpha_beta(state, net, memory, options_now, depth as i32, control);
+        let result = alpha_beta(state, net, memory, options, depth as i32, &remaining);
         let seconds = clock() - iteration_start;
         iterations.push(IterationInfo {
             depth,
@@ -72,7 +72,7 @@ pub(super) fn deepen(
         last_value = Some(result.value);
         best_move = result.best;
         completed_depth = depth;
-        if depth >= options.min_depth
+        if depth >= control.min_depth
             && budget_spent(
                 control,
                 depth,

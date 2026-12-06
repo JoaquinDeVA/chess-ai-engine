@@ -28,13 +28,12 @@ impl Search<'_> {
     ) -> TableProbe {
         // A value searched `depth_remaining` plies deep can depend on the fifty-move clock only if
         // the clock can reach 100 inside that search; then the entry gives its move and nothing
-        // else. A position with a repetition behind it is a possible draw: the table is not asked.
+        // else. The same under a repetition in the history: the value of an entry was found with
+        // another history, where the draw by repetition may not have existed, so it gives its
+        // move to order the node but does not cut it.
         let fifty_move_safe = self.state.pos().halfmoves() as i32 + depth_remaining < 100;
-        let entry = if self.state.has_repeated() {
-            None
-        } else {
-            self.memory.table.probe(&key)
-        };
+        let value_usable = fifty_move_safe && !self.state.has_repeated();
+        let entry = self.memory.table.probe(&key);
         let table_move = entry.and_then(|e| e.best);
         self.memory.diagnostics.table_probe();
         let mut cut = None;
@@ -42,7 +41,7 @@ impl Search<'_> {
             self.memory.diagnostics.table_hit();
             // A restricted root is never cut by the table: its move may be one the list excludes.
             let restricted_root = self.is_restricted_root(ply);
-            if fifty_move_safe && entry.depth >= depth_remaining && !restricted_root {
+            if value_usable && entry.depth >= depth_remaining && !restricted_root {
                 let value = at_ply(entry.value, ply);
                 match entry.flag {
                     Bound::Exact => {

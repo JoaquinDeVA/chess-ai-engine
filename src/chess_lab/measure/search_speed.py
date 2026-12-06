@@ -28,15 +28,14 @@ def seconds_to_depth(threads: int, fens: list[str], depth: int, hash_mb: int) ->
     :param hash_mb: Value of the ``Hash`` option.
     :return: Mean wall-clock seconds per position.
     """
-    engine = UciEngine(threads, hash_mb=hash_mb)
     times = []
-    for fen in fens:
-        engine.new_game()
-        board = chess.Board(fen)
-        start = time.perf_counter()
-        engine.bestmove(board, f"depth {depth}")
-        times.append(time.perf_counter() - start)
-    engine.close()
+    with UciEngine(threads, hash_mb=hash_mb) as engine:
+        for fen in fens:
+            engine.new_game()
+            board = chess.Board(fen)
+            start = time.perf_counter()
+            engine.bestmove(board, f"depth {depth}")
+            times.append(time.perf_counter() - start)
     return statistics.fmean(times)
 
 

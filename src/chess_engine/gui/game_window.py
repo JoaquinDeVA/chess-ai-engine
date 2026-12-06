@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from chess_engine.gui.board_widget import BoardPanel, BoardWidget, PlayerBar
 from chess_engine.gui.game_model import Clock, GameModel, ai_accepts_draw
 from chess_engine.gui.settings import MatchSetup
-from chess_engine.uci import UciBot
+from chess_engine.uci import Bot, EngineError, UciBot
 
 #: Pause between moves when two AIs play, by the name shown in the speed menu.
 SPEEDS = {"Fast": 0.0, "Normal": 0.8, "Slow": 2.0}
@@ -30,12 +30,12 @@ SPEEDS = {"Fast": 0.0, "Normal": 0.8, "Slow": 2.0}
 class MoveThread(QThread):
     """Asks a bot for a move without freezing the window."""
 
-    found = Signal(int, object)  # token, chess.Move or None
+    found = Signal(int, object, str)  # token, chess.Move or None, the error text (empty if none)
 
     def __init__(
         self,
         token: int,
-        bot: UciBot,
+        bot: Bot,
         board: chess.Board,
         clocks: Optional[Dict[chess.Color, float]],
         increment: float,
@@ -53,12 +53,13 @@ class MoveThread(QThread):
         self.clocks, self.increment = clocks, increment
 
     def run(self) -> None:
-        """Search and report; an error is reported as no move."""
+        """Search and report; an engine failure is reported with its text and no move."""
         try:
             move = self.bot.get_move(self.board, self.clocks, self.increment)
-        except Exception:  # the page shows a message; the thread must not die silently
-            move = None
-        self.found.emit(self.token, move)
+        except (EngineError, OSError, ValueError) as error:
+            self.found.emit(self.token, None, str(error))
+            return
+        self.found.emit(self.token, move, "")
 
 
 class GamePage(QWidget):
@@ -71,7 +72,12 @@ class GamePage(QWidget):
     new_game = Signal()
     rematch = Signal()
 
-    def __init__(self, setup: MatchSetup, bots=None, parent=None):
+    def __init__(
+        self,
+        setup: MatchSetup,
+        bots: Optional[Dict[chess.Color, Bot]] = None,
+        parent: Optional[QWidget] = None,
+    ):
         """Build the page and start the game.
 
         :param setup: Players, clock and starting position.
@@ -315,14 +321,16 @@ class GamePage(QWidget):
         self._thread.start()
         self._update_controls()
 
-    def _bot_moved(self, token: int, move: Optional[chess.Move]) -> None:
+    def _bot_moved(self, token: int, move: Optional[chess.Move], error: str) -> None:
         thread, self._thread = self._thread, None
         if thread is not None:
             thread.wait()
         if token != self._token or self._ended:
             return
         if move is None or move not in self.model.board.legal_moves:
-            QMessageBox.warning(self, "Engine error", "The engine did not return a legal move.")
+            QMessageBox.warning(
+                self, "Engine error", error or "The engine did not return a legal move."
+            )
             self._finish_with(lambda: self.model.resign(self.model.turn))
             return
         if self.model.outcome() is not None:  # flagged while thinking

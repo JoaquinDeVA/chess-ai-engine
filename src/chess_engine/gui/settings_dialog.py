@@ -14,8 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from chess_engine.gui.settings import MAX_SETTABLE_DEPTH, AISettings
-from chess_engine.uci import NO_CLOCK_MOVE_TIME
+from chess_engine.gui.settings import MAX_SETTABLE_DEPTH, NO_CLOCK_MOVE_TIME, AISettings
 
 
 class AISettingsDialog(QDialog):

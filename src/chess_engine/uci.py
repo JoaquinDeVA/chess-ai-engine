@@ -1,11 +1,13 @@
 """Client of the UCI engine (``rust/target/release/uci``): the AI players of the game page."""
 
 import subprocess
+import threading
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Protocol
 
 import chess
 
+from chess_engine.gui.settings import NO_CLOCK_MOVE_TIME, AISettings
 from chess_engine.paths import ROOT
 
 #: The engine binary, built with ``cargo build --release --bin uci`` in ``rust/``.
@@ -13,8 +15,12 @@ ENGINE = ROOT / "rust" / "target" / "release" / "uci"
 #: The opening book and the endgame tablebases shipped with the project.
 BOOK = ROOT / "data" / "knowledge" / "opening_book" / "opening_book.json"
 TABLEBASE = ROOT / "data" / "knowledge" / "endgame_tablebase"
-#: Seconds per move when there is no clock and no fixed time.
-NO_CLOCK_MOVE_TIME = 3.0
+#: Seconds the engine gets to exit by itself before it is killed.
+CLOSE_TIMEOUT = 5.0
+
+
+class EngineError(RuntimeError):
+    """The engine process stopped or answered something that is not UCI."""
 
 
 def _ms(seconds: float) -> int:
@@ -41,6 +47,7 @@ class UciEngine:
             raise FileNotFoundError(
                 f"{ENGINE} is missing: build it with `cargo build --release --bin uci` in rust/"
             )
+        self._write_lock = threading.Lock()
         self._process = subprocess.Popen(
             [str(ENGINE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
         )
@@ -74,27 +81,65 @@ class UciEngine:
             command += " moves " + " ".join(move.uci() for move in board.move_stack)
         self._send(command)
         self._send(f"go {limits}")
-        uci = self._wait_for("bestmove").split()[1]
-        return None if uci == "0000" else chess.Move.from_uci(uci)
+        answer = self._wait_for("bestmove").split()
+        if len(answer) < 2:
+            raise EngineError("the engine answered bestmove without a move")
+        return None if answer[1] == "0000" else chess.Move.from_uci(answer[1])
 
     def stop(self) -> None:
         """Cut the search in progress, from another thread than the one waiting for its move."""
         self._send("stop")
 
     def close(self) -> None:
-        """Let the engine exit: closing its input makes it finish and quit."""
+        """Let the engine exit: closing its input makes it finish and quit (killed if it hangs)."""
         self._process.stdin.close()
-        self._process.wait()
+        try:
+            self._process.wait(CLOSE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
+
+    def __enter__(self) -> "UciEngine":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
 
     def _send(self, line: str) -> None:
-        self._process.stdin.write(line + "\n")
-        self._process.stdin.flush()
+        # ``stop`` comes from the thread of the window while another one is writing its search.
+        with self._write_lock:
+            try:
+                self._process.stdin.write(line + "\n")
+                self._process.stdin.flush()
+            except (BrokenPipeError, ValueError) as error:
+                raise EngineError("the engine is not running") from error
 
     def _wait_for(self, word: str) -> str:
         for line in self._process.stdout:
             if line.startswith(word):
                 return line
-        raise RuntimeError(f"the engine stopped before answering {word!r}")
+        raise EngineError(f"the engine stopped before answering {word!r}")
+
+
+class Bot(Protocol):
+    """What the game page asks of an AI player: :class:`UciBot`, or a stand-in in the tests."""
+
+    def on_game_start(self) -> None:
+        """Start a game."""
+
+    def get_move(
+        self,
+        board: chess.Board,
+        clocks: Optional[Dict[chess.Color, float]],
+        increment: float,
+    ) -> Optional[chess.Move]:
+        """The move for the position, or None if there is none."""
+
+    def stop(self) -> None:
+        """Cut the search in progress."""
+
+    def close(self) -> None:
+        """Release the player."""
 
 
 class UciBot:
@@ -103,7 +148,7 @@ class UciBot:
     :param settings: How the AI thinks (an :class:`~chess_engine.gui.settings.AISettings`).
     """
 
-    def __init__(self, settings):
+    def __init__(self, settings: AISettings):
         self.settings = settings
         self.engine = UciEngine(
             settings.threads,

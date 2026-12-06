@@ -69,9 +69,10 @@ impl OpeningBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::START_FEN;
     use crate::board::{position_from_fen, uci_string};
 
-    const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const START: &str = START_FEN;
 
     #[test]
     fn the_key_ignores_the_move_counters() {

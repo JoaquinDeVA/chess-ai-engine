@@ -45,6 +45,7 @@ const VOTE_MARGIN: i32 = 7;
 
 #[cfg(test)]
 mod tests {
+    use crate::board::START_FEN;
     use std::sync::Mutex;
 
     use shakmaty::Position;
@@ -53,8 +54,7 @@ mod tests {
     use crate::board::position_from_fen;
 
     fn two_moves() -> (Move, Move) {
-        let start =
-            position_from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
+        let start = position_from_fen(START_FEN).unwrap();
         let moves = start.legal_moves();
         (moves[0], moves[1])
     }

@@ -1,5 +1,6 @@
 //! What the tests share: a material-only network, a fake clock and ways to run a search.
 
+use crate::board::START_FEN;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::board::{position_from_fen, uci_string, GameState, MoveId};
@@ -122,7 +123,7 @@ pub(super) fn quiescent(fen: &str, depth: i32) -> SearchResult {
     search(fen, depth, 4)
 }
 
-pub(super) const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+pub(super) const START: &str = START_FEN;
 pub(super) const MATE_IN_ONE: &str = "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1";
 pub(super) const MATE_IN_TWO: &str = "7k/8/5K2/8/8/8/8/6R1 w - - 0 1";
 pub(super) const HANGING_QUEEN: &str = "4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1";

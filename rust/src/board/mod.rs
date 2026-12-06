@@ -19,6 +19,9 @@ mod tactics;
 
 pub use tactics::{gives_check, is_noisy, least_valuable_attacker, piece_value};
 
+/// The FEN of the starting position.
+pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
 /// Key of a position in the transposition table: its Zobrist hash (placement, side to move,
 /// castling rights, legal en passant square). The move counters are not part of it, so the same
 /// position reached by two move orders shares its entry; the search guards the fifty-move clock.
@@ -444,7 +447,7 @@ mod tests {
             "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
             "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
             "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            START_FEN,
         ];
         let mut checked = 0;
         // Every move of every position met: castlings, en passant captures and promotions seen.
@@ -559,7 +562,7 @@ mod tests {
             .split(' ')
             .map(String::from)
             .collect();
-        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let start = START_FEN;
         let after_seven = GameState::from_moves(start, &shuffle[..7]).unwrap();
         // f6g8 would reach the start a third time, but until it is played the game goes on
         assert_eq!(outcome_of(&after_seven), None);
@@ -571,7 +574,7 @@ mod tests {
 
     #[test]
     fn a_null_move_extends_the_history_like_a_reversible_move() {
-        let mut s = state("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        let mut s = state(START_FEN);
         let before = s.key();
         s.apply_null();
         assert_eq!(s.turn(), Color::Black);
@@ -598,7 +601,7 @@ mod tests {
 
     #[test]
     fn apply_and_undo_restore_the_history() {
-        let mut s = state("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        let mut s = state(START_FEN);
         let before = s.key();
         let m = parse_move(s.pos(), "g1f3").unwrap();
         s.apply(m);

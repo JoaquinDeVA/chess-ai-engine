@@ -116,6 +116,7 @@ fn has_pieces(pos: &Chess, color: Color) -> bool {
 mod tests {
     use super::*;
     use crate::board::position_from_fen;
+    use crate::board::START_FEN;
 
     #[test]
     fn the_null_move_is_not_tried_with_only_pawns_and_the_king() {
@@ -123,8 +124,7 @@ mod tests {
         let lasker = position_from_fen("8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1").unwrap();
         assert!(!has_pieces(&lasker, Color::White));
         assert!(!has_pieces(&lasker, Color::Black));
-        let start =
-            position_from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
+        let start = position_from_fen(START_FEN).unwrap();
         assert!(has_pieces(&start, Color::White));
     }
 }

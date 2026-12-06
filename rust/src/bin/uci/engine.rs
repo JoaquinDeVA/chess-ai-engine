@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::Arc;
 
-use _core::board::{move_id, uci_string, MoveId};
+use _core::board::{move_id, uci_string, MoveId, START_FEN};
 use _core::eval::{Net, NetState};
 use _core::knowledge::book::OpeningBook;
 use _core::knowledge::tablebase::EndgameTablebase;
@@ -25,7 +25,6 @@ const MODEL_JSON: &str = include_str!(concat!("../../../models/", model_name!(),
 /// The values the `Hash` (megabytes) and `Threads` options accept; `uci` announces them too.
 const HASH_MB: RangeInclusive<usize> = 1..=65536;
 const THREADS: RangeInclusive<usize> = 1..=64;
-pub(crate) const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 /// What an option leaves to do besides being stored.
 enum Applied {

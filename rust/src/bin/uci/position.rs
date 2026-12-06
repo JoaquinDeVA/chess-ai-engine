@@ -51,7 +51,7 @@ pub fn parse(fen: String, rest: &[&str], previous: Option<&UciPosition>) -> UciP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::START_FEN;
+    use _core::board::START_FEN;
 
     #[test]
     fn an_extended_position_is_the_game_built_from_scratch() {

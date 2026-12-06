@@ -184,9 +184,10 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{load_embedded_model, START_FEN};
+    use crate::engine::load_embedded_model;
     use crate::limits::parse_go;
     use crate::position;
+    use _core::board::START_FEN;
 
     fn start(go: &[&str]) -> RunningSearch {
         RunningSearch::start(

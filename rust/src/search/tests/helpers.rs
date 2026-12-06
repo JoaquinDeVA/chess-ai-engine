@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::board::{position_from_fen, uci_string, GameState};
+use crate::board::{position_from_fen, uci_string, GameState, MoveId};
 use crate::eval::{Layer, Net, INPUTS};
 use crate::search::*;
 
@@ -127,7 +127,7 @@ pub(super) const MATE_IN_TWO: &str = "7k/8/5K2/8/8/8/8/6R1 w - - 0 1";
 pub(super) const HANGING_QUEEN: &str = "4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1";
 
 /// Ids of the legal moves of `fen` whose UCI string is in `names`.
-pub(super) fn ids(fen: &str, names: &[&str]) -> Vec<u32> {
+pub(super) fn ids(fen: &str, names: &[&str]) -> Vec<MoveId> {
     let state = state(fen);
     crate::board::legal_moves(state.pos())
         .iter()

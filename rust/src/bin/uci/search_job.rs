@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use _core::board::{legal_moves, uci_string};
+use _core::board::{legal_moves, uci_string, MoveId};
 use _core::eval::Net;
 use _core::search::{self, Control, Memory, Options, TimeLimits, MATE, MATE_BOUND};
 
@@ -27,7 +27,7 @@ struct SearchJob {
     position: UciPosition,
     limits: SearchLimits,
     threads: usize,
-    root_moves: Option<Vec<u32>>,
+    root_moves: Option<Vec<MoveId>>,
     signals: Arc<Signals>,
 }
 
@@ -54,7 +54,7 @@ impl RunningSearch {
         position: UciPosition,
         limits: SearchLimits,
         threads: usize,
-        root_moves: Option<Vec<u32>>,
+        root_moves: Option<Vec<MoveId>>,
     ) -> Self {
         let (ponder, bounded) = (limits.ponder, limits.bounded());
         let budget = (limits.time.soft(), limits.time.hard());

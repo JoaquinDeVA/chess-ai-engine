@@ -3,14 +3,14 @@
 use shakmaty::MoveList;
 
 use super::{NodeContext, Search};
-use crate::board::move_id;
+use crate::board::{move_id, MoveId};
 use crate::search::ordering::{move_to_front, MovePicker, MAX_KILLERS_PER_PLY};
 
 /// The moves of a node, handed out in the order they are tried, and the killers of its ply (they
 /// are not reduced or pruned).
 pub(super) struct NodeMoves {
     pub(super) picker: MovePicker,
-    pub(super) killer_ids: [u32; MAX_KILLERS_PER_PLY],
+    pub(super) killer_ids: [MoveId; MAX_KILLERS_PER_PLY],
     pub(super) killer_count: usize,
 }
 
@@ -23,9 +23,9 @@ impl Search<'_> {
         &self,
         context: &NodeContext,
         moves: &MoveList,
-        table_move: Option<u32>,
+        table_move: Option<MoveId>,
     ) -> NodeMoves {
-        let mut killer_ids = [0u32; MAX_KILLERS_PER_PLY];
+        let mut killer_ids = [MoveId::default(); MAX_KILLERS_PER_PLY];
         let stored = self.memory.killers.get(context.ply);
         killer_ids[..stored.len()].copy_from_slice(stored);
         let killer_count = stored.len();

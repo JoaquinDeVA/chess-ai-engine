@@ -2,7 +2,7 @@
 
 use shakmaty::Move;
 
-use crate::board::move_id;
+use crate::board::{move_id, MoveId};
 
 /// Counters collected over every search made with one [`Memory`](super::Memory). Without the
 /// `search-diagnostics` feature they stay at zero and recording them costs nothing.
@@ -73,8 +73,8 @@ impl SearchDiagnostics {
         &mut self,
         first_move: bool,
         m: &Move,
-        table_move: Option<u32>,
-        killers: &[u32],
+        table_move: Option<MoveId>,
+        killers: &[MoveId],
     ) {
         if ONE == 0 {
             return;

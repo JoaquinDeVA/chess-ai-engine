@@ -2,7 +2,7 @@ use std::io::{self, BufRead};
 use std::path::Path;
 use std::sync::Arc;
 
-use _core::board::{move_id, uci_string};
+use _core::board::{move_id, uci_string, MoveId};
 use _core::eval::{Net, NetState};
 use _core::knowledge::book::OpeningBook;
 use _core::knowledge::tablebase::EndgameTablebase;
@@ -275,7 +275,7 @@ impl UciEngine {
         None
     }
 
-    fn tablebase_root_moves(&self) -> Option<(Vec<String>, Vec<u32>)> {
+    fn tablebase_root_moves(&self) -> Option<(Vec<String>, Vec<MoveId>)> {
         let state = self.position.state().ok()?;
         let moves = self.settings.tablebase.as_ref()?.root_moves(state.pos())?;
         Some((

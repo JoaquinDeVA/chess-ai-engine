@@ -24,8 +24,12 @@ pub use tactics::{gives_check, is_noisy, least_valuable_attacker, piece_value};
 /// position reached by two move orders shares its entry; the search guards the fifty-move clock.
 pub type Key = u64;
 
-/// The result of a finished game: the winner, or `None` for a draw.
-pub type Winner = Option<Color>;
+/// The result of a finished game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Won(Color),
+    Drawn,
+}
 
 /// Zobrist hash of the position (no counters), counting an en passant square only if it is legal.
 pub fn zobrist(pos: &Chess) -> Key {
@@ -233,7 +237,7 @@ pub fn parse_move(pos: &Chess, uci: &str) -> Result<Move, String> {
 
 /// FEN of a position.
 pub fn fen_of(pos: &Chess) -> String {
-    Fen::from_position(&pos.clone(), EnPassantMode::Legal).to_string()
+    Fen::from_position(pos, EnPassantMode::Legal).to_string()
 }
 
 /// A position together with the keys of the positions since the last irreversible move.
@@ -316,7 +320,11 @@ impl GameState {
         let previous = self.pos.clone();
         let zeroing = m.role() == Role::Pawn || m.is_capture();
         self.pos.play_unchecked(m);
-        debug_assert_eq!(key, zobrist(&self.pos), "the key is not that of the position");
+        debug_assert_eq!(
+            key,
+            zobrist(&self.pos),
+            "the key is not that of the position"
+        );
         let irreversible =
             zeroing || had_legal_ep || self.pos.castles().castling_rights() != rights;
         self.push(previous, key, irreversible);
@@ -380,16 +388,16 @@ impl GameState {
 
     /// Whether the game is over and who won, given the legal moves of the position.
     ///
-    /// `None`: not over. `Some(None)`: a draw. `Some(Some(color))`: `color` won.
-    pub fn outcome(&self, moves: &[Move]) -> Option<Winner> {
+    /// `None`: not over.
+    pub fn outcome(&self, moves: &[Move]) -> Option<Outcome> {
         if moves.is_empty() {
             return Some(if self.pos.is_check() {
-                Some(!self.pos.turn())
+                Outcome::Won(!self.pos.turn())
             } else {
-                None
+                Outcome::Drawn
             });
         }
-        self.drawn_by_rule().then_some(None)
+        self.drawn_by_rule().then_some(Outcome::Drawn)
     }
 
     /// Like [`GameState::outcome`] for a side to move that is not in check, which can only draw,
@@ -425,7 +433,7 @@ mod tests {
         GameState::new(position_from_fen(fen).unwrap())
     }
 
-    fn outcome_of(s: &GameState) -> Option<Winner> {
+    fn outcome_of(s: &GameState) -> Option<Outcome> {
         s.outcome(&legal_moves(s.pos()))
     }
 
@@ -518,15 +526,15 @@ mod tests {
     fn mate_stalemate_and_insufficient_material() {
         assert_eq!(
             outcome_of(&state("R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1")),
-            Some(Some(Color::White))
+            Some(Outcome::Won(Color::White))
         );
         assert_eq!(
             outcome_of(&state("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")),
-            Some(None)
+            Some(Outcome::Drawn)
         );
         assert_eq!(
             outcome_of(&state("7k/8/6K1/8/8/8/8/N7 w - - 0 1")),
-            Some(None)
+            Some(Outcome::Drawn)
         );
         assert_eq!(outcome_of(&state("7k/8/6K1/8/8/8/8/R7 w - - 0 1")), None);
     }
@@ -536,12 +544,12 @@ mod tests {
         assert_eq!(outcome_of(&state("7k/8/6K1/8/8/8/8/R7 w - - 99 80")), None);
         assert_eq!(
             outcome_of(&state("7k/8/6K1/8/8/8/8/R7 w - - 100 80")),
-            Some(None)
+            Some(Outcome::Drawn)
         );
         // checkmate wins over the clock
         assert_eq!(
             outcome_of(&state("R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 100 80")),
-            Some(Some(Color::White))
+            Some(Outcome::Won(Color::White))
         );
     }
 
@@ -556,7 +564,7 @@ mod tests {
         // f6g8 would reach the start a third time, but until it is played the game goes on
         assert_eq!(outcome_of(&after_seven), None);
         let after_eight = GameState::from_moves(start, &shuffle).unwrap();
-        assert_eq!(outcome_of(&after_eight), Some(None));
+        assert_eq!(outcome_of(&after_eight), Some(Outcome::Drawn));
         let after_four = GameState::from_moves(start, &shuffle[..4]).unwrap();
         assert_eq!(outcome_of(&after_four), None);
     }

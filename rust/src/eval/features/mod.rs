@@ -19,8 +19,12 @@ const OPPONENT_PIECE_BLOCK: usize = 6 * 64;
 pub const PIECE_INPUTS: usize = 2 * OPPONENT_PIECE_BLOCK;
 /// Number of inputs (rows of the first layer).
 pub const INPUTS: usize = PIECE_INPUTS + THREAT_INPUTS;
-/// Most active inputs of a position: 32 pieces and every threat input.
-pub const MAX_ENTRIES: usize = 32 + THREAT_INPUTS;
+/// Most pieces on a board.
+const MAX_PIECES: usize = 32;
+/// Most active inputs of a position: every piece and every threat input.
+pub const MAX_ENTRIES: usize = MAX_PIECES + THREAT_INPUTS;
+// The laboratory stores an input as `index + 1` in a `u16` (0 pads).
+const _: () = assert!(INPUTS < u16::MAX as usize);
 
 /// Index of a piece among the piece inputs when `mover` is the side to move.
 pub(in crate::eval) fn input_index(

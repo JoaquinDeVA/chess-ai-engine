@@ -24,7 +24,7 @@ use super::control::Control;
 use super::memory::Memory;
 use super::options::Options;
 use super::scores::{INFINITE, MATE};
-use crate::board::{legal_moves, move_id, GameState, MoveId};
+use crate::board::{legal_moves, move_id, GameState, MoveId, Outcome};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
 
 /// Width of the null window used by principal variation search: one unit of the score.
@@ -133,11 +133,11 @@ struct Search<'a> {
 impl Search<'_> {
     /// Value of a finished game for the side to move: a mate counts the plies to it, so that
     /// quicker wins and slower losses are preferred.
-    fn terminal_value(&self, winner: Option<Color>, ply: i32) -> i32 {
-        match winner {
-            Some(color) if color == self.state.turn() => MATE - ply,
-            Some(_) => ply - MATE,
-            None => 0,
+    fn terminal_value(&self, outcome: Outcome, ply: i32) -> i32 {
+        match outcome {
+            Outcome::Won(color) if color == self.state.turn() => MATE - ply,
+            Outcome::Won(_) => ply - MATE,
+            Outcome::Drawn => 0,
         }
     }
 

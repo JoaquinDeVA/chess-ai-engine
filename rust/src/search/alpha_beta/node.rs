@@ -4,7 +4,7 @@ use shakmaty::{MoveList, Position};
 
 use super::reductions::internal_iterative_reduction;
 use super::{Arrival, NodeContext, NodeResult, Search, Window};
-use crate::board::legal_moves;
+use crate::board::{legal_moves, Outcome};
 
 impl Search<'_> {
     /// Value of the node, searching `depth_remaining` more plies inside `window`.
@@ -53,7 +53,7 @@ impl Search<'_> {
         if deferred {
             moves = legal_moves(self.state.pos());
             if moves.is_empty() {
-                return (self.terminal_value(None, ply), None);
+                return (self.terminal_value(Outcome::Drawn, ply), None);
             }
         }
         let node_moves = self.node_moves(&context, &moves, probe.table_move);
@@ -95,7 +95,7 @@ impl Search<'_> {
         if deferred {
             let pos = self.state.pos();
             if pos.is_insufficient_material() || pos.halfmoves() >= 100 {
-                return Some(self.terminal_value(None, ply));
+                return Some(self.terminal_value(Outcome::Drawn, ply));
             }
         } else if depth_remaining <= 0 && self.options.quiescence_plies > 0 {
             let plies = self.options.quiescence_plies;
@@ -134,11 +134,11 @@ impl Search<'_> {
 
     /// Value of a node whose game is over (mate, stalemate, draw), `None` if it goes on.
     pub(super) fn finished_game_value(&mut self, moves: &MoveList, ply: i32) -> Option<i32> {
-        let winner = self.state.outcome(moves)?;
-        if winner.is_none() && !moves.is_empty() {
+        let outcome = self.state.outcome(moves)?;
+        if outcome == Outcome::Drawn && !moves.is_empty() {
             self.count_repetition_draw();
         }
-        Some(self.terminal_value(winner, ply))
+        Some(self.terminal_value(outcome, ply))
     }
 
     /// Count (for the diagnostics) a draw of a side with moves that only the repetition explains.

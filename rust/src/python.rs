@@ -84,15 +84,16 @@ fn encode_many<'py>(
         .detach(|| -> Result<_, String> {
             let mut index = vec![0u16; fens.len() * MAX_ENTRIES];
             let mut threats = Vec::with_capacity(fens.len() * THREAT_INPUTS);
-            let (mut cols, mut values) = (Vec::new(), Vec::new());
             for (fen, row) in fens.iter().zip(index.as_chunks_mut::<MAX_ENTRIES>().0) {
-                cols.clear();
-                values.clear();
-                encode(&position_from_fen(fen)?, &mut cols, &mut values);
-                for (slot, &col) in row.iter_mut().zip(&cols) {
+                let entries = encode(&position_from_fen(fen)?);
+                for (slot, &(col, _)) in row.iter_mut().zip(&entries) {
                     *slot = col as u16 + 1;
                 }
-                threats.extend_from_slice(&values[values.len() - THREAT_INPUTS..]);
+                threats.extend(
+                    entries[entries.len() - THREAT_INPUTS..]
+                        .iter()
+                        .map(|&(_, v)| v),
+                );
             }
             Ok((index, threats))
         })

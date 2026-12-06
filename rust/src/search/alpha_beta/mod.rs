@@ -13,12 +13,13 @@ mod child_search;
 mod move_list;
 mod move_loop;
 mod node;
+mod principal_variation;
 mod pruning;
 mod quiescence;
 mod reductions;
 mod table_access;
 
-use shakmaty::{Color, Move, Position};
+use shakmaty::{Chess, Color, Move, Position};
 
 use super::control::Control;
 use super::memory::Memory;
@@ -26,6 +27,7 @@ use super::options::Options;
 use super::scores::{INFINITE, MATE};
 use crate::board::{legal_moves, move_id, GameState, MoveId, Outcome};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
+use principal_variation::PrincipalVariation;
 
 /// Width of the null window used by principal variation search: one unit of the score.
 const NULL_WINDOW_WIDTH: i32 = 1;
@@ -128,6 +130,8 @@ struct Search<'a> {
     net_state: NetState<'a>,
     /// Nodes spent under each root move, by move id (the clock reads how settled the best one is).
     root_nodes: Vec<(MoveId, u64)>,
+    /// The line each node found best, the one of the root being the answer.
+    pv: PrincipalVariation,
 }
 
 impl Search<'_> {
@@ -198,6 +202,9 @@ pub struct SearchResult {
     pub truncated: bool,
     /// Share of the nodes spent under the best move of the root (0 without one).
     pub best_share: f64,
+    /// The line the search expects from the root, starting with `best` (it ends where the table
+    /// answered for a node instead of the search).
+    pub pv: Vec<Move>,
 }
 
 /// One alpha-beta search of exactly `max_depth` plies.
@@ -238,6 +245,7 @@ pub(in crate::search) fn rotated_alpha_beta(
         next_clock_check: 0,
         net_state: NetState::new(net, &root),
         root_nodes: Vec::new(),
+        pv: PrincipalVariation::new(),
     };
     let arrival = Arrival {
         in_check: root.is_check(),
@@ -252,6 +260,11 @@ pub(in crate::search) fn rotated_alpha_beta(
         .map(|&(_, nodes)| nodes)
         .sum();
     let best_share = best_nodes as f64 / search.nodes.max(1) as f64;
+    let mut line = search.pv.root_line().to_vec();
+    if line.is_empty() {
+        line.extend(best);
+    }
+    let pv = playable_line(&root, &line);
     let best = best.and_then(|id| legal_moves(&root).into_iter().find(|m| move_id(m) == id));
     SearchResult {
         value,
@@ -259,5 +272,23 @@ pub(in crate::search) fn rotated_alpha_beta(
         nodes: search.nodes,
         truncated: search.truncated,
         best_share,
+        pv,
     }
+}
+
+/// The moves of `line` played from `root`, up to the first that is not legal there.
+fn playable_line(root: &Chess, line: &[MoveId]) -> Vec<Move> {
+    let mut position = root.clone();
+    let mut moves = Vec::with_capacity(line.len());
+    for &id in line {
+        let Some(m) = legal_moves(&position)
+            .into_iter()
+            .find(|m| move_id(m) == id)
+        else {
+            break;
+        };
+        position.play_unchecked(m);
+        moves.push(m);
+    }
+    moves
 }

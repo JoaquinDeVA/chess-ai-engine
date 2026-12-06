@@ -107,6 +107,17 @@ impl Table {
         }
     }
 
+    /// How many of the first 1000 slots hold an entry of the current search: the permille of the
+    /// table in use (the slots are spread by the hash, so any thousand of them are a fair sample).
+    pub fn hashfull(&self) -> usize {
+        let age = self.age.load(Relaxed);
+        (0..1000.min(self.slots.len()))
+            .filter(
+                |&index| matches!(self.read_any(index), Some((_, entry_age)) if entry_age == age),
+            )
+            .count()
+    }
+
     /// Whether nothing is stored.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
@@ -243,6 +254,19 @@ mod tests {
         let entry = table.probe(&key(2)).unwrap();
         assert_eq!((entry.best, entry.flag), (None, Bound::Lower));
         assert!(table.probe(&key(3)).is_none());
+    }
+
+    #[test]
+    fn the_table_in_use_counts_only_the_entries_of_the_current_search() {
+        let table = Table::with_slots(1024);
+        assert_eq!(table.hashfull(), 0);
+        for n in 0..5000 {
+            table.store(key(n), 0, None, 1, (-10, 10));
+        }
+        let full = table.hashfull();
+        assert!((500..=1000).contains(&full), "{full}");
+        table.new_search();
+        assert_eq!(table.hashfull(), 0);
     }
 
     #[test]

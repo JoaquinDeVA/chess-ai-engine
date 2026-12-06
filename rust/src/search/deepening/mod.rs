@@ -53,6 +53,7 @@ pub fn iterative_deepening(
             let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
             let helper_control = Control {
                 stop: Some(&stop),
+                report: None,
                 ..*control
             };
             let role = Helper {

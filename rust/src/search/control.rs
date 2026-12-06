@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use super::stats::Progress;
+
 /// Seconds on the clock of the search.
 pub type Clock<'a> = &'a (dyn Fn() -> f64 + Sync);
 
@@ -80,6 +82,8 @@ pub struct Control<'a> {
     pub node_limit: Option<u64>,
     /// Threads that search, the main one included (at least 1).
     pub threads: usize,
+    /// Called by the main thread after each completed iteration (`None`: nobody listens).
+    pub report: Option<&'a (dyn Fn(&Progress) + Sync)>,
 }
 
 impl<'a> Control<'a> {
@@ -93,6 +97,7 @@ impl<'a> Control<'a> {
             min_depth: DEFAULT_MIN_DEPTH,
             node_limit: None,
             threads: 1,
+            report: None,
         }
     }
 }

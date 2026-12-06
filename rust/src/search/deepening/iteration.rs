@@ -72,6 +72,16 @@ pub(super) fn deepen(
         last_value = Some(result.value);
         best_move = result.best;
         completed_depth = depth;
+        if let Some(report) = control.report {
+            report(&Progress {
+                depth,
+                value: result.value,
+                nodes: total_nodes,
+                seconds: clock(),
+                hashfull: memory.table.hashfull(),
+                pv: result.pv,
+            });
+        }
         if depth >= control.min_depth
             && budget_spent(
                 control,

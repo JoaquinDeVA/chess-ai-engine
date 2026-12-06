@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use _core::board::{legal_moves, uci_string, MoveId};
 use _core::eval::Net;
-use _core::search::{self, Control, Memory, Options, TimeLimits, MATE, MATE_BOUND};
+use _core::search::{self, Control, Memory, Options, Progress, TimeLimits, MATE, MATE_BOUND};
 
 use crate::limits::SearchLimits;
 use crate::position::UciPosition;
@@ -142,6 +142,21 @@ fn uci_score(value: i32) -> String {
     }
 }
 
+/// The `info` line of a completed iteration: depth, score, nodes, speed, table use, time and the line.
+fn info_line(progress: &Progress) -> String {
+    let milliseconds = (progress.seconds * 1000.0) as u64;
+    let nps = (progress.nodes as f64 / progress.seconds.max(0.001)) as u64;
+    let line: Vec<String> = progress.pv.iter().map(uci_string).collect();
+    format!(
+        "info depth {}{} nodes {} nps {nps} hashfull {} time {milliseconds} pv {}",
+        progress.depth,
+        uci_score(progress.value),
+        progress.nodes,
+        progress.hashfull,
+        line.join(" ")
+    )
+}
+
 fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove, String> {
     let mut state = job.position.state()?.clone();
     let signals = &job.signals;
@@ -150,21 +165,16 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
         ..Options::default()
     };
     let clock = || signals.origin.elapsed().as_secs_f64();
+    let report = |progress: &Progress| println!("{}", info_line(progress));
     let control = Control {
         stop: Some(&signals.stop),
         max_depth: job.limits.max_depth,
         node_limit: job.limits.node_limit,
         threads: job.threads,
+        report: Some(&report),
         ..Control::new(&signals.limits, &clock)
     };
-    let (best, stats) = search::iterative_deepening(&mut state, net, memory, &options, &control);
-    println!(
-        "info depth {}{} nodes {} time {}",
-        stats.completed_depth,
-        stats.value.map_or(String::new(), uci_score),
-        stats.nodes_visited,
-        (clock() * 1000.0) as u64
-    );
+    let (best, _) = search::iterative_deepening(&mut state, net, memory, &options, &control);
     let best_name = best.as_ref().map(uci_string).unwrap_or_else(|| {
         legal_moves(state.pos())
             .first()

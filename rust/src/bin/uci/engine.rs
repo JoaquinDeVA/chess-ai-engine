@@ -214,7 +214,13 @@ impl UciEngine {
             .position
             .state()
             .map_or(true, |state| state.turn() == Color::White);
-        let limits = parse_go(args, white_to_move, self.position.move_number());
+        let limits = match parse_go(args, white_to_move, self.position.move_number()) {
+            Ok(limits) => limits,
+            Err(error) => {
+                println!("info string {error}");
+                return;
+            }
+        };
         if !limits.ponder {
             if let Some(best) = self.book_move() {
                 println!("info string book\nbestmove {best}");

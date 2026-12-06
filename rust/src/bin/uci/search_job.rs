@@ -190,7 +190,7 @@ mod tests {
             Memory::new(1),
             Arc::new(load_embedded_model().unwrap()),
             position::parse(START_FEN.into(), &[], None),
-            parse_go(go, true, 1),
+            parse_go(go, true, 1).unwrap(),
             1,
             None,
         )

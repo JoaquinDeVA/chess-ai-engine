@@ -6,16 +6,18 @@
 //! Legal moves are listed in the order shakmaty generates them; among moves of equal value the
 //! search plays the first.
 
-use shakmaty::attacks::{
-    bishop_attacks, king_attacks, knight_attacks, pawn_attacks, queen_attacks, rook_attacks,
-};
+use shakmaty::attacks::{king_attacks, knight_attacks, pawn_attacks, queen_attacks};
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::zobrist::{Zobrist64, ZobristValue};
 use shakmaty::{
-    Bitboard, Board, CastlingMode, CastlingSide, Chess, Color, EnPassantMode, File, Move, MoveList,
+    Bitboard, CastlingMode, CastlingSide, Chess, Color, EnPassantMode, File, Move, MoveList,
     Position, Rank, Role, Square,
 };
+
+mod tactics;
+
+pub use tactics::{gives_check, is_noisy, least_valuable_attacker, piece_value};
 
 /// Key of a position in the transposition table: its Zobrist hash (placement, side to move,
 /// castling rights, legal en passant square). The move counters are not part of it, so the same
@@ -167,47 +169,6 @@ pub fn uci_string(m: &Move) -> String {
     UciMove::from_move(*m, CastlingMode::Standard).to_string()
 }
 
-/// Material value of a role in pawns; the king is worth more than any gain.
-pub fn piece_value(role: Role) -> i32 {
-    match role {
-        Role::Pawn => 1,
-        Role::Knight | Role::Bishop => 3,
-        Role::Rook => 5,
-        Role::Queen => 9,
-        Role::King => 100,
-    }
-}
-
-/// The least valuable piece of `side` that attacks `square`, and where it stands, among the pieces
-/// in `occupied` (the exchanges of the search lift the pieces that have already traded). Attacks
-/// are those of the board as it stands: no pins or en passant.
-pub fn least_valuable_attacker(
-    board: &Board,
-    square: Square,
-    side: Color,
-    occupied: Bitboard,
-) -> Option<(Role, Square)> {
-    // Role by role, cheapest first, so the slider attacks are looked up only when no cheaper
-    // piece attacks.
-    let mine = board.by_color(side) & occupied;
-    let first = |role: Role, attacks: Bitboard| {
-        (attacks & board.by_role(role) & mine)
-            .first()
-            .map(|from| (role, from))
-    };
-    first(Role::Pawn, pawn_attacks(!side, square))
-        .or_else(|| first(Role::Knight, knight_attacks(square)))
-        .or_else(|| first(Role::Bishop, bishop_attacks(square, occupied)))
-        .or_else(|| first(Role::Rook, rook_attacks(square, occupied)))
-        .or_else(|| first(Role::Queen, queen_attacks(square, occupied)))
-        .or_else(|| first(Role::King, king_attacks(square)))
-}
-
-/// Whether the move is a capture or a promotion, the moves of the quiescence search.
-pub fn is_noisy(m: &Move) -> bool {
-    m.is_capture() || m.is_promotion()
-}
-
 /// Legal moves of a position in the order shakmaty generates them: en passant, pawns, knights,
 /// bishops, rooks, queens, king and castling, each from the lowest square to the highest.
 /// Among moves of equal value the search plays the first.
@@ -246,44 +207,6 @@ pub fn has_legal_move(pos: &Chess) -> bool {
         .into_iter()
         .any(|to| board.attacks_to(to, !us, without_king).is_empty())
         || !pos.legal_moves().is_empty()
-}
-
-/// Whether the legal move `m` of `pos` gives check, without playing it where that is simple.
-pub fn gives_check(pos: &Chess, m: &Move) -> bool {
-    let Move::Normal {
-        role,
-        from,
-        to,
-        capture: None,
-        promotion: None,
-    } = *m
-    else {
-        let mut after = pos.clone();
-        after.play_unchecked(*m);
-        return after.is_check();
-    };
-    let board = pos.board();
-    let us = pos.turn();
-    let king = board
-        .king_of(!us)
-        .expect("a position has a king of each side");
-    let left = Bitboard::from_square(from);
-    let occupied = (board.occupied() ^ left) | Bitboard::from_square(to);
-    let direct = match role {
-        Role::Pawn => pawn_attacks(us, to),
-        Role::Knight => knight_attacks(to),
-        Role::Bishop => bishop_attacks(to, occupied),
-        Role::Rook => rook_attacks(to, occupied),
-        Role::Queen => queen_attacks(to, occupied),
-        Role::King => Bitboard::EMPTY,
-    };
-    if direct.contains(king) {
-        return true;
-    }
-    // A check uncovered by the piece that left.
-    let behind = board.by_color(us) & !left;
-    (bishop_attacks(king, occupied) & behind & (board.bishops() | board.queens())).any()
-        || (rook_attacks(king, occupied) & behind & (board.rooks() | board.queens())).any()
 }
 
 /// Position of a FEN string.

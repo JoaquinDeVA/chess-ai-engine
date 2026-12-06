@@ -3,7 +3,8 @@
 //! Each slot is three words: `check = key ^ value ^ data`, the value and a packed word with the
 //! best move, depth, bound, age and a validity bit. A reader accepts the slot only if the check
 //! matches, so a slot torn by two writers at once is simply ignored (the usual XOR trick). The key
-//! is a 64-bit Zobrist hash of the position and the two counters, so two different positions can collide
+//! is a 64-bit Zobrist hash of the position (placement, side to move, castling rights and legal en
+//! passant square; not the move counters, see `board::Key`), so two different positions can collide
 //! with probability 2^-64 per pair.
 
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};

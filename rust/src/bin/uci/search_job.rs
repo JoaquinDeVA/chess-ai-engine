@@ -1,6 +1,7 @@
 //! One search running on its own thread: the signals the UCI thread sends it (`stop`, `ponderhit`,
 //! the budget) and the `bestmove` it prints when it ends.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -113,7 +114,9 @@ impl RunningSearch {
 
 fn search_job(mut memory: Memory, net: Arc<Net>, job: SearchJob) -> Memory {
     let (ponder, signals) = (job.limits.ponder, job.signals.clone());
-    let outcome = run_search(&mut memory, &net, job);
+    // A panic of the search must not leave the GUI without its `bestmove` or lose the table.
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| run_search(&mut memory, &net, job)))
+        .unwrap_or_else(|_| Err("the search failed".to_string()));
     // UCI: a search started with `go ponder` must not print `bestmove` before `ponderhit` or `stop`,
     // even if it ended by itself (maximum depth, node limit, forced mate).
     while ponder && !signals.stop.load(Relaxed) && !signals.ponder_hit.load(Relaxed) {

@@ -64,7 +64,7 @@ option name Tablebase type string default
 option name Model type string default net_pst_threats_w128_ob8_both@e100-lr1e-3
 uciok
 readyok
-info depth 8 nodes 1070725 time 1000
+info depth 8 score cp 20 nodes 60118 nps 1952511 hashfull 5 time 30 pv e2e4 e7e6 b1c3 c7c5 g1f3 b8c6 f1b5 g8e7
 bestmove d2d4
 ```
 

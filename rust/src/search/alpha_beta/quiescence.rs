@@ -36,7 +36,7 @@ impl Search<'_> {
         if plies_left == 0 || window.raise(value) {
             return value;
         }
-        let noisy = order_noisy(&legal_moves(self.state.pos()));
+        let noisy = order_noisy(legal_moves(self.state.pos()));
         self.search_horizon(window, plies_left, ply, &noisy, false, value)
     }
 

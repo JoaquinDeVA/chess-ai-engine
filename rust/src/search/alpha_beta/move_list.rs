@@ -1,5 +1,6 @@
 //! The moves of a node in the order they are tried.
 
+use arrayvec::ArrayVec;
 use shakmaty::MoveList;
 
 use super::{NodeContext, Search};
@@ -10,8 +11,7 @@ use crate::search::ordering::{move_to_front, MovePicker, MAX_KILLERS_PER_PLY};
 /// are not reduced or pruned).
 pub(super) struct NodeMoves {
     pub(super) picker: MovePicker,
-    pub(super) killer_ids: [MoveId; MAX_KILLERS_PER_PLY],
-    pub(super) killer_count: usize,
+    pub(super) killers: ArrayVec<MoveId, MAX_KILLERS_PER_PLY>,
 }
 
 impl Search<'_> {
@@ -25,16 +25,14 @@ impl Search<'_> {
         moves: &MoveList,
         table_move: Option<MoveId>,
     ) -> NodeMoves {
-        let mut killer_ids = [MoveId::default(); MAX_KILLERS_PER_PLY];
-        let stored = self.memory.killers.get(context.ply);
-        killer_ids[..stored.len()].copy_from_slice(stored);
-        let killer_count = stored.len();
+        let killers = ArrayVec::try_from(self.memory.killers.get(context.ply))
+            .expect("a ply keeps at most MAX_KILLERS_PER_PLY killers");
         let restricted = self.is_restricted_root(context.ply);
         let helper_root = context.ply == 0 && self.root_rotation > 0;
         let listed = restricted || helper_root;
         let mut picker = MovePicker::new(
             moves,
-            &killer_ids[..killer_count],
+            &killers,
             if listed { None } else { table_move },
             (&self.memory.history, context.mover),
             context
@@ -65,10 +63,6 @@ impl Search<'_> {
             }
             picker.replace_with(ordered);
         }
-        NodeMoves {
-            picker,
-            killer_ids,
-            killer_count,
-        }
+        NodeMoves { picker, killers }
     }
 }

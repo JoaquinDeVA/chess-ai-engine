@@ -24,10 +24,8 @@ impl Search<'_> {
     ) -> NodeResult {
         let NodeMoves {
             mut picker,
-            killer_ids,
-            killer_count,
+            killers,
         } = node_moves;
-        let killers = &killer_ids[..killer_count];
         let (ply, mover) = (context.ply, context.mover);
         let mut best_value = -INFINITE;
         let mut best_move = None;
@@ -73,7 +71,7 @@ impl Search<'_> {
             if window.raise(best_value) {
                 self.memory
                     .diagnostics
-                    .cutoff(index == 0, &m, table_move, killers);
+                    .cutoff(index == 0, &m, table_move, &killers);
                 self.reward_cutoff(context, &m, depth_remaining, &failed);
                 break;
             }

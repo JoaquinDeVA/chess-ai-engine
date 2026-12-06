@@ -1,5 +1,6 @@
 //! Killer moves: quiet moves that cut a sibling node at the same ply.
 
+use arrayvec::ArrayVec;
 use shakmaty::Move;
 
 use crate::board::{move_id, MoveId};
@@ -11,8 +12,8 @@ pub const MAX_KILLERS_PER_PLY: usize = 3;
 /// compares them), not by what they capture.
 #[derive(Default)]
 pub struct Killers {
-    /// The killers of each ply, oldest first, and how many there are.
-    by_ply: Vec<([MoveId; MAX_KILLERS_PER_PLY], u8)>,
+    /// The killers of each ply, oldest first.
+    by_ply: Vec<ArrayVec<MoveId, MAX_KILLERS_PER_PLY>>,
 }
 
 impl Killers {
@@ -21,9 +22,7 @@ impl Killers {
     }
 
     pub fn get(&self, ply: i32) -> &[MoveId] {
-        self.by_ply
-            .get(ply as usize)
-            .map_or(&[], |(ids, count)| &ids[..usize::from(*count)])
+        self.by_ply.get(ply as usize).map_or(&[], |ids| ids)
     }
 
     /// Remember `m` as a killer of `ply` (at most `MAX_KILLERS_PER_PLY` per ply).
@@ -32,19 +31,15 @@ impl Killers {
         if self.by_ply.len() <= ply {
             self.by_ply.resize(ply + 1, Default::default());
         }
-        let (ids, count) = &mut self.by_ply[ply];
+        let ids = &mut self.by_ply[ply];
         let id = move_id(&m);
-        let stored = usize::from(*count);
-        if ids[..stored].contains(&id) {
+        if ids.contains(&id) {
             return;
         }
-        if stored < MAX_KILLERS_PER_PLY {
-            ids[stored] = id;
-            *count += 1;
-        } else {
-            ids.copy_within(1.., 0);
-            ids[MAX_KILLERS_PER_PLY - 1] = id;
+        if ids.is_full() {
+            ids.remove(0);
         }
+        ids.push(id);
     }
 }
 

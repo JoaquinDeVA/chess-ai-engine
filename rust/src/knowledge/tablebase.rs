@@ -36,16 +36,6 @@ impl EndgameTablebase {
         pos.board().occupied().count() <= MAX_PIECES && pos.castles().castling_rights().is_empty()
     }
 
-    /// Result of the position for the side to move, ignoring the halfmove clock: 2 win, 1 win that
-    /// the 50-move rule spoils, 0 draw, -1 loss that the rule saves, -2 loss. `None` if a table is
-    /// missing.
-    pub fn wdl(&self, pos: &Chess) -> Option<i32> {
-        self.tables
-            .probe_wdl_after_zeroing(pos)
-            .ok()
-            .map(|w| w as i32)
-    }
-
     /// Result of a position reached by our move, for the side that moved (3 mate, 2 win, 1 win that
     /// the 50-move rule spoils, 0 draw, -1 loss that the rule saves, -2 loss), and, for a win, the
     /// plies to the next zeroing move: 0 when our move itself zeroes the counter. `None` if a table

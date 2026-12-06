@@ -238,11 +238,13 @@ fn print_counters(c: &SearchDiagnostics, total_nodes: u64) {
         c.cuts
     );
     println!(
-        "killer cuts {:.1} % of cuts, by slot (oldest first) {:.1} % {:.1} % {:.1} %",
+        "killer cuts {:.1} % of cuts, by slot (oldest first) {}",
         percent(c.killer_cuts.iter().sum(), c.cuts),
-        percent(c.killer_cuts[0], c.cuts),
-        percent(c.killer_cuts[1], c.cuts),
-        percent(c.killer_cuts[2], c.cuts)
+        c.killer_cuts
+            .iter()
+            .map(|&cuts| format!("{:.1} %", percent(cuts, c.cuts)))
+            .collect::<Vec<_>>()
+            .join(" ")
     );
     println!(
         "table hits {:.1} % of {} probes, ending the node {:.1} %",

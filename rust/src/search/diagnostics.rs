@@ -2,6 +2,7 @@
 
 use shakmaty::Move;
 
+use super::ordering::MAX_KILLERS_PER_PLY;
 use crate::board::{move_id, MoveId};
 
 /// Counters collected over every search made with one [`Memory`](super::Memory). Without the
@@ -21,7 +22,7 @@ pub struct SearchDiagnostics {
     pub cuts: u64,
     pub first_move_cuts: u64,
     /// Cutoffs by a quiet killer that is not the table move, by its slot (0 is the oldest).
-    pub killer_cuts: [u64; 3],
+    pub killer_cuts: [u64; MAX_KILLERS_PER_PLY],
     /// Nodes that are a draw by repetition.
     pub repetition_draws: u64,
     /// Entries stored, and those with a draw by repetition somewhere in their subtree.

@@ -134,7 +134,9 @@ impl Search<'_> {
         *cache.get_or_insert_with(|| self.static_value())
     }
 
-    /// Play `m` in the game state and in the incremental evaluation.
+    /// Play `m` in the game state and in the incremental evaluation. The order matters: the child
+    /// key and the accumulator update read the position before the move, so both go before
+    /// `state.apply_keyed`.
     fn apply(&mut self, m: Move) {
         let child_key = crate::board::zobrist_after(self.state.pos(), self.state.key(), &m);
         self.memory.table.prefetch(&child_key);

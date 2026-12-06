@@ -21,6 +21,7 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-06 | `c7f75b9` | perf | The quiescence search generates only the captures and promotions (bit masks, same order as the legal moves) instead of every legal move and filtering them; the tree is the same | `uci ttd 9 bench/middlegame.epd 30` nodes/s, median of 5 alternated runs; nodes 3,369,308 → 3,369,308, `uci bench 1` 91,665 → 91,665 | 1,810,892 → 1,968,449 nodes/s | +8.7 % |
 | 2026-12-06 | `cdeceb1` | fix | `uci bench 0` and `uci bench abc` print the usage and exit with code 1 instead of printing empty statistics | `uci bench 1` nodes | 91,665 → 91,665 (same per position) | 0 % |
 | 2026-12-06 | `b5f031f` | fix | The engine survives a line that is not UTF-8 (read as an unknown command) and a panic in the search thread (`info string the search failed` and `bestmove 0000`, table kept) instead of exiting | `uci bench 1` nodes | 91,665 → 91,665 (same per position) | 0 % |
 | 2026-12-06 | `cf660e0` | fix | `setoption` rejects `Hash` and `Threads` values outside the range `uci` announces (`Hash 0` was accepted) and option names ignore the case | `uci bench 1` nodes | 91,665 → 91,665 (same per position) | 0 % |

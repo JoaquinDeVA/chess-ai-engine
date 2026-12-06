@@ -40,7 +40,6 @@ pub(super) fn helper(
     net: &Net,
     memory: &mut Memory,
     options: &Options,
-    max_depth: usize,
     control: &Control,
     role: &Helper,
 ) -> u64 {
@@ -52,7 +51,7 @@ pub(super) fn helper(
     let (mut nodes, mut depth) = (0, 1);
     while !control.stop.is_some_and(|flag| flag.load(Relaxed)) {
         depth = depth.max(role.main_depth.load(Relaxed));
-        if depth > max_depth {
+        if depth > control.max_depth {
             break;
         }
         if (depth + phase) / size % 2 == 1 {

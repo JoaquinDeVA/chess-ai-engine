@@ -51,8 +51,11 @@ fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
     let search_options = Options::default();
     let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
     let unlimited_clock = || 0.0;
-    let search_control = Control::new(&limits, &unlimited_clock);
-    let mut memory = Memory::new(1, DEFAULT_HASH_MB);
+    let search_control = Control {
+        max_depth: BENCH_DEPTH,
+        ..Control::new(&limits, &unlimited_clock)
+    };
+    let mut memory = Memory::new(DEFAULT_HASH_MB);
     let mut elapsed_seconds = 0.0;
     let mut total_nodes = 0u64;
     let mut nodes_by_depth = [0u64; BENCH_DEPTH + 1];
@@ -69,7 +72,6 @@ fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
             net,
             &mut memory,
             &search_options,
-            BENCH_DEPTH,
             &search_control,
         );
 
@@ -112,7 +114,7 @@ pub fn time_to_depth(net: &Net, depth: usize, path: &str, limit: f64) -> Result<
         diagnostics: SearchDiagnostics::default(),
     };
     // One table for all positions, cleared outside the clock (see `bench_once`).
-    let mut memory = Memory::new(1, DEFAULT_HASH_MB);
+    let mut memory = Memory::new(DEFAULT_HASH_MB);
     for (number, fen) in fens.iter().enumerate() {
         memory.clear();
         let mut state = GameState::from_moves(fen, &[])?;
@@ -124,8 +126,10 @@ pub fn time_to_depth(net: &Net, depth: usize, path: &str, limit: f64) -> Result<
             net,
             &mut memory,
             &Options::default(),
-            depth,
-            &Control::new(&limits, &clock),
+            &Control {
+                max_depth: depth,
+                ..Control::new(&limits, &clock)
+            },
         );
         let elapsed = clock();
         totals.diagnostics = memory.diagnostics;

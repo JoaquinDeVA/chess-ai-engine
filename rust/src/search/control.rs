@@ -1,4 +1,4 @@
-//! The time limits and switches of one running search.
+//! The limits and switches of one running search: depths, nodes, time, threads and the stop flag.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -55,21 +55,44 @@ impl TimeLimits {
     }
 }
 
-/// What steers one search from outside: its limits, its clock and the switch that cuts it.
+/// Iterations that are always completed before the soft time limit may stop the deepening: the first,
+/// so that there is always an answer; after it the clock decides.
+const DEFAULT_MIN_DEPTH: usize = 1;
+/// Technical cap of the iterations; the clock stops the deepening long before in a real game.
+pub const MAX_DEPTH: usize = 30;
+
+/// What steers one search from outside: its limits (depths, nodes, time), how many threads search,
+/// its clock and the switch that cuts it.
 #[derive(Clone, Copy)]
 pub struct Control<'a> {
+    /// Time limits.
     pub limits: &'a TimeLimits,
     pub clock: Clock<'a>,
     pub stop: Option<&'a AtomicBool>,
+    /// Deepest iteration of the deepening.
+    pub max_depth: usize,
+    /// Iterations completed before the soft time limit may stop the deepening.
+    pub min_depth: usize,
+    /// Nodes the move may visit, all iterations together (`None`: no limit): the iteration that
+    /// reaches it is cut. With one thread a fixed-node search is deterministic whatever the
+    /// machine. With more, the limit counts the main thread's nodes: the helpers search until it
+    /// stops, and their nodes come on top. A direct `alpha_beta` call counts only its own nodes.
+    pub node_limit: Option<u64>,
+    /// Threads that search, the main one included (at least 1).
+    pub threads: usize,
 }
 
 impl<'a> Control<'a> {
-    /// A search of one thread with no stop switch.
+    /// A search of one thread with no stop switch, up to `MAX_DEPTH` and with no node limit.
     pub fn new(limits: &'a TimeLimits, clock: Clock<'a>) -> Control<'a> {
         Control {
             limits,
             clock,
             stop: None,
+            max_depth: MAX_DEPTH,
+            min_depth: DEFAULT_MIN_DEPTH,
+            node_limit: None,
+            threads: 1,
         }
     }
 }

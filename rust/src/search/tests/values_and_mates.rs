@@ -45,7 +45,6 @@ fn the_quiescence_sees_mate_and_stalemate_without_listing_the_moves_first() {
     let options = Options {
         quiescence_plies: 4,
         root_moves: Some(ids(fen, &["f1f7"])),
-        ..Options::default()
     };
     let stalemate = alpha_beta(
         &mut state(fen),

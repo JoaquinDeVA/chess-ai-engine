@@ -15,7 +15,7 @@ impl Search<'_> {
     pub(super) fn out_of_budget(&mut self) -> bool {
         let stopped = self.control.stop.is_some_and(|flag| flag.load(Relaxed));
         let out_of_nodes = self
-            .options
+            .control
             .node_limit
             .is_some_and(|limit| self.nodes >= limit);
         let out_of_time = self.nodes >= self.next_clock_check && {

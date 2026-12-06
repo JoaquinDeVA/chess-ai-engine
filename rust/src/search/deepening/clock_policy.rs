@@ -25,7 +25,7 @@ const NODE_SHARE_SCALE: f64 = 1.35;
 
 /// Whether the deepening stops after completing `depth` in `seconds`: the soft limit, scaled by how
 /// settled the best move is, has passed, or the next iteration is not worth starting. The caller
-/// asks only from `min_depth` on, so the move always comes from a minimum of real search.
+/// asks only from `control.min_depth` on, so the move always comes from a minimum of real search.
 pub(super) fn budget_spent(
     control: &Control,
     depth: usize,

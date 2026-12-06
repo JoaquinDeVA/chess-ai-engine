@@ -15,15 +15,18 @@ fn several_threads_return_a_legal_move_and_do_not_lose_nodes() {
     ];
     for fen in positions {
         let options = Options::default();
-        let mut memory = Memory::new(4, 1);
+        let mut memory = Memory::new(1);
         let mut game = state(fen);
         let (best, stats) = iterative_deepening(
             &mut game,
             &material(),
             &mut memory,
             &options,
-            4,
-            &Control::new(&limits(1e9), &no_time),
+            &Control {
+                max_depth: 4,
+                threads: 4,
+                ..Control::new(&limits(1e9), &no_time)
+            },
         );
         let legal = crate::board::legal_moves(game.pos());
         assert!(

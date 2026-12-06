@@ -18,11 +18,11 @@ mod scores;
 mod stats;
 mod transposition_table;
 
-pub use control::{Clock, Control, TimeLimits};
+pub use control::{Clock, Control, TimeLimits, MAX_DEPTH};
 pub use deepening::iterative_deepening;
 pub use diagnostics::SearchDiagnostics;
 pub use memory::Memory;
-pub use options::{Options, DEFAULT_HASH_MB, MAX_DEPTH};
+pub use options::{Options, DEFAULT_HASH_MB};
 #[cfg(feature = "tune")]
 pub use params::{set_param, Param, PARAMS};
 pub use scores::{MATE, MATE_BOUND};

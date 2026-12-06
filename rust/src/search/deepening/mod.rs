@@ -20,15 +20,15 @@ use iteration::deepen;
 use lazy_smp::{helper, Helper, Report};
 use voting::vote;
 
-/// Iterative deepening over [`alpha_beta`]: depth 1, 2, ... `max_depth`, returning the move of the
+/// Iterative deepening over [`alpha_beta`]: depth 1, 2, ... `control.max_depth`, returning the move of the
 /// deepest **completed** iteration.
 ///
 /// After each completed iteration the loop stops if the elapsed time passes the soft limit of
 /// `control` scaled by [`soft_scale`]: more time when the best move has just changed or shares the nodes
 /// with others, less when it holds and takes most of them. The soft limit is ignored until
-/// `min_depth` iterations are complete; the hard limit cuts the tree at any time. An iteration cut by the hard limit is discarded unless it is the very first.
+/// `control.min_depth` iterations are complete; the hard limit cuts the tree at any time. An iteration cut by the hard limit is discarded unless it is the very first.
 ///
-/// With `memory.threads > 1` the other threads search the same position and share the table (Lazy
+/// With `control.threads > 1` the other threads search the same position and share the table (Lazy
 /// SMP); the main thread's move is the candidate and the helpers vote on it (see [`vote`]).
 /// `control.stop` is that of the main thread and is not used by the helpers' copies.
 pub fn iterative_deepening(
@@ -36,19 +36,18 @@ pub fn iterative_deepening(
     net: &Net,
     memory: &mut Memory,
     options: &Options,
-    max_depth: usize,
     control: &Control,
 ) -> (Option<Move>, Stats) {
     memory.table.new_search();
-    if memory.threads <= 1 {
-        return deepen(state, net, memory, options, max_depth, control, None);
+    if control.threads <= 1 {
+        return deepen(state, net, memory, options, control, None);
     }
     // Helpers fill the shared table and vote on the main thread's move at the end, so the result
     // can depend on how the threads interleave. They stop when the main thread is done.
     let stop = AtomicBool::new(false);
     let helper_nodes = AtomicU64::new(0);
     let main_depth = AtomicUsize::new(0);
-    let reports: Vec<Report> = (1..memory.threads).map(|_| Mutex::new(None)).collect();
+    let reports: Vec<Report> = (1..control.threads).map(|_| Mutex::new(None)).collect();
     let (best, mut stats) = std::thread::scope(|scope| {
         for (index, report) in reports.iter().enumerate() {
             let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
@@ -68,22 +67,13 @@ pub fn iterative_deepening(
                     net,
                     &mut own_memory,
                     options,
-                    max_depth,
                     &helper_control,
                     &role,
                 );
                 nodes.fetch_add(visited, Relaxed);
             });
         }
-        let result = deepen(
-            state,
-            net,
-            memory,
-            options,
-            max_depth,
-            control,
-            Some(&main_depth),
-        );
+        let result = deepen(state, net, memory, options, control, Some(&main_depth));
         stop.store(true, Relaxed);
         result
     });

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from chess_engine.gui.board_widget import BoardPanel, BoardWidget, PlayerBar
 from chess_engine.gui.game_model import Clock, GameModel, ai_accepts_draw
 from chess_engine.gui.settings import MatchSetup
-from chess_engine.uci import Bot, EngineError, UciBot
+from chess_engine.uci import Bot, UciBot
 
 #: Pause between moves when two AIs play, by the name shown in the speed menu.
 SPEEDS = {"Fast": 0.0, "Normal": 0.8, "Slow": 2.0}
@@ -56,7 +56,7 @@ class MoveThread(QThread):
         """Search and report; an engine failure is reported with its text and no move."""
         try:
             move = self.bot.get_move(self.board, self.clocks, self.increment)
-        except (EngineError, OSError, ValueError) as error:
+        except Exception as error:  # the page shows its text; the thread must not die silently
             self.found.emit(self.token, None, str(error))
             return
         self.found.emit(self.token, move, "")

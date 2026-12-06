@@ -8,7 +8,7 @@ use shakmaty_syzygy::Tablebase;
 use crate::board::legal_moves;
 
 /// Positions with more pieces than this are not probed.
-pub const MAX_PIECES: usize = 5;
+const MAX_PIECES: usize = 5;
 
 /// The tables of a folder.
 pub struct EndgameTablebase {

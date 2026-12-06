@@ -10,8 +10,6 @@ use crate::search::params;
 
 /// Origin and target squares: 64 by 64.
 const SQUARE_PAIRS: usize = 64 * 64;
-/// Value above which the continuation history scores are halved.
-const CONTINUATION_HALVING_AT: i32 = 1 << 24;
 
 /// The scores of a history, shared by the threads of a search: a clone is another handle to them.
 #[derive(Clone)]
@@ -131,7 +129,7 @@ impl ContinuationHistory {
         // A load and a store, as in `History`: a lost update only blurs the heuristic.
         let raised = score.load(Relaxed) + depth * depth;
         score.store(raised, Relaxed);
-        if raised.abs() > CONTINUATION_HALVING_AT {
+        if raised.abs() > params::continuation_halving_at() {
             for score in self.scores.iter() {
                 score.store(score.load(Relaxed) / 2, Relaxed);
             }

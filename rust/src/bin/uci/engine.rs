@@ -1,4 +1,5 @@
 use std::io::{self, BufRead};
+use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -21,7 +22,29 @@ macro_rules! model_name {
 }
 pub const MODEL_NAME: &str = model_name!();
 const MODEL_JSON: &str = include_str!(concat!("../../../models/", model_name!(), ".json"));
+/// The values the `Hash` (megabytes) and `Threads` options accept; `uci` announces them too.
+const HASH_MB: RangeInclusive<usize> = 1..=65536;
+const THREADS: RangeInclusive<usize> = 1..=64;
 pub(crate) const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// What an option leaves to do besides being stored.
+enum Applied {
+    /// The table is built again (its size or the number of threads changed).
+    NewMemory,
+    Same,
+}
+
+/// The number of an option that takes one, within its range.
+fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<usize, String> {
+    match value.parse::<usize>() {
+        Ok(number) if range.contains(&number) => Ok(number),
+        _ => Err(format!(
+            "{name} needs a number from {} to {}",
+            range.start(),
+            range.end()
+        )),
+    }
+}
 
 /// Settings changed with `setoption`.
 struct EngineSettings {
@@ -103,8 +126,16 @@ impl UciEngine {
 
     fn identify(&self) {
         println!("id name chess_core");
-        println!("option name Hash type spin default {DEFAULT_HASH_MB} min 1 max 65536");
-        println!("option name Threads type spin default 1 min 1 max 64");
+        println!(
+            "option name Hash type spin default {DEFAULT_HASH_MB} min {} max {}",
+            HASH_MB.start(),
+            HASH_MB.end()
+        );
+        println!(
+            "option name Threads type spin default 1 min {} max {}",
+            THREADS.start(),
+            THREADS.end()
+        );
         println!("option name Ponder type check default false");
         println!("option name Book type string default");
         println!("option name Tablebase type string default");
@@ -130,59 +161,61 @@ impl UciEngine {
     fn set_option(&mut self, args: &[&str]) {
         self.finish_search();
         match self.apply_option(args) {
-            Ok(true) => {
+            Ok(Applied::NewMemory) => {
                 self.memory = Some(Memory::new(self.settings.hash_mb));
             }
-            Ok(false) => {}
+            Ok(Applied::Same) => {}
             Err(error) => println!("info string {error}"),
         }
     }
 
-    fn apply_option(&mut self, args: &[&str]) -> Result<bool, String> {
+    fn apply_option(&mut self, args: &[&str]) -> Result<Applied, String> {
         let text = args.join(" ");
         let (name, value) = match text.split_once(" value ") {
             Some((name, value)) => (name, value.trim()),
             None => (text.as_str(), ""),
         };
         let name = name.strip_prefix("name ").unwrap_or(name).trim();
-        match name {
-            "Hash" => self.settings.hash_mb = value.parse().map_err(|_| "Hash needs a number")?,
-            "Threads" => {
-                self.settings.threads = value
-                    .parse::<usize>()
-                    .map_err(|_| "Threads needs a number")?
-                    .max(1)
-            }
-            "Ponder" => {
+        // The names of the options do not distinguish upper and lower case (UCI).
+        match name.to_ascii_lowercase().as_str() {
+            "hash" => self.settings.hash_mb = in_range("Hash", &HASH_MB, value)?,
+            "threads" => self.settings.threads = in_range("Threads", &THREADS, value)?,
+            "ponder" => {
                 value
                     .parse::<bool>()
                     .map_err(|_| "Ponder needs true or false")?;
             }
-            "Model" if value == MODEL_NAME => self.settings.net = self.settings.embedded.clone(),
-            "Model" => {
+            "model" if value == MODEL_NAME => self.settings.net = self.settings.embedded.clone(),
+            "model" => {
                 let text = std::fs::read_to_string(value)
                     .map_err(|e| format!("Model is {MODEL_NAME} or a JSON file: {value}: {e}"))?;
                 self.settings.net = Arc::new(Net::from_json(&text)?);
             }
-            "Book" => {
+            "book" => {
                 self.settings.book = match value {
                     "" => None,
                     path => Some(OpeningBook::load(Path::new(path))?),
                 };
                 self.settings.in_book = self.settings.book.is_some();
             }
-            "Tablebase" => {
+            "tablebase" => {
                 self.settings.tablebase = match value {
                     "" => None,
                     path => Some(EndgameTablebase::open(Path::new(path))?),
                 };
             }
             #[cfg(feature = "tune")]
-            other => _core::search::set_param(other, value)?,
+            _ => _core::search::set_param(name, value)?,
             #[cfg(not(feature = "tune"))]
-            other => return Err(format!("unknown option {other:?}")),
+            _ => return Err(format!("unknown option {name:?}")),
         }
-        Ok(name == "Hash" || name == "Threads")
+        Ok(
+            if matches!(name.to_ascii_lowercase().as_str(), "hash" | "threads") {
+                Applied::NewMemory
+            } else {
+                Applied::Same
+            },
+        )
     }
 
     fn print_evaluation(&self) {
@@ -288,5 +321,18 @@ impl UciEngine {
             moves.iter().map(uci_string).collect(),
             moves.iter().map(move_id).collect(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_outside_the_announced_range_is_an_error() {
+        assert_eq!(in_range("Hash", &HASH_MB, "16"), Ok(16));
+        assert!(in_range("Hash", &HASH_MB, "0").is_err());
+        assert!(in_range("Threads", &THREADS, "65").is_err());
+        assert!(in_range("Threads", &THREADS, "many").is_err());
     }
 }

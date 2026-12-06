@@ -23,7 +23,6 @@ impl Search<'_> {
         &self,
         context: &NodeContext,
         moves: &MoveList,
-        depth_remaining: i32,
         table_move: Option<u32>,
     ) -> NodeMoves {
         let mut killer_ids = [0u32; MAX_KILLERS_PER_PLY];
@@ -31,7 +30,7 @@ impl Search<'_> {
         killer_ids[..stored.len()].copy_from_slice(stored);
         let killer_count = stored.len();
         let restricted = context.ply == 0 && self.options.root_moves.is_some();
-        let helper_root = depth_remaining == self.max_depth && self.root_rotation > 0;
+        let helper_root = context.ply == 0 && self.root_rotation > 0;
         let listed = restricted || helper_root;
         let mut picker = MovePicker::new(
             moves,

@@ -95,7 +95,6 @@ struct Search<'a> {
     memory: &'a mut Memory,
     options: &'a Options,
     control: &'a Control<'a>,
-    max_depth: i32,
     /// How many places a helper thread of Lazy SMP turns the moves of the root (0: the main thread).
     root_rotation: usize,
     nodes: u64,
@@ -206,7 +205,6 @@ pub(in crate::search) fn rotated_alpha_beta(
         memory,
         options,
         control,
-        max_depth,
         root_rotation: rotation,
         nodes: 0,
         truncated: false,

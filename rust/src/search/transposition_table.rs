@@ -11,8 +11,14 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 
 use crate::board::{Key, MoveId};
 
-// The best move goes in the low 16 bits of the data word as `id + 1` (0 is "none").
+// The data word: the best move as `id + 1` (0 is "none") in the low 16 bits, the depth, the bound,
+// the age and the validity bit at the shifts below.
 const _: () = assert!(MoveId::MAX.bits() < u16::MAX);
+const BEST_MASK: u64 = 0xFFFF;
+const DEPTH_SHIFT: u32 = 16;
+const BOUND_SHIFT: u32 = 24;
+const AGE_SHIFT: u32 = 32;
+const BYTE: u64 = 0xFF;
 
 /// Bytes of one slot: three words and one of padding, so that a slot never straddles two cache lines.
 const SLOT_BYTES: usize = 32;
@@ -20,10 +26,33 @@ const VALID: u64 = 1 << 63;
 
 /// What an entry says about the value of the position.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 pub enum Bound {
-    Exact,
-    Lower,
-    Upper,
+    Exact = 0,
+    Lower = 1,
+    Upper = 2,
+}
+
+impl Bound {
+    /// What a value found in the window `(alpha, beta)` says: at or below `alpha` it is only an
+    /// upper bound, at or above `beta` only a lower one.
+    fn classify(value: i32, (alpha, beta): (i32, i32)) -> Bound {
+        if value <= alpha {
+            Bound::Upper
+        } else if value >= beta {
+            Bound::Lower
+        } else {
+            Bound::Exact
+        }
+    }
+
+    fn from_bits(bits: u64) -> Bound {
+        match bits & 3 {
+            0 => Bound::Exact,
+            1 => Bound::Lower,
+            _ => Bound::Upper,
+        }
+    }
 }
 
 /// One entry of the table.
@@ -35,14 +64,6 @@ pub struct Entry {
     pub best: Option<MoveId>,
     pub depth: i32,
     pub flag: Bound,
-}
-
-fn flag_bits(flag: Bound) -> u64 {
-    match flag {
-        Bound::Exact => 0,
-        Bound::Lower => 1,
-        Bound::Upper => 2,
-    }
 }
 
 /// The three words of a slot, aligned to half a cache line.
@@ -143,7 +164,6 @@ impl Table {
         depth: i32,
         original_window: (i32, i32),
     ) -> Option<i32> {
-        let (alpha_orig, beta_orig) = original_window;
         let index = self.index(key);
         let age = self.age.load(Relaxed);
         let mut evicted = None;
@@ -155,18 +175,12 @@ impl Table {
                 evicted = Some(old.1.depth);
             }
         }
-        let flag = if value <= alpha_orig {
-            Bound::Upper
-        } else if value >= beta_orig {
-            Bound::Lower
-        } else {
-            Bound::Exact
-        };
+        let flag = Bound::classify(value, original_window);
         let data = VALID
             | best.map_or(0, |id| u64::from(id.bits()) + 1)
-            | ((depth.clamp(0, 255) as u64) << 16)
-            | (flag_bits(flag) << 24)
-            | ((age as u64) << 32);
+            | ((depth.clamp(0, BYTE as i32) as u64) << DEPTH_SHIFT)
+            | ((flag as u64) << BOUND_SHIFT)
+            | ((age as u64) << AGE_SHIFT);
         let value = u64::from(value as u32);
         let slot = &self.slots[index].0;
         slot[1].store(value, Relaxed);
@@ -188,12 +202,7 @@ impl Table {
 
 /// The entry and the age that the value and data words of a valid slot hold.
 fn decode(value: u64, data: u64) -> (Entry, u8) {
-    let best = (data & 0xFFFF) as u16;
-    let flag = match (data >> 24) & 3 {
-        0 => Bound::Exact,
-        1 => Bound::Lower,
-        _ => Bound::Upper,
-    };
+    let best = (data & BEST_MASK) as u16;
     let entry = Entry {
         value: value as u32 as i32,
         best: if best == 0 {
@@ -201,10 +210,10 @@ fn decode(value: u64, data: u64) -> (Entry, u8) {
         } else {
             Some(MoveId::from_bits(best - 1))
         },
-        depth: ((data >> 16) & 0xFF) as i32,
-        flag,
+        depth: ((data >> DEPTH_SHIFT) & BYTE) as i32,
+        flag: Bound::from_bits(data >> BOUND_SHIFT),
     };
-    (entry, ((data >> 32) & 0xFF) as u8)
+    (entry, ((data >> AGE_SHIFT) & BYTE) as u8)
 }
 
 #[cfg(test)]

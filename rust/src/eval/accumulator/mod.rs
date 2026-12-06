@@ -17,19 +17,31 @@ fn slot(color: Color) -> usize {
     usize::from(color == Color::Black)
 }
 
-/// Adds `row` to `acc`, or takes it off when `sign` is -1.
-fn add_row(acc: &mut [f32], row: &[f32], sign: f32) {
+/// Adds `row` to `acc`.
+fn add_row(acc: &mut [f32], row: &[f32]) {
     for (a, w) in acc.iter_mut().zip(row) {
-        *a += sign * w;
+        *a += w;
     }
 }
 
-/// 1 for a piece put on a square, -1 for a piece taken off it.
-fn sign(put: bool) -> f32 {
-    if put {
-        1.0
-    } else {
-        -1.0
+/// Takes `row` off `acc`.
+fn sub_row(acc: &mut [f32], row: &[f32]) {
+    for (a, w) in acc.iter_mut().zip(row) {
+        *a -= w;
+    }
+}
+
+/// Sets `to` to `from` plus `row`.
+fn add_row_from(to: &mut [f32], from: &[f32], row: &[f32]) {
+    for ((t, f), w) in to.iter_mut().zip(from).zip(row) {
+        *t = f + w;
+    }
+}
+
+/// Sets `to` to `from` minus `row`.
+fn sub_row_from(to: &mut [f32], from: &[f32], row: &[f32]) {
+    for ((t, f), w) in to.iter_mut().zip(from).zip(row) {
+        *t = f - w;
     }
 }
 
@@ -91,19 +103,23 @@ impl<'a> NetState<'a> {
         self.acc(mover).copy_from_slice(net.first_bias());
         for (square, piece) in board.clone() {
             let row = input_index(mover, piece.color, piece.role, square);
-            add_row(self.acc(mover), net.first_row(row), 1.0);
+            add_row(self.acc(mover), net.first_row(row));
         }
     }
 
-    /// Step up one frame, copying the current one into it.
-    fn push(&mut self) {
-        let frame = 2 * self.width;
-        if (self.top + 2) * frame > self.stack.len() {
+    /// Step up one frame, with room for it in the stack; the new frame holds whatever was there.
+    fn step_up(&mut self) {
+        if (self.top + 2) * 2 * self.width > self.stack.len() {
             self.stack.resize(self.stack.len() * 2, 0.0);
         }
-        let start = self.top * frame;
-        self.stack.copy_within(start..start + frame, start + frame);
         self.top += 1;
+    }
+
+    /// The current frame and the one above it, to build the child from its parent.
+    fn parent_and_child(&mut self) -> (&[f32], &mut [f32]) {
+        let frame = 2 * self.width;
+        let (below, above) = self.stack.split_at_mut(self.top * frame);
+        (&below[(self.top - 1) * frame..], &mut above[..frame])
     }
 }
 
@@ -112,19 +128,42 @@ impl NetState<'_> {
     /// rows of the pieces that change.
     pub fn apply(&mut self, pos: &Chess, m: &Move) {
         let (pieces, count) = changes(pos.turn(), m);
-        self.push();
+        self.step_up();
         let net = self.net;
+        let width = self.width;
+        let (parent, child) = self.parent_and_child();
+        // The first change writes the child from its parent, the rest update it in place: the
+        // frame is not copied first. Each element sees the same sums in the same order.
         for view in [Color::White, Color::Black] {
-            for &(piece, square, put) in &pieces[..count] {
-                let row = input_index(view, piece.color, piece.role, square);
-                add_row(self.acc(view), net.first_row(row), sign(put));
+            let range = slot(view) * width..(slot(view) + 1) * width;
+            let (from, to) = (&parent[range.clone()], &mut child[range]);
+            let mut changes = pieces[..count].iter();
+            if let Some(&(piece, square, put)) = changes.next() {
+                let row = net.first_row(input_index(view, piece.color, piece.role, square));
+                if put {
+                    add_row_from(to, from, row);
+                } else {
+                    sub_row_from(to, from, row);
+                }
+            } else {
+                to.copy_from_slice(from);
+            }
+            for &(piece, square, put) in changes {
+                let row = net.first_row(input_index(view, piece.color, piece.role, square));
+                if put {
+                    add_row(to, row);
+                } else {
+                    sub_row(to, row);
+                }
             }
         }
     }
 
     /// The side to move passes (a null move): the accumulators of both sides stay as they are.
     pub fn apply_null(&mut self) {
-        self.push();
+        self.step_up();
+        let (parent, child) = self.parent_and_child();
+        child.copy_from_slice(parent);
     }
 
     /// Take back the last move played with `apply` or `apply_null`.

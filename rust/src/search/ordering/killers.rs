@@ -2,7 +2,7 @@
 
 use shakmaty::Move;
 
-use crate::board::move_id;
+use crate::board::{move_id, MoveId};
 
 /// Number of killer moves remembered per ply.
 pub const MAX_KILLERS_PER_PLY: usize = 3;
@@ -12,7 +12,7 @@ pub const MAX_KILLERS_PER_PLY: usize = 3;
 #[derive(Default)]
 pub struct Killers {
     /// The killers of each ply, oldest first, and how many there are.
-    by_ply: Vec<([u32; MAX_KILLERS_PER_PLY], u8)>,
+    by_ply: Vec<([MoveId; MAX_KILLERS_PER_PLY], u8)>,
 }
 
 impl Killers {
@@ -20,7 +20,7 @@ impl Killers {
         self.by_ply.clear();
     }
 
-    pub fn get(&self, ply: i32) -> &[u32] {
+    pub fn get(&self, ply: i32) -> &[MoveId] {
         self.by_ply
             .get(ply as usize)
             .map_or(&[], |(ids, count)| &ids[..usize::from(*count)])

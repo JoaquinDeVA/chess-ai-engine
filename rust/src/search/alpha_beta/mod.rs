@@ -25,7 +25,7 @@ use super::memory::Memory;
 use super::options::Options;
 use super::ordering::piece_to;
 use super::scores::{INFINITE, MATE};
-use crate::board::{legal_moves, move_id, GameState};
+use crate::board::{legal_moves, move_id, GameState, MoveId};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
 
 /// Width of the null window used by principal variation search: one unit of the score.
@@ -79,7 +79,7 @@ impl Window {
 }
 
 /// A value and the best move found for it (`None` when the node has none to give).
-type NodeResult = (i32, Option<u32>);
+type NodeResult = (i32, Option<MoveId>);
 
 /// What the stages of one node need to know about who moves and what was just played.
 struct NodeContext {
@@ -104,9 +104,9 @@ struct Search<'a> {
     /// Evaluation that follows the moves of the search.
     net_state: NetState<'a>,
     /// Nodes spent under each root move, by move id (the clock reads how settled the best one is).
-    root_nodes: Vec<(u32, u64)>,
+    root_nodes: Vec<(MoveId, u64)>,
     /// The moves played from the root to this node, `None` for a passed turn.
-    played: Vec<Option<(u32, usize)>>,
+    played: Vec<Option<(MoveId, usize)>>,
 }
 
 impl Search<'_> {

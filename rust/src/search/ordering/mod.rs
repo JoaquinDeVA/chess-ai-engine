@@ -15,10 +15,10 @@ pub use see::see_ge;
 
 use shakmaty::Move;
 
-use crate::board::move_id;
+use crate::board::{move_id, MoveId};
 
 /// Put the move with the given identity first, if it is among `moves`.
-pub fn move_to_front(moves: &mut [Move], id: Option<u32>) {
+pub fn move_to_front(moves: &mut [Move], id: Option<MoveId>) {
     if let Some(id) = id {
         if let Some(position) = moves.iter().position(|m| move_id(m) == id) {
             moves[..=position].rotate_right(1);
@@ -75,7 +75,7 @@ mod tests {
         let mut moves = vec![a, b, c];
         move_to_front(&mut moves, Some(move_id(&c)));
         assert_eq!(moves, vec![c, a, b]);
-        move_to_front(&mut moves, Some(99)); // not among the moves: nothing changes
+        move_to_front(&mut moves, Some(MoveId::MAX)); // not among the moves: nothing changes
         move_to_front(&mut moves, None);
         assert_eq!(moves, vec![c, a, b]);
     }

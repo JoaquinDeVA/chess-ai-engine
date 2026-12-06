@@ -8,7 +8,10 @@
 
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 
-use crate::board::Key;
+use crate::board::{Key, MoveId};
+
+// The best move goes in the low 16 bits of the data word as `id + 1` (0 is "none").
+const _: () = assert!(MoveId::MAX.bits() < u16::MAX);
 
 /// Bytes of one slot: three words and one of padding, so that a slot never straddles two cache lines.
 const SLOT_BYTES: usize = 32;
@@ -27,8 +30,8 @@ pub enum Bound {
 pub struct Entry {
     /// Value for the side to move of the position.
     pub value: i32,
-    /// Identity of the best move (see `board::move_id`), if any.
-    pub best: Option<u32>,
+    /// Identity of the best move (see `board::MoveId`), if any.
+    pub best: Option<MoveId>,
     pub depth: i32,
     pub flag: Bound,
 }
@@ -135,7 +138,7 @@ impl Table {
         &self,
         key: Key,
         value: i32,
-        best: Option<u32>,
+        best: Option<MoveId>,
         depth: i32,
         original_window: (i32, i32),
     ) -> Option<i32> {
@@ -159,7 +162,7 @@ impl Table {
             Bound::Exact
         };
         let data = VALID
-            | best.map_or(0, |id| u64::from(id) + 1)
+            | best.map_or(0, |id| u64::from(id.bits()) + 1)
             | ((depth.clamp(0, 255) as u64) << 16)
             | (flag_bits(flag) << 24)
             | ((age as u64) << 32);
@@ -184,7 +187,7 @@ impl Table {
 
 /// The entry and the age that the value and data words of a valid slot hold.
 fn decode(value: u64, data: u64) -> (Entry, u8) {
-    let best = (data & 0xFFFF) as u32;
+    let best = (data & 0xFFFF) as u16;
     let flag = match (data >> 24) & 3 {
         0 => Bound::Exact,
         1 => Bound::Lower,
@@ -192,7 +195,11 @@ fn decode(value: u64, data: u64) -> (Entry, u8) {
     };
     let entry = Entry {
         value: value as u32 as i32,
-        best: if best == 0 { None } else { Some(best - 1) },
+        best: if best == 0 {
+            None
+        } else {
+            Some(MoveId::from_bits(best - 1))
+        },
         depth: ((data >> 16) & 0xFF) as i32,
         flag,
     };
@@ -210,11 +217,17 @@ mod tests {
     #[test]
     fn an_entry_comes_back_as_it_was_stored() {
         let table = Table::with_slots(4096);
-        table.store(key(1), -30_995, Some(1234), 5, (-32_000, 32_000));
+        table.store(
+            key(1),
+            -30_995,
+            Some(MoveId::from_bits(1234)),
+            5,
+            (-32_000, 32_000),
+        );
         let entry = table.probe(&key(1)).unwrap();
         assert_eq!(
             (entry.value, entry.best, entry.depth, entry.flag),
-            (-30_995, Some(1234), 5, Bound::Exact)
+            (-30_995, Some(MoveId::from_bits(1234)), 5, Bound::Exact)
         );
         table.store(key(2), 90, None, 3, (-100, 50));
         let entry = table.probe(&key(2)).unwrap();
@@ -267,14 +280,14 @@ mod tests {
                         table.store(
                             key(n),
                             expected(n),
-                            Some((n % 1000) as u32),
+                            Some(MoveId::from_bits((n % 1000) as u16)),
                             (n % 30) as i32,
                             (-1000, 1000),
                         );
                         let probe = (round * 31 + thread) % 5000;
                         if let Some(entry) = table.probe(&key(probe)) {
                             assert_eq!(entry.value, expected(probe));
-                            assert_eq!(entry.best, Some((probe % 1000) as u32));
+                            assert_eq!(entry.best, Some(MoveId::from_bits((probe % 1000) as u16)));
                         }
                     }
                 });

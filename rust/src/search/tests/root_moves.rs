@@ -1,6 +1,6 @@
 //! The root restricted to a list of moves.
 
-use crate::board::uci_string;
+use crate::board::{uci_string, MoveId};
 use crate::search::*;
 
 use super::helpers::*;
@@ -8,7 +8,7 @@ use super::helpers::*;
 #[test]
 fn the_root_only_searches_the_moves_it_is_given() {
     let fen = MATE_IN_ONE;
-    let search_with = |root_moves: Option<Vec<u32>>| {
+    let search_with = |root_moves: Option<Vec<MoveId>>| {
         let options = Options {
             root_moves,
             ..Options::default()
@@ -32,14 +32,17 @@ fn the_root_only_searches_the_moves_it_is_given() {
     let best = search_with(Some(allowed)).unwrap();
     assert!(best == "a1a2" || best == "a1b1");
     // A list that matches no legal move is ignored.
-    assert_eq!(search_with(Some(vec![u32::MAX])).as_deref(), Some("a1a8"));
+    assert_eq!(
+        search_with(Some(vec![MoveId::MAX])).as_deref(),
+        Some("a1a8")
+    );
 }
 
 #[test]
 fn a_table_entry_does_not_bring_back_a_move_the_root_list_excludes() {
     let fen = MATE_IN_ONE;
     let mut memory = Memory::default();
-    let run = |memory: &mut Memory, root_moves: Option<Vec<u32>>| {
+    let run = |memory: &mut Memory, root_moves: Option<Vec<MoveId>>| {
         let options = Options {
             root_moves,
             ..Options::default()

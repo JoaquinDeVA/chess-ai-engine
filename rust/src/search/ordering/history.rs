@@ -53,8 +53,8 @@ impl Default for History {
 
 impl History {
     fn slot(color: Color, m: &Move) -> usize {
-        // The promotion lives in the low 3 bits of the id; promotions are noisy, so history never sees them.
-        usize::from(color == Color::Black) * SQUARE_PAIRS + (move_id(m) >> 3) as usize
+        // The pair of squares, without the promotion: promotions are noisy, so history never sees them.
+        usize::from(color == Color::Black) * SQUARE_PAIRS + move_id(m).square_pair()
     }
 
     pub fn clear(&self) {

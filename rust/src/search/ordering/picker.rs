@@ -12,7 +12,7 @@ use arrayvec::ArrayVec;
 use shakmaty::{Chess, Color, Move, MoveList};
 
 use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
-use crate::board::move_id;
+use crate::board::{move_id, MoveId};
 
 /// Most moves of a position (the capacity of a `MoveList`).
 pub(super) const MAX_MOVES: usize = 256;
@@ -55,8 +55,8 @@ impl MovePicker {
     /// The picker of `moves` (the legal moves of the position of `color` to move).
     pub fn new(
         moves: &[Move],
-        killers: &[u32],
-        table_id: Option<u32>,
+        killers: &[MoveId],
+        table_id: Option<MoveId>,
         (history, color): (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) -> MovePicker {
@@ -205,7 +205,7 @@ mod tests {
         std::iter::from_fn(|| picker.next(pos)).collect()
     }
 
-    fn picker_of(moves: &[Move], killers: &[u32], history: &History) -> MovePicker {
+    fn picker_of(moves: &[Move], killers: &[MoveId], history: &History) -> MovePicker {
         MovePicker::new(moves, killers, None, (history, Color::White), None)
     }
 

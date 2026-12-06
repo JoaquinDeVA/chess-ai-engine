@@ -3,13 +3,14 @@
 use shakmaty::Position;
 
 use super::{NodeResult, Search, Window};
+use crate::board::MoveId;
 use crate::search::scores::{at_ply, for_table};
 use crate::search::transposition_table::Bound;
 
 /// What the table said about a node.
 pub(super) struct TableProbe {
     /// The best move the entry remembers, to be tried first.
-    pub(super) table_move: Option<u32>,
+    pub(super) table_move: Option<MoveId>,
     /// Whether a value searched this deep cannot depend on the fifty-move clock.
     pub(super) fifty_move_safe: bool,
     /// The value that ends the node, when the entry is deep enough and exact for the window.

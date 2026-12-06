@@ -4,7 +4,7 @@ use shakmaty::{Move, MoveList};
 
 use super::move_list::NodeMoves;
 use super::{NodeContext, NodeResult, Search, Window};
-use crate::board::{is_noisy, move_id};
+use crate::board::{is_noisy, move_id, MoveId};
 use crate::search::params;
 use crate::search::scores::INFINITE;
 
@@ -17,7 +17,7 @@ impl Search<'_> {
         node_moves: NodeMoves,
         mut window: Window,
         depth_remaining: i32,
-        table_move: Option<u32>,
+        table_move: Option<MoveId>,
         futility_value: Option<i32>,
     ) -> NodeResult {
         let NodeMoves {

@@ -308,27 +308,18 @@ impl GameState {
         self.apply_keyed(m, key);
     }
 
-    /// Like apply, with the key after the move already computed.
+    /// Like apply, with the key after the move already computed (`key` must be that of the
+    /// position after `m`; debug builds check it).
     pub fn apply_keyed(&mut self, m: Move, key: Key) {
         let rights = self.pos.castles().castling_rights();
         let had_legal_ep = self.pos.legal_ep_square().is_some();
-        self.undo_stack.push(Undo {
-            pos: self.pos.clone(),
-            irreversible_from: self.irreversible_from,
-            has_repeated: self.has_repeated,
-        });
+        let previous = self.pos.clone();
         let zeroing = m.role() == Role::Pawn || m.is_capture();
         self.pos.play_unchecked(m);
+        debug_assert_eq!(key, zobrist(&self.pos), "the key is not that of the position");
         let irreversible =
             zeroing || had_legal_ep || self.pos.castles().castling_rights() != rights;
-        if irreversible {
-            self.irreversible_from = self.keys.len();
-            self.has_repeated = false;
-        } else {
-            self.has_repeated =
-                self.has_repeated || self.keys[self.irreversible_from..].contains(&key);
-        }
-        self.keys.push(key);
+        self.push(previous, key, irreversible);
     }
 
     /// Pass the turn (a null move): the same position with the other side to move and no en passant
@@ -345,13 +336,37 @@ impl GameState {
             .clone()
             .swap_turn()
             .expect("a null move is only played when the side to move is not in check");
+        let previous = std::mem::replace(&mut self.pos, passed);
+        self.push(previous, key, false);
+    }
+
+    /// Extend the history with `key`, the position after a move from `previous`; an irreversible
+    /// move starts the history over.
+    fn push(&mut self, previous: Chess, key: Key, irreversible: bool) {
         self.undo_stack.push(Undo {
-            pos: std::mem::replace(&mut self.pos, passed),
+            pos: previous,
             irreversible_from: self.irreversible_from,
             has_repeated: self.has_repeated,
         });
-        self.has_repeated = self.has_repeated || self.keys[self.irreversible_from..].contains(&key);
+        if irreversible {
+            self.irreversible_from = self.keys.len();
+            self.has_repeated = false;
+        } else {
+            self.has_repeated = self.has_repeated || self.occurred_before(key);
+        }
         self.keys.push(key);
+    }
+
+    /// Whether `key`, the position about to follow the last of the history, is already in it. Every
+    /// ply changes the side to move, which the key includes, so only every second position back
+    /// can match.
+    fn occurred_before(&self, key: Key) -> bool {
+        self.keys[self.irreversible_from..]
+            .iter()
+            .rev()
+            .skip(1)
+            .step_by(2)
+            .any(|&k| k == key)
     }
 
     /// Take back the last move played with [`GameState::apply`] or [`GameState::apply_null`].

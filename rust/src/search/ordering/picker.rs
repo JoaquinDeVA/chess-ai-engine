@@ -14,10 +14,12 @@ use shakmaty::{Chess, Color, Move, MoveList};
 use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
 use crate::board::{move_id, MoveId};
 
-/// Most moves of a position (the capacity of a `MoveList`).
+/// Most moves of a position (218 is the most known; the keys have room for 256).
 pub(super) const MAX_MOVES: usize = 256;
 /// Bits of a key that hold the position before sorting.
 const ORDER_BITS: u32 = 8;
+// The position before sorting must fit in those bits.
+const _: () = assert!(MAX_MOVES <= 1 << ORDER_BITS);
 /// Key of a capture found to lose material, until the last stage hands it out.
 const LOSING: i64 = i64::MIN;
 

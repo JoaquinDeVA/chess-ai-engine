@@ -15,7 +15,7 @@ from tests.lab.models.positions import frame
 def reference_bucket(model: NeuralEvalModel, board: chess.Board) -> int:
     """The output unit of ``board``: its pieces on the board, four counts per bucket of eight."""
     buckets = model.layers[-1][0].shape[1]
-    return (len(board.piece_map()) - 1) * buckets // 32
+    return (len(board.piece_map()) - 1) * buckets // _core.MAX_OUTPUT_BUCKETS
 
 
 def dense_logit(model: NeuralEvalModel, board: chess.Board) -> float:

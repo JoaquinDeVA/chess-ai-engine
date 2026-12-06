@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::board::{position_from_fen, uci_string, GameState, MoveId};
-use crate::eval::{Layer, Net, INPUTS};
+use crate::eval::{Layer, Net, INPUTS, PIECE_INPUTS};
 use crate::search::*;
 
 /// A network that sees only material: the side to move's expected score is
@@ -11,12 +11,13 @@ use crate::search::*;
 pub(super) fn material() -> Net {
     let value = |role: usize| [1.0, 3.0, 3.0, 5.0, 9.0, 0.0][role];
     // First layer INPUTS -> 8 (the width is a multiple of 8): unit 0 adds the material of the side
-    // to move, unit 1 the opponent's (inputs 0..384 and 384..768, 64 squares per piece type),
-    // divided by 40 to stay below the clip at 1; the other six units stay at 0.
-    // the threat inputs have no weight
+    // to move, unit 1 the opponent's (the two halves of the piece inputs, 64 squares per piece type),
+    // divided by 40 to stay below the clip at 1; the other six units stay at 0. The threat inputs
+    // (from `PIECE_INPUTS` on) have no weight.
     let mut weights = vec![0.0; INPUTS * 8];
-    for input in 0..768 {
-        let (unit, role) = (input / 384, (input % 384) / 64);
+    let block = PIECE_INPUTS / 2;
+    for input in 0..PIECE_INPUTS {
+        let (unit, role) = (input / block, (input % block) / 64);
         weights[input * 8 + unit] = value(role) / 40.0;
     }
     let first = Layer::new(INPUTS, 8, weights, vec![0.0; 8]);

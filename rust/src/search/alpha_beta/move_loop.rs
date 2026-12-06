@@ -67,6 +67,11 @@ impl Search<'_> {
             if child > best_value {
                 best_value = child;
                 best_move = Some(id);
+                // Only a move that improves on `alpha` in a full window is part of the line: the
+                // null windows ask a question, they do not find a line.
+                if child > window.alpha && !window.is_null() {
+                    self.pv.set(ply, id);
+                }
             }
             if window.raise(best_value) {
                 self.memory

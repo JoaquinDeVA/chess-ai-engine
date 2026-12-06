@@ -23,6 +23,7 @@ impl Search<'_> {
         // narrowed below by the table and by the moves.
         let original_window = window;
         self.nodes += 1;
+        self.pv.clear(ply);
 
         let depth_remaining = if in_check && depth_remaining > 0 {
             depth_remaining + 1

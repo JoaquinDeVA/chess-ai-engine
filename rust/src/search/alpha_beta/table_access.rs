@@ -41,7 +41,7 @@ impl Search<'_> {
         if let Some(entry) = entry {
             self.memory.diagnostics.table_hit();
             // A restricted root is never cut by the table: its move may be one the list excludes.
-            let restricted_root = ply == 0 && self.options.root_moves.is_some();
+            let restricted_root = self.is_restricted_root(ply);
             if fifty_move_safe && entry.depth >= depth_remaining && !restricted_root {
                 let value = at_ply(entry.value, ply);
                 match entry.flag {

@@ -3,7 +3,7 @@
 use shakmaty::{Chess, Color, Move, Position};
 
 use super::reductions::null_move_reduction;
-use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
+use super::{Arrival, NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
 use crate::board::gives_check;
 use crate::search::params;
 
@@ -12,10 +12,9 @@ impl Search<'_> {
     /// check, is taken as the value of the node.
     pub(super) fn reverse_futility_value(
         &mut self,
-        context: &NodeContext,
+        context: &mut NodeContext,
         depth_remaining: i32,
         window: Window,
-        static_cache: &mut Option<i32>,
     ) -> Option<i32> {
         if context.ply > 0
             && depth_remaining <= params::rfp_up_to_depth()
@@ -23,7 +22,7 @@ impl Search<'_> {
             && window.is_null()
             && window.is_eval()
         {
-            let value = self.cached_static_value(static_cache);
+            let value = self.cached_static_value(context);
             let margin = params::rfp_margin_per_ply() * depth_remaining;
             if value - window.beta >= margin {
                 return Some(value);
@@ -38,13 +37,11 @@ impl Search<'_> {
     /// Returns the bound when passing the turn already cuts.
     pub(super) fn null_move_cut(
         &mut self,
-        context: &NodeContext,
+        context: &mut NodeContext,
         depth_remaining: i32,
         beta: i32,
-        allow_null: bool,
-        static_cache: &mut Option<i32>,
     ) -> Option<NodeResult> {
-        if !(allow_null
+        if !(context.allow_null
             && context.ply > 0
             && depth_remaining >= params::null_move_from_depth()
             && !context.in_check
@@ -52,7 +49,7 @@ impl Search<'_> {
         {
             return None;
         }
-        let value = self.cached_static_value(static_cache);
+        let value = self.cached_static_value(context);
         if value < beta {
             return None;
         }
@@ -67,9 +64,7 @@ impl Search<'_> {
             just_below_beta.child(),
             depth_remaining - 1 - reduction,
             context.ply + 1,
-            false,
-            // The side that passed was not in check, so nothing attacks the other king either.
-            false,
+            Arrival::NULL_MOVE,
         );
         self.undo();
         if !self.truncated && -reply >= beta {
@@ -82,15 +77,14 @@ impl Search<'_> {
     /// the node is not shallow: in check, too deep, or with bounds in the range of the mates.
     pub(super) fn futility_value(
         &mut self,
-        context: &NodeContext,
+        context: &mut NodeContext,
         depth_remaining: i32,
         window: Window,
-        static_cache: &mut Option<i32>,
     ) -> Option<i32> {
         let shallow = !context.in_check
             && depth_remaining <= params::shallow_up_to_depth()
             && window.is_eval();
-        shallow.then(|| self.cached_static_value(static_cache))
+        shallow.then(|| self.cached_static_value(context))
     }
 
     /// Whether the quiet move `m` is skipped: the static value is so far from the (current)

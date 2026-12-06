@@ -3,7 +3,7 @@
 use shakmaty::{MoveList, Position};
 
 use super::{Search, Window};
-use crate::board::{has_legal_move, legal_moves};
+use crate::board::{has_legal_move, legal_moves, noisy_moves};
 use crate::search::ordering::{order_noisy, see_ge};
 use crate::search::scores::INFINITE;
 
@@ -36,7 +36,7 @@ impl Search<'_> {
         if plies_left == 0 || window.raise(value) {
             return value;
         }
-        let noisy = order_noisy(legal_moves(self.state.pos()));
+        let noisy = order_noisy(noisy_moves(self.state.pos()));
         self.search_horizon(window, plies_left, ply, &noisy, false, value)
     }
 

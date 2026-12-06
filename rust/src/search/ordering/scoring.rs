@@ -5,7 +5,6 @@ use shakmaty::{Move, MoveList, Role};
 
 use super::picker::MAX_MOVES;
 use super::sort_descending;
-use crate::board::is_noisy;
 
 fn piece_order(role: Role) -> i32 {
     role as i32
@@ -42,9 +41,8 @@ fn noisy_score(m: &Move) -> i32 {
     10 * (victim + promotion) - piece_order(m.role())
 }
 
-/// The captures and promotions of `moves`, the most valuable first (stable among equal scores).
+/// The captures and promotions `noisy`, the most valuable first (stable among equal scores).
 pub fn order_noisy(mut noisy: MoveList) -> MoveList {
-    noisy.retain(|m| is_noisy(m));
     let mut keys: ArrayVec<i32, MAX_MOVES> = noisy.iter().map(noisy_score).collect();
     sort_descending(&mut noisy, &mut keys);
     noisy
@@ -53,14 +51,15 @@ pub fn order_noisy(mut noisy: MoveList) -> MoveList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::{is_noisy, noisy_moves};
     use crate::search::ordering::test_support::position;
-    use shakmaty::{CastlingMode, Position};
+    use shakmaty::CastlingMode;
 
     #[test]
     fn the_quiescence_tries_the_biggest_gain_first() {
         // Capturing and queening (79), pawn takes queen (49) and queening alone (39), among others.
         let pos = position("1r2k3/P7/8/3q4/2P1N3/8/8/4K3 w - - 0 1");
-        let ordered = order_noisy(pos.legal_moves());
+        let ordered = order_noisy(noisy_moves(&pos));
         let names: Vec<String> = ordered
             .iter()
             .map(|m| m.to_uci(CastlingMode::Standard).to_string())

@@ -15,8 +15,10 @@ use shakmaty::{
     Position, Rank, Role, Square,
 };
 
+mod noisy;
 mod tactics;
 
+pub use noisy::noisy_moves;
 pub use tactics::{gives_check, is_noisy, least_valuable_attacker, piece_value};
 
 /// The FEN of the starting position.

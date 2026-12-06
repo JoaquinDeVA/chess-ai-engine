@@ -90,8 +90,11 @@ impl UciEngine {
     }
 
     pub fn run(mut self) {
-        for line in io::stdin().lock().lines() {
-            let line = line.expect("stdin is readable");
+        // A line that is not UTF-8 is read with replacement characters: it is one more unknown
+        // command, not the end of the engine. A stdin that cannot be read ends the session.
+        for line in io::stdin().lock().split(b'\n') {
+            let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line);
             let words: Vec<&str> = line.split_whitespace().collect();
             let Some((&command, args)) = words.split_first() else {
                 continue;

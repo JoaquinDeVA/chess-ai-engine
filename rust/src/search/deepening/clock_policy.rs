@@ -1,14 +1,20 @@
-//! The clock policy of the deepening: how long the soft limit is stretched, and which iterations
-//! are not worth starting.
+//! The clock policy of a search: how the time left is shared out among the moves, how long the soft
+//! limit is stretched, and which iterations are not worth starting.
 //!
 //! All the constants of the clock live here, as `const`: they are not in `params!` because the
 //! tuner plays at fixed nodes and would not feel them.
 
-use crate::search::control::Control;
+use crate::search::control::{Control, TimeLimits};
 
 /// Time of an iteration over the time of the one before it, rounded down (measured: median 2.4,
 /// 46 % above 2.5, 23 % above 4).
 const NEXT_ITERATION_COST: f64 = 3.5;
+/// Seconds kept back on every move for the GUI and the pipes, so that the move arrives in time.
+const MOVE_OVERHEAD: f64 = 0.05;
+/// Share of the base that is the soft limit. The deepening scales it (`soft_scale`: stability and
+/// node share, 2.0 on average from `SCALE_FROM_DEPTH`), so the moves end up using about 0.8 of the
+/// base.
+const SOFT_SHARE: f64 = 0.4;
 /// An iteration is not started either when it would end more than this many times past the scaled
 /// soft limit: it would spend far more than the move was given (the cut it risks is the hard one).
 const SOFT_OVERRUN: f64 = 4.0;
@@ -22,6 +28,35 @@ const STABILITY_SCALE: [f64; 5] = [2.5, 1.2, 0.9, 0.8, 0.75];
 const NODE_SHARE_PIVOT: f64 = 1.5;
 /// Slope of that factor per unit of node share.
 const NODE_SHARE_SCALE: f64 = 1.35;
+
+impl TimeLimits {
+    /// Soft and hard limits of one move, in seconds from its start, for a game clock with `time_left`
+    /// seconds, an `increment` per move and, if the protocol says so, `moves_to_go` to the next
+    /// time control. The base is the time left over the moves to go plus three quarters of the
+    /// increment, minus the overhead; the soft limit is `SOFT_SHARE` of the base and the hard one
+    /// three times the base, but never more than 40 % of the time left.
+    pub fn for_clock(
+        time_left: f64,
+        increment: f64,
+        moves_to_go: Option<u32>,
+        move_number: u32,
+    ) -> TimeLimits {
+        let horizon = moves_to_go.map_or(game_horizon(move_number), |n| {
+            f64::from(n.max(1)).min(game_horizon(move_number))
+        });
+        let base = (time_left / horizon + increment * 0.75 - MOVE_OVERHEAD).max(0.01);
+        let hard = (base * 3.0)
+            .min(time_left * 0.4)
+            .min((time_left - MOVE_OVERHEAD).max(0.01));
+        TimeLimits::new((base * SOFT_SHARE).min(hard), hard)
+    }
+}
+
+/// Moves the time left is spread over when `movestogo` does not say (or says more): 59 on the first
+/// move, one fewer every move, never fewer than 20.
+fn game_horizon(move_number: u32) -> f64 {
+    (60.0 - f64::from(move_number)).max(20.0)
+}
 
 /// Whether the deepening stops after completing `depth` in `seconds`: the soft limit, scaled by how
 /// settled the best move is, has passed, or the next iteration is not worth starting. The caller
@@ -71,5 +106,33 @@ mod tests {
         let settled = soft_scale(SCALE_FROM_DEPTH, 9, 0.9);
         assert!((fresh - 2.5 * 1.2 * 1.35).abs() < 1e-9, "{fresh}");
         assert!(settled < 0.65 && settled < fresh, "{settled}");
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn spreads_time_and_counts_increment() {
+        let limits = TimeLimits::for_clock(60.0, 1.0, None, 60);
+        assert!(close(limits.soft(), 1.48) && close(limits.hard(), 11.1));
+
+        let limits = TimeLimits::for_clock(60.0, 1.0, None, 1);
+        assert!(close(limits.soft(), 0.4 * (60.0 / 59.0 + 0.7)));
+
+        let limits = TimeLimits::for_clock(2.0, 1.0, None, 60);
+        assert!(close(limits.soft(), 0.4 * 0.8));
+    }
+
+    #[test]
+    fn hard_limit_never_eats_the_clock() {
+        for time_left in [0.02, 0.1, 1.0, 5.0] {
+            let limits = TimeLimits::for_clock(time_left, 2.0, Some(1), 1);
+            assert!(
+                limits.soft() <= limits.hard() && limits.hard() <= time_left * 0.4 + 0.01,
+                "{time_left}: {}",
+                limits.hard()
+            );
+        }
     }
 }

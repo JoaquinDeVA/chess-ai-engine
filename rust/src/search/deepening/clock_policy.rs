@@ -1,5 +1,8 @@
 //! The clock policy of the deepening: how long the soft limit is stretched, and which iterations
 //! are not worth starting.
+//!
+//! All the constants of the clock live here, as `const`: they are not in `params!` because the
+//! tuner plays at fixed nodes and would not feel them.
 
 use crate::search::control::Control;
 
@@ -17,6 +20,7 @@ const STABILITY_SCALE: [f64; 5] = [2.5, 1.2, 0.9, 0.8, 0.75];
 /// Factor of the soft limit by the share `f` of the nodes spent under the best move:
 /// `(NODE_SHARE_PIVOT - f) * NODE_SHARE_SCALE`, from 2.0 (f = 0) to 0.68 (f = 1).
 const NODE_SHARE_PIVOT: f64 = 1.5;
+/// Slope of that factor per unit of node share.
 const NODE_SHARE_SCALE: f64 = 1.35;
 
 /// Whether the deepening stops after completing `depth` in `seconds`: the soft limit, scaled by how

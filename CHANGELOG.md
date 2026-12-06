@@ -21,6 +21,7 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-06 | `4b74f3e` | feat | `uci spsa` lists two more constants of the tree, the null-move base reduction and the continuation-history halving threshold, with their current values; the LMR table is rebuilt when a `tune` build changes `lmr_base` or `lmr_divisor` | `uci bench 1` nodes, production build | 52,219 → 52,219 (same per position) | 0 % |
 | 2026-12-06 | `2d45a2a` | fix | Lazy SMP helper threads find their root by ply instead of by remaining depth, so the check extension no longer turns a ply-1 node into a root (which lost its table move) nor leaves a root in check unrotated | bench 1 nodes, single thread | 52,219 → 52,219 (same per position); not measured with several threads | 0 % |
 | 2026-12-05 | `193b2ba` | feat | the core reads a model file with a third layer: a hidden head of its own per output bucket, eight hidden units at a time; a file without it keeps the linear path | bench 5 nps, default net (3 alternated runs) | 1,185,000 → 1,175,000; nodes 52,219 → 52,219 | −0.8 % |
 | 2026-12-05 | `ed137c0` | feat | laboratory: `net_pst_threats_w128_ob8h16_both`, the playing network with a `256 → 16 → 1` head in each of its 8 buckets | not measured | — | — |

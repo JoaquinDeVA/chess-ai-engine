@@ -43,8 +43,8 @@ fn noisy_score(m: &Move) -> i32 {
 }
 
 /// The captures and promotions of `moves`, the most valuable first (stable among equal scores).
-pub fn order_noisy(moves: &[Move]) -> MoveList {
-    let mut noisy: MoveList = moves.iter().filter(|m| is_noisy(m)).copied().collect();
+pub fn order_noisy(mut noisy: MoveList) -> MoveList {
+    noisy.retain(|m| is_noisy(m));
     let mut keys: ArrayVec<i32, MAX_MOVES> = noisy.iter().map(noisy_score).collect();
     sort_descending(&mut noisy, &mut keys);
     noisy
@@ -60,8 +60,7 @@ mod tests {
     fn the_quiescence_tries_the_biggest_gain_first() {
         // Capturing and queening (79), pawn takes queen (49) and queening alone (39), among others.
         let pos = position("1r2k3/P7/8/3q4/2P1N3/8/8/4K3 w - - 0 1");
-        let moves: Vec<Move> = pos.legal_moves().into_iter().collect();
-        let ordered = order_noisy(&moves);
+        let ordered = order_noisy(pos.legal_moves());
         let names: Vec<String> = ordered
             .iter()
             .map(|m| m.to_uci(CastlingMode::Standard).to_string())

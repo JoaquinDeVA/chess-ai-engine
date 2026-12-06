@@ -63,7 +63,7 @@ impl Search<'_> {
                 return (self.terminal_value(None, ply), None);
             }
         }
-        let node_moves = self.node_moves(&context, &moves, depth_remaining, probe.table_move);
+        let node_moves = self.node_moves(&context, &moves, probe.table_move);
         let depth_remaining = internal_iterative_reduction(depth_remaining, ply, probe.table_move);
         let futility_value =
             self.futility_value(&context, depth_remaining, window, &mut static_cache);

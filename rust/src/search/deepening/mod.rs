@@ -29,8 +29,8 @@ use voting::vote;
 /// `min_depth` iterations are complete; the hard limit cuts the tree at any time. An iteration cut by the hard limit is discarded unless it is the very first.
 ///
 /// With `memory.threads > 1` the other threads search the same position and share the table (Lazy
-/// SMP); the move is always the one of the main thread. `control.stop` is that of the main thread
-/// and is not used by the helpers' copies.
+/// SMP); the main thread's move is the candidate and the helpers vote on it (see [`vote`]).
+/// `control.stop` is that of the main thread and is not used by the helpers' copies.
 pub fn iterative_deepening(
     state: &mut GameState,
     net: &Net,
@@ -43,8 +43,8 @@ pub fn iterative_deepening(
     if memory.threads <= 1 {
         return deepen(state, net, memory, options, max_depth, control, None);
     }
-    // Helpers only fill the shared table; the main thread alone decides the move, so the result
-    // does not depend on how the threads interleave. They stop when the main thread is done.
+    // Helpers fill the shared table and vote on the main thread's move at the end, so the result
+    // can depend on how the threads interleave. They stop when the main thread is done.
     let stop = AtomicBool::new(false);
     let helper_nodes = AtomicU64::new(0);
     let main_depth = AtomicUsize::new(0);

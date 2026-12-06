@@ -175,6 +175,7 @@ impl NetState<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::START_FEN;
     use crate::board::{legal_moves, position_from_fen};
     use crate::eval::net::dummy::{head_net, net};
 
@@ -192,7 +193,7 @@ mod tests {
             (seed >> 33) as usize % n
         };
         let starts = [
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            START_FEN,
             "r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NP1N2/PPPQ1PPP/R3K2R w KQkq - 0 1",
             "r3k2r/1P4P1/8/3pP3/8/8/1p4p1/R3K2R w KQkq d6 0 1",
         ];

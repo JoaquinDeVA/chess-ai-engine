@@ -1,9 +1,9 @@
 //! The rules of the core: move generation by perft, and the end of the game.
 
-use _core::board::{legal_moves, position_from_fen, GameState, Outcome};
+use _core::board::{legal_moves, position_from_fen, GameState, Outcome, START_FEN};
 use shakmaty::{Chess, Color, Position};
 
-const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const START: &str = START_FEN;
 const KIWIPETE: &str = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
 
 fn perft(pos: &Chess, depth: u32) -> u64 {

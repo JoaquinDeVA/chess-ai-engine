@@ -2,16 +2,13 @@
 
 use super::helpers::{limits, material, no_time};
 use crate::board::GameState;
+use crate::board::START_FEN;
 use crate::search::{alpha_beta, Control, Options};
 
 #[test]
 fn the_root_searches_when_a_move_can_repeat_a_third_time() {
     let shuffle = ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1"];
-    let mut state = GameState::from_moves(
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-        &shuffle.map(String::from),
-    )
-    .unwrap();
+    let mut state = GameState::from_moves(START_FEN, &shuffle.map(String::from)).unwrap();
     let mut memory = crate::search::Memory::default();
     let result = alpha_beta(
         &mut state,

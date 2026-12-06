@@ -129,6 +129,7 @@ pub(super) fn threats(pos: &Chess) -> [f32; THREAT_INPUTS] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::START_FEN;
     use crate::board::{least_valuable_attacker, piece_value, position_from_fen};
 
     /// The five threat inputs of a position, in order.
@@ -145,7 +146,7 @@ mod tests {
 
     #[test]
     fn nothing_is_en_prise_at_the_start() {
-        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let start = START_FEN;
         assert_rounded(&threat_values(start), &[0.0; 5]);
     }
 
@@ -199,7 +200,7 @@ mod tests {
         let fens = [
             "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
             "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            START_FEN,
         ];
         for fen in fens {
             for stride in 1..8 {

@@ -23,10 +23,11 @@ pub fn encode(pos: &Chess) -> ArrayVec<(usize, f32), MAX_ENTRIES> {
 mod tests {
     use super::*;
     use crate::board::position_from_fen;
+    use crate::board::START_FEN;
 
     #[test]
     fn the_start_position_has_a_piece_entry_per_piece_and_then_the_threats() {
-        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let start = START_FEN;
         let entries = encode(&position_from_fen(start).unwrap());
         let indices: Vec<usize> = entries.iter().map(|&(index, _)| index).collect();
         let values: Vec<f32> = entries.iter().map(|&(_, value)| value).collect();

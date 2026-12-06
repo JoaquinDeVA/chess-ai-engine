@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use _core::board::{position_from_fen, uci_string};
+use _core::board::{position_from_fen, uci_string, START_FEN};
 use _core::knowledge::book::OpeningBook;
 use _core::knowledge::tablebase::EndgameTablebase;
 
@@ -12,7 +12,7 @@ fn root() -> PathBuf {
 
 #[test]
 fn the_book_returns_the_entry_of_a_position_and_nothing_else() {
-    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    let start = START_FEN;
     let key = _core::knowledge::book::fen_key(start);
     let book = OpeningBook::from_entries([(key, "e2e4".to_string())]);
     let pos = position_from_fen(start).unwrap();
@@ -53,11 +53,7 @@ fn a_mate_in_one_is_the_only_move_left() {
 #[test]
 fn positions_the_tables_do_not_cover_give_no_moves() {
     let tables = EndgameTablebase::open(&root().join("tests/data/syzygy")).unwrap();
-    assert!(root_moves(
-        &tables,
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-    )
-    .is_none());
+    assert!(root_moves(&tables, START_FEN).is_none());
 }
 
 #[test]

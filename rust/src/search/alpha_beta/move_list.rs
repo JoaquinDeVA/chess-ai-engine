@@ -29,7 +29,7 @@ impl Search<'_> {
         let stored = self.memory.killers.get(context.ply);
         killer_ids[..stored.len()].copy_from_slice(stored);
         let killer_count = stored.len();
-        let restricted = context.ply == 0 && self.options.root_moves.is_some();
+        let restricted = self.is_restricted_root(context.ply);
         let helper_root = context.ply == 0 && self.root_rotation > 0;
         let listed = restricted || helper_root;
         let mut picker = MovePicker::new(
@@ -44,7 +44,7 @@ impl Search<'_> {
         if listed {
             let pos = self.state.pos();
             let mut ordered: MoveList = std::iter::from_fn(|| picker.next(pos)).collect();
-            if let (0, Some(allowed)) = (context.ply, &self.options.root_moves) {
+            if let Some(allowed) = self.options.root_moves.as_ref().filter(|_| restricted) {
                 let kept: MoveList = ordered
                     .iter()
                     .filter(|m| allowed.contains(&move_id(m)))

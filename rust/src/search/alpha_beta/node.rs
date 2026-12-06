@@ -3,7 +3,7 @@
 use shakmaty::{MoveList, Position};
 
 use super::reductions::internal_iterative_reduction;
-use super::{NodeContext, NodeResult, Search, Window};
+use super::{Arrival, NodeContext, NodeResult, Search, Window};
 use crate::board::legal_moves;
 
 impl Search<'_> {
@@ -16,9 +16,9 @@ impl Search<'_> {
         mut window: Window,
         depth_remaining: i32,
         ply: i32,
-        allow_null: bool,
-        in_check: bool,
+        arrival: Arrival,
     ) -> NodeResult {
+        let in_check = arrival.in_check;
         // The window as it came in: the table flag is decided against it, not against the one
         // narrowed below by the table and by the moves.
         let original_window = window;
@@ -46,15 +46,8 @@ impl Search<'_> {
             return (value, None);
         }
 
-        let context = self.node_context(ply, in_check);
-        let mut static_cache: Option<i32> = None;
-        if let Some(cut) = self.pruned_value(
-            &context,
-            depth_remaining,
-            window,
-            allow_null,
-            &mut static_cache,
-        ) {
+        let mut context = self.node_context(ply, arrival);
+        if let Some(cut) = self.pruned_value(&mut context, depth_remaining, window) {
             return cut;
         }
         if deferred {
@@ -65,8 +58,7 @@ impl Search<'_> {
         }
         let node_moves = self.node_moves(&context, &moves, probe.table_move);
         let depth_remaining = internal_iterative_reduction(depth_remaining, ply, probe.table_move);
-        let futility_value =
-            self.futility_value(&context, depth_remaining, window, &mut static_cache);
+        let futility_value = self.futility_value(&mut context, depth_remaining, window);
         let result = self.search_moves(
             &context,
             node_moves,
@@ -130,24 +122,14 @@ impl Search<'_> {
     /// the null move.
     fn pruned_value(
         &mut self,
-        context: &NodeContext,
+        context: &mut NodeContext,
         depth_remaining: i32,
         window: Window,
-        allow_null: bool,
-        static_cache: &mut Option<i32>,
     ) -> Option<NodeResult> {
-        if let Some(value) =
-            self.reverse_futility_value(context, depth_remaining, window, static_cache)
-        {
+        if let Some(value) = self.reverse_futility_value(context, depth_remaining, window) {
             return Some((value, None));
         }
-        self.null_move_cut(
-            context,
-            depth_remaining,
-            window.beta,
-            allow_null,
-            static_cache,
-        )
+        self.null_move_cut(context, depth_remaining, window.beta)
     }
 
     /// Value of a node whose game is over (mate, stalemate, draw), `None` if it goes on.
@@ -167,19 +149,14 @@ impl Search<'_> {
         }
     }
 
-    fn node_context(&self, ply: i32, in_check: bool) -> NodeContext {
-        let mover = self.state.turn();
-        let previous_piece_to = self
-            .played
-            .last()
-            .copied()
-            .flatten()
-            .map(|(_, piece_to)| piece_to);
+    fn node_context(&self, ply: i32, arrival: Arrival) -> NodeContext {
         NodeContext {
             ply,
-            in_check,
-            mover,
-            previous_piece_to,
+            in_check: arrival.in_check,
+            mover: self.state.turn(),
+            previous_piece_to: arrival.previous,
+            allow_null: arrival.allow_null,
+            static_value: None,
         }
     }
 }

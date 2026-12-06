@@ -2,9 +2,11 @@
 
 use shakmaty::{Move, MoveList};
 
+use super::child_search::Reducible;
 use super::move_list::NodeMoves;
 use super::{NodeContext, NodeResult, Search, Window};
 use crate::board::{is_noisy, move_id, MoveId};
+use crate::search::ordering::piece_to;
 use crate::search::params;
 use crate::search::scores::INFINITE;
 
@@ -38,10 +40,16 @@ impl Search<'_> {
             let id = move_id(&m);
             let quiet = !is_noisy(&m);
             let ordinary = quiet && !killers.contains(&id);
-            // Reducible: a quiet move, not a killer, in a node that is not in check. `Some` carries
+            // Reducible: a quiet move, not a killer, in a node that is not in check; it carries
             // whether the history says the move has cut before.
-            let late = (!context.in_check && ordinary)
-                .then(|| self.memory.history.score(mover, &m) > params::lmr_history_threshold());
+            let reducible = if !context.in_check && ordinary {
+                Reducible::Yes {
+                    favorable_history: self.memory.history.score(mover, &m)
+                        > params::lmr_history_threshold(),
+                }
+            } else {
+                Reducible::No
+            };
             if index > 0 && ordinary {
                 if let Some(value) = futility_value {
                     if self.is_futile(&m, value, depth_remaining, window.alpha) {
@@ -50,8 +58,10 @@ impl Search<'_> {
                 }
             }
             let nodes_before = self.nodes;
+            let piece_to = piece_to(&m);
             self.apply(m);
-            let child = self.search_child(context, index, window, depth_remaining, late);
+            let child =
+                self.search_child(context, index, window, depth_remaining, reducible, piece_to);
             self.undo();
             if ply == 0 {
                 self.root_nodes.push((id, self.nodes - nodes_before));

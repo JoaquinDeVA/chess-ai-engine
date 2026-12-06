@@ -23,7 +23,6 @@ use shakmaty::{Color, Move, Position};
 use super::control::Control;
 use super::memory::Memory;
 use super::options::Options;
-use super::ordering::piece_to;
 use super::scores::{INFINITE, MATE};
 use crate::board::{legal_moves, move_id, GameState, MoveId};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
@@ -81,6 +80,26 @@ impl Window {
 /// A value and the best move found for it (`None` when the node has none to give).
 type NodeResult = (i32, Option<MoveId>);
 
+/// How a node was reached, as its parent knows it.
+#[derive(Clone, Copy)]
+struct Arrival {
+    /// Whether the side to move at the node is in check.
+    in_check: bool,
+    /// Whether the node may try the null move (not twice in a row).
+    allow_null: bool,
+    /// Piece-and-target of the move that led here (`None` at the root and after a pass).
+    previous: Option<usize>,
+}
+
+impl Arrival {
+    const NULL_MOVE: Arrival = Arrival {
+        // The side that passed was not in check, so nothing attacks the other king either.
+        in_check: false,
+        allow_null: false,
+        previous: None,
+    };
+}
+
 /// What the stages of one node need to know about who moves and what was just played.
 struct NodeContext {
     ply: i32,
@@ -88,6 +107,10 @@ struct NodeContext {
     mover: Color,
     /// Piece-and-target of the move that led here (`None` at the root and after a pass).
     previous_piece_to: Option<usize>,
+    /// Whether the node may try the null move.
+    allow_null: bool,
+    /// The static value of the node, evaluated at most once for all the techniques that ask for it.
+    static_value: Option<i32>,
 }
 
 struct Search<'a> {
@@ -105,8 +128,6 @@ struct Search<'a> {
     net_state: NetState<'a>,
     /// Nodes spent under each root move, by move id (the clock reads how settled the best one is).
     root_nodes: Vec<(MoveId, u64)>,
-    /// The moves played from the root to this node, `None` for a passed turn.
-    played: Vec<Option<(MoveId, usize)>>,
 }
 
 impl Search<'_> {
@@ -120,6 +141,11 @@ impl Search<'_> {
         }
     }
 
+    /// Whether `ply` is the root and the caller listed the moves it may play.
+    fn is_restricted_root(&self, ply: i32) -> bool {
+        ply == 0 && self.options.root_moves.is_some()
+    }
+
     /// Static value of the position for the side to move.
     fn static_value(&mut self) -> i32 {
         if cfg!(feature = "search-diagnostics") {
@@ -130,8 +156,10 @@ impl Search<'_> {
     }
 
     /// The static value of the node, evaluated once for all the techniques that ask for it.
-    fn cached_static_value(&mut self, cache: &mut Option<i32>) -> i32 {
-        *cache.get_or_insert_with(|| self.static_value())
+    fn cached_static_value(&mut self, context: &mut NodeContext) -> i32 {
+        *context
+            .static_value
+            .get_or_insert_with(|| self.static_value())
     }
 
     /// Play `m` in the game state and in the incremental evaluation. The order matters: the child
@@ -141,14 +169,12 @@ impl Search<'_> {
         let child_key = crate::board::zobrist_after(self.state.pos(), self.state.key(), &m);
         self.memory.table.prefetch(&child_key);
         self.net_state.apply(self.state.pos(), &m);
-        self.played.push(Some((move_id(&m), piece_to(&m))));
         self.state.apply_keyed(m, child_key);
     }
 
     /// Pass the turn in the game state and in the incremental evaluation.
     fn apply_null(&mut self) {
         self.net_state.apply_null();
-        self.played.push(None);
         self.state.apply_null();
     }
 
@@ -156,7 +182,6 @@ impl Search<'_> {
     fn undo(&mut self) {
         self.state.undo();
         self.net_state.undo();
-        self.played.pop();
     }
 }
 
@@ -213,10 +238,13 @@ pub(in crate::search) fn rotated_alpha_beta(
         next_clock_check: 0,
         net_state: NetState::new(net, &root),
         root_nodes: Vec::new(),
-        played: Vec::new(),
     };
-    let in_check = root.is_check();
-    let (value, best) = search.node(Window::FULL, max_depth, 0, true, in_check);
+    let arrival = Arrival {
+        in_check: root.is_check(),
+        allow_null: true,
+        previous: None,
+    };
+    let (value, best) = search.node(Window::FULL, max_depth, 0, arrival);
     let best_nodes: u64 = search
         .root_nodes
         .iter()

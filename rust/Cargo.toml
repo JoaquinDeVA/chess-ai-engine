@@ -34,3 +34,19 @@ debug = false
 
 [profile.tune]
 inherits = "release"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+cloned_instead_of_copied = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+manual_let_else = "warn"
+semicolon_if_nothing_returned = "warn"
+unnested_or_patterns = "warn"
+redundant_closure_for_method_calls = "warn"

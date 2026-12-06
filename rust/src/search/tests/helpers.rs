@@ -67,7 +67,7 @@ pub(super) fn run(
     tick: f64,
 ) -> (Option<String>, Stats) {
     run_with(fen, soft_limit, hard_limit, tick, |control| {
-        control.max_depth = max_depth
+        control.max_depth = max_depth;
     })
 }
 

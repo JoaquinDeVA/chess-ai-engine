@@ -5,12 +5,14 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from chess_engine import _core
-from chess_engine.uci import NO_CLOCK_MOVE_TIME
 
 #: Threads an AI gets by default against a person, at most.
 DEFAULT_THREADS = max(1, min(4, os.cpu_count() or 1))
 #: Deepest iteration the window lets a person set; the default is no limit (the clock decides).
 MAX_SETTABLE_DEPTH = _core.MAX_DEPTH
+
+#: Seconds per move when there is no clock and no fixed time.
+NO_CLOCK_MOVE_TIME = 3.0
 
 #: Name shown on the board for an AI.
 AI_NAME = "AI"

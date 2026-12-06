@@ -93,12 +93,18 @@ fn run_time_to_depth() {
 /// uci bench [repetitions] [model.json]
 /// ```
 ///
-/// `[repetitions]` defaults to 5. `[model.json]`, when present, replaces the compiled-in network.
+/// `[repetitions]`, at least 1, defaults to 5. `[model.json]`, when present, replaces the compiled-in network.
 fn run_bench() {
-    let repetitions = std::env::args()
-        .nth(2)
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(5);
+    let repetitions = match std::env::args().nth(2) {
+        None => 5,
+        Some(n) => match n.parse::<usize>() {
+            Ok(n) if n > 0 => n,
+            _ => {
+                eprintln!("usage: uci bench [repetitions >= 1] [model.json]");
+                std::process::exit(1);
+            }
+        },
+    };
     match std::env::args().nth(3) {
         Some(path) => bench(
             &load_model_file(&path).unwrap_or_else(|e| panic!("bench model {path}: {e}")),

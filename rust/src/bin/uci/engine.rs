@@ -233,11 +233,11 @@ impl UciEngine {
     fn set_position(&mut self, args: &[&str]) {
         match args.first() {
             Some(&"startpos") => {
-                self.position = position::parse(START_FEN.into(), &args[1..], Some(&self.position))
+                self.position = position::parse(START_FEN.into(), &args[1..], Some(&self.position));
             }
             Some(&"fen") if args.len() >= 7 => {
                 self.position =
-                    position::parse(args[1..7].join(" "), &args[7..], Some(&self.position))
+                    position::parse(args[1..7].join(" "), &args[7..], Some(&self.position));
             }
             _ => println!("info string position needs startpos or fen"),
         }

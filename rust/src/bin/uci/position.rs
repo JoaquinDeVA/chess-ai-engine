@@ -33,7 +33,7 @@ pub fn parse(fen: String, rest: &[&str], previous: Option<&UciPosition>) -> UciP
         .iter()
         .skip_while(|word| **word != "moves")
         .skip(1)
-        .map(|word| word.to_string())
+        .map(ToString::to_string)
         .collect();
     let extended = previous
         .filter(|p| p.fen == fen && moves.starts_with(&p.moves))

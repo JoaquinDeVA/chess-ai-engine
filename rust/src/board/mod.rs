@@ -223,7 +223,7 @@ pub fn position_from_fen(fen: &str) -> Result<Chess, String> {
         .map_err(|e| format!("invalid FEN {fen:?}: {e}"))?;
     parsed
         .into_position(CastlingMode::Standard)
-        .or_else(|e| e.ignore_too_much_material())
+        .or_else(shakmaty::PositionError::ignore_too_much_material)
         .or_else(|e: shakmaty::PositionError<Chess>| e.ignore_impossible_check())
         .map_err(|e| format!("illegal position {fen:?}: {e}"))
 }

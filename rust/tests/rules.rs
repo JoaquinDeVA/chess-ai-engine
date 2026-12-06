@@ -29,7 +29,7 @@ fn perft_counts_match_the_published_ones() {
 }
 
 fn outcome(fen: &str, moves: &[&str]) -> Option<Outcome> {
-    let moves: Vec<String> = moves.iter().map(|m| m.to_string()).collect();
+    let moves: Vec<String> = moves.iter().map(ToString::to_string).collect();
     let state = GameState::from_moves(fen, &moves).unwrap();
     state.outcome(&legal_moves(state.pos()))
 }

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from chess_engine import _core
-from chess_lab.models.definitions import NeuralEvalModel
+from chess_lab.models.definitions import KingPawnZoneModel, NeuralEvalModel
 from chess_lab.models.target import Representation
 from tests.conftest import SmallModel, mover_score, random_net, random_positions
 from tests.core.reference import (
@@ -65,13 +65,14 @@ def keras_logits(model: NeuralEvalModel, boards: list[chess.Board]) -> np.ndarra
     from chess_lab.training.epochs import FitConfig, encode_frame
     from chess_lab.training.neural import _assign, _keras_network, _padded, _training_keras
 
-    width = _core.MAX_ENTRIES
+    family = _core.FEATURE_SETS[model.feature_set]
     network, parts = _keras_network(
-        _training_keras(FitConfig.threads), [w.shape for w, _ in model.layers], width, 0.0
+        _training_keras(FitConfig.threads), [w.shape for w, _ in model.layers], family, 0.0
     )
     _assign(parts, model.layers)
-    index, value, _ = _padded(encode_frame(Representation(), frame(boards)))
-    return np.asarray(network.predict([index, value], verbose=0)).reshape(-1)
+    encoded = encode_frame(Representation(), frame(boards), model.feature_set)
+    index, value, rival, _ = _padded(encoded, model.feature_set)
+    return np.asarray(network.predict([index, value, rival], verbose=0)).reshape(-1)
 
 
 @pytest.mark.parametrize("model_class", BOTH_MODELS)
@@ -208,3 +209,68 @@ def test_a_network_must_have_the_rows_of_its_features():
         _core.Evaluator.network((w0, b0), (w1, b1), "pst_threats_kpz")
     with pytest.raises(ValueError):
         _core.Evaluator.network((w0, b0), (w1, b1), "pst_slotted")
+
+
+#: Squares of the kings in each block of the piece rows: f1-h1, a1-c1, d1-e1 and anywhere else.
+WHITE_KINGS = [chess.G1, chess.B1, chess.E1, chess.E4]
+BLACK_KINGS = [chess.G8, chess.B8, chess.E8, chess.E5]
+#: The other pieces, pawns first and with every structure: doubled (a2, a3, f6, f7), isolated
+#: (a3, h7, c5), passed (c5, g3) and blocked.
+PIECE_POOL = [
+    (chess.A2, "P"), (chess.A3, "P"), (chess.C5, "P"), (chess.G3, "P"), (chess.F2, "P"),
+    (chess.H2, "P"), (chess.D4, "P"), (chess.C2, "P"),
+    (chess.H7, "p"), (chess.F7, "p"), (chess.F6, "p"), (chess.B7, "p"), (chess.D6, "p"),
+    (chess.C7, "p"), (chess.G7, "p"), (chess.A6, "p"),
+    (chess.D1, "Q"), (chess.A1, "R"), (chess.H1, "R"), (chess.C1, "B"), (chess.C3, "N"),
+    (chess.F3, "N"), (chess.D3, "B"),
+    (chess.D8, "q"), (chess.A8, "r"), (chess.H8, "r"), (chess.C8, "b"), (chess.C6, "n"),
+    (chess.F8, "b"), (chess.H5, "n"),
+]  # fmt: skip
+
+
+def kpz_boards() -> list[chess.Board]:
+    """Boards with each king in each of its four blocks, in each of the eight output buckets
+    (3, 7, ..., 31 pieces), with either side to move; the illegal ones are left out."""
+    boards = []
+    for white in WHITE_KINGS:
+        for black in BLACK_KINGS:
+            for pieces in range(3, 33, 4):
+                for turn in (chess.WHITE, chess.BLACK):
+                    board = chess.Board(None)
+                    board.set_piece_at(white, chess.Piece.from_symbol("K"))
+                    board.set_piece_at(black, chess.Piece.from_symbol("k"))
+                    for square, symbol in PIECE_POOL[: pieces - 2]:
+                        board.set_piece_at(square, chess.Piece.from_symbol(symbol))
+                    board.turn = turn
+                    if board.is_valid():
+                        boards.append(board)
+    return boards
+
+
+def kpz_net(seed: int) -> KingPawnZoneModel:
+    """A kpz network whose weights keep the accumulators inside ``(0, 1)`` most of the time."""
+    model = random_net(seed=seed, model_class=KingPawnZoneModel)
+    rng = np.random.default_rng(seed)
+    (w0, b0), (w1, b1) = model.layers
+    model.layers = [
+        (rng.normal(0.0, 0.1, w0.shape), rng.normal(0.3, 0.1, b0.shape)),
+        (w1, b1),
+    ]
+    return model
+
+
+def test_the_training_graph_computes_what_the_core_does_for_kpz_in_every_output_bucket():
+    model = kpz_net(seed=13)
+    boards = kpz_boards()
+    evaluator = model.evaluator()
+    _, _, rival_bucket = _core.encode_many([b.fen() for b in boards], "pst_threats_kpz")
+    assert set(rival_bucket.tolist()) == {0, 1, 2, 3}
+    assert {reference_bucket(model, b) for b in boards} == set(range(8))
+    kinds = {(i - KPZ_PIECE_INPUTS) // 128 for b in boards for i in active_kpz(b)[0] if
+             KPZ_PIECE_INPUTS <= i < KPZ_PIECE_INPUTS + KPZ_PAWN_INPUTS}  # fmt: skip
+    assert kinds == {0, 1, 2}
+    for board, logit in zip(boards, keras_logits(model, boards), strict=True):
+        assert logit == pytest.approx(kpz_logit(model.layers, board), abs=1e-4), board.fen()
+        assert evaluator.evaluate(board.fen(), board.turn) == pytest.approx(
+            mover_score(logit), abs=1e-5
+        ), board.fen()

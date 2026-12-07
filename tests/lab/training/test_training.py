@@ -164,6 +164,25 @@ class TestCommandLineWithDoubles:
         assert "representation" in training and "date" in training and "commit" in training
         assert "Effort 40" in capsys.readouterr().out
 
+    def test_the_model_named_on_the_command_line_is_the_one_trained_and_carded(
+        self, fake_training, monkeypatch
+    ):
+        fitted = []
+
+        def fit(model_class, *_, **__):
+            fitted.append(model_class)
+            return FakeModel(), {"train_rows": 900, "seconds": 5.0, "config": {}}
+
+        monkeypatch.setattr(train_cli, "fit", fit)
+        name = "net_pst_threats_kpz_w128_ob8_both"
+        argv = ["--model", name, "--effort", "40", "--raw", "r", "--sidecar", "s"]
+        assert train_cli.main(argv) == 0
+        assert [cls.name for cls in fitted] == [name]
+        card = cards.load_card(f"{name}@e40")
+        assert card["features"] == "pst_threats_kpz" and "4 blocks" in card["architecture"]
+        with pytest.raises(SystemExit):
+            train_cli.main(["--model", "net_unknown", "--effort", "40"])
+
     def test_init_needs_a_tag(self, fake_training):
         with pytest.raises(SystemExit):
             self.train("--init", "net_pst_threats_w128_ob8_both@e15")

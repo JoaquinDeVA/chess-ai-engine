@@ -13,7 +13,7 @@ from chess_lab.models.target import Representation
 from chess_lab.training import epochs
 from chess_lab.training.neural import _padded
 from tests.conftest import random_positions
-from tests.core.reference import active
+from tests.core.reference import active, active_kpz
 from tests.lab.models.positions import frame
 
 
@@ -22,9 +22,11 @@ def _batches():
     return [frame(boards[i : i + 40]) for i in range(0, len(boards), 40)]
 
 
-def _encoded(batches, workers=1, cache_dir=None):
+def _encoded(batches, workers=1, cache_dir=None, features="pst_threats"):
     with epochs._featurization_pool(workers) as executor:
-        return list(epochs.encoded_frames(Representation(), batches, workers, executor, cache_dir))
+        return list(
+            epochs.encoded_frames(Representation(), batches, workers, executor, cache_dir, features)
+        )
 
 
 def _same(a, b):
@@ -33,14 +35,47 @@ def _same(a, b):
 
 def test_an_encoded_frame_gives_the_tensors_of_the_reference():
     boards = random_positions(10, seed=3)
-    index, value, targets = _padded(epochs.encode_frame(Representation(), frame(boards)))
-    assert index.dtype == np.int32 and value.dtype == targets.dtype == np.float32
-    assert len(targets) == 10
+    encoded = epochs.encode_frame(Representation(), frame(boards))
+    assert len(encoded) == 3  # the frames of pst_threats have no rival bucket, as when first cached
+    index, value, rival, targets = _padded(encoded, "pst_threats")
+    assert index.dtype == rival.dtype == np.int32 and value.dtype == targets.dtype == np.float32
+    assert len(targets) == 10 and not rival.any()
     for row, board in enumerate(boards):
         indices, wanted = active(board)
         padding = [0] * (_core.MAX_ENTRIES - len(indices))
         assert index[row].tolist() == [i + 1 for i in indices] + padding
         np.testing.assert_allclose(value[row], wanted + padding, rtol=1e-6)
+
+
+def test_a_kpz_frame_holds_the_rows_of_the_reference_and_the_king_block_of_the_rival():
+    boards = random_positions(10, seed=3)
+    encoded = epochs.encode_frame(Representation(), frame(boards), "pst_threats_kpz")
+    assert len(encoded) == 4 and encoded[3].dtype == np.uint8
+    index, value, rival, targets = _padded(encoded, "pst_threats_kpz")
+    max_entries = _core.FEATURE_SETS["pst_threats_kpz"]["max_entries"]
+    assert index.shape == value.shape == (10, max_entries) and len(targets) == 10
+    for row, board in enumerate(boards):
+        indices, wanted, rival_bucket = active_kpz(board)
+        padding = [0] * (max_entries - len(indices))
+        assert index[row].tolist() == [i + 1 for i in indices] + padding
+        np.testing.assert_allclose(value[row], wanted + padding, rtol=1e-6)
+        assert rival[row] == rival_bucket
+
+
+def test_the_cache_keeps_the_rival_bucket_of_kpz_and_reads_it_back_without_encoding(
+    tmp_path, monkeypatch
+):
+    plain = _encoded(_batches(), features="pst_threats_kpz")
+    cached = _encoded(_batches(), cache_dir=tmp_path, features="pst_threats_kpz")
+    assert all(len(frame_) == 4 for frame_ in plain)
+    assert all(_same(a, b) for a, b in zip(plain, cached, strict=True))
+
+    def never(*_, **__):
+        raise AssertionError("encoded a batch despite the cache")
+
+    monkeypatch.setattr(epochs, "encode_frame", never)
+    again = _encoded([], cache_dir=tmp_path, features="pst_threats_kpz")
+    assert all(_same(a, b) for a, b in zip(plain, again, strict=True))
 
 
 def test_the_cache_gives_the_same_frames_and_a_second_run_does_not_encode(tmp_path, monkeypatch):

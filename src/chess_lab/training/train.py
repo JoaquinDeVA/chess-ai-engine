@@ -23,7 +23,7 @@ from chess_lab.defaults import (
     add_data_arguments,
     format_duration,
 )
-from chess_lab.models.definitions import Layer, NeuralEvalModel, load_model
+from chess_lab.models.definitions import MODELS, Layer, load_model
 from chess_lab.models.store.cards import clear_measurements, current_commit, today, update_card
 from chess_lab.models.store.loader import artifact_path
 from chess_lab.models.target import DEFAULT_MATE_KEEP, Representation
@@ -59,7 +59,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 def _parser() -> argparse.ArgumentParser:
     """The options of the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True, choices=[NeuralEvalModel.name])
+    parser.add_argument("--model", required=True, choices=list(MODELS))
     parser.add_argument("--output", type=Path, help="where to save (default: data/models)")
     parser.add_argument("--effort", type=int, help="models: effort level 0-100")
     parser.add_argument("--seed", type=int, default=SAMPLE_SEED, help="seed of the TRAIN sample")
@@ -376,7 +376,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("--effort is required")
         return 2
     try:
-        return train_by_effort(args, NeuralEvalModel)
+        return train_by_effort(args, MODELS[args.model])
     except (ValueError, TypeError) as error:
         print(error)
         return 2

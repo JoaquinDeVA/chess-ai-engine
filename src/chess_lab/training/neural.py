@@ -40,8 +40,10 @@ _INIT_SEED = 0
 #: Rows per call of the validation forward pass.
 _PREDICT_BATCH = 4096
 
-#: Piece inputs, the mover's block and then the opponent's; the dense inputs come after.
+#: Piece rows of one block of the king of the view: the mover's pieces and then the rival's.
 PIECE_INPUTS: int = _core.PIECE_INPUTS
+#: Rows of a pawn kind for the mover's pawns and then for the rival's.
+_PAWN_KIND_ROWS = 128
 
 
 def new_model(model_class: type, rep: Optional[Representation] = None) -> NeuralEvalModel:
@@ -86,20 +88,26 @@ def warm_layers(source: NeuralEvalModel, model_class: type) -> List[Layer]:
     return [(weights.copy(), bias.copy()) for weights, bias in source.layers]
 
 
-def _padded(encoded: EncodedFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _padded(
+    encoded: EncodedFrame, features: str
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The tensors of an encoded frame for the accumulator.
 
-    Index ``0`` is padding, whose value is ``0``; a piece entry is worth 1 and the threat entries
-    of each row, which follow its pieces, take the values of ``threats`` in order.
+    Index ``0`` is padding, whose value is ``0``; a piece or pawn entry is worth 1 and the dense
+    entries of each row, which come last, take the values of ``threats`` in order.
 
-    :param encoded: ``(index, threats, targets)`` as made by :func:`encode_frame`.
-    :return: ``(index, value, targets)`` with ``index`` of dtype int32 and ``value`` of float32,
-        both of shape ``(rows, MAX_ENTRIES)``.
+    :param encoded: ``(index, threats, targets[, rival_bucket])`` as made by :func:`encode_frame`.
+    :param features: Name of the inputs of the frame, a key of ``_core.FEATURE_SETS``.
+    :return: ``(index, value, rival_bucket, targets)`` with ``index`` and ``rival_bucket`` of dtype
+        int32 and ``value`` of float32; ``index`` and ``value`` have the shape ``(rows,
+        max_entries)``. A frame without ``rival_bucket`` gets zeros.
     """
-    index, threats, targets = encoded
+    index, threats, targets, *rival_bucket = encoded
+    family = _core.FEATURE_SETS[features]
     value = (index != 0).astype(np.float32)
-    value[index > _core.PIECE_INPUTS] = threats.ravel()
-    return index.astype(np.int32), value, targets
+    value[index > family["piece_inputs"] + family["pawn_inputs"]] = threats.ravel()
+    rival = rival_bucket[0].astype(np.int32) if rival_bucket else np.zeros(len(index), np.int32)
+    return index.astype(np.int32), value, rival, targets
 
 
 def _import_keras() -> Any:
@@ -162,9 +170,18 @@ def _accumulator_class(keras: Any) -> type:
     class SparseAccumulator(keras.layers.Layer):
         """Value-weighted sum of the rows of a table, clipped to ``[0, 1]``."""
 
-        def __init__(self, rows: int, units: int, l2: float, **kwargs: Any):
+        def __init__(
+            self,
+            rows: int,
+            units: int,
+            l2: float,
+            piece_inputs: int,
+            pawn_inputs: int,
+            **kwargs: Any,
+        ):
             super().__init__(**kwargs)
             self.rows, self.units, self.l2 = rows, units, l2
+            self.piece_inputs, self.pawn_inputs = piece_inputs, pawn_inputs
 
         def build(self, _input_shape: Any) -> None:
             # L2(c) penalises c * sum(w**2); half the coefficient gives gradient l2 * w.
@@ -182,51 +199,69 @@ def _accumulator_class(keras: Any) -> type:
             return keras.ops.clip(total + self.bias, 0.0, 1.0)
 
         def call(self, inputs: Any) -> Any:
-            index, value = inputs
+            index, value, rival_bucket = inputs
+            ops = keras.ops
             mover = self._sum(index, value)
-            # The rival's view of a piece is the other block of the same square; the dense entries
-            # (past the pieces) have no rival view. Feature ``i`` is index ``i + 1`` and index 0
-            # is padding.
+            # The rows of the rival's view (see the docstring of ``_core.encode_many``): a piece
+            # goes to the other block of its square, in the block of the king of the rival; a pawn
+            # input goes to the other block of 64 of its kind; the dense entries have no rival
+            # view. Feature ``i`` is index ``i + 1`` and index 0 is padding.
             feature = index - 1
-            piece = keras.ops.logical_and(index > 0, feature < PIECE_INPUTS)
-            swapped = keras.ops.mod(feature + PIECE_INPUTS // 2, PIECE_INPUTS)
-            rival_index = keras.ops.where(piece, swapped + 1, 0)
-            rival = self._sum(rival_index, keras.ops.where(piece, value, 0.0))
-            return keras.ops.concatenate([mover, rival], axis=-1)
+            piece = ops.logical_and(index > 0, feature < self.piece_inputs)
+            pawn = ops.logical_and(
+                ops.logical_and(
+                    feature >= self.piece_inputs, feature < self.piece_inputs + self.pawn_inputs
+                ),
+                index > 0,
+            )
+            block = ops.expand_dims(rival_bucket, -1) * PIECE_INPUTS
+            swapped = block + ops.mod(feature + PIECE_INPUTS // 2, PIECE_INPUTS)
+            half = _PAWN_KIND_ROWS // 2
+            other_pawns = feature + half - _PAWN_KIND_ROWS * ((feature // half) % 2)
+            rival_index = ops.where(piece, swapped + 1, ops.where(pawn, other_pawns + 1, 0))
+            rival = self._sum(rival_index, ops.where(ops.logical_or(piece, pawn), value, 0.0))
+            return ops.concatenate([mover, rival], axis=-1)
 
     return SparseAccumulator
 
 
 def _keras_network(
-    keras: Any, shapes: Sequence[Tuple[int, int]], width: int, l2: float
+    keras: Any, shapes: Sequence[Tuple[int, int]], family: Dict[str, int], l2: float
 ) -> Tuple[Any, List[Any]]:
     """The training network: the accumulator and the output layer of ``shapes``.
 
     With several output units, each row keeps the one of its bucket: its pieces are the entries
-    below ``PIECE_INPUTS``, as the core counts them.
+    below ``piece_inputs``, as the core counts them.
 
     :param keras: The ``keras`` module.
     :param shapes: ``(fan_in, fan_out)`` of the weight layers, accumulator first (see
         :meth:`~chess_lab.models.definitions.NeuralEvalModel.layer_shapes`).
-    :param width: Slots per input row.
+    :param family: The sizes of the inputs of the model, its entry of ``_core.FEATURE_SETS``.
     :param l2: Weight decay of the accumulator.
-    :return: The model (inputs: indices, values; output: logit) and its weight layers in order.
+    :return: The model (inputs: indices, values, rival bucket; output: logit) and its weight
+        layers in order.
     """
     accumulator = _accumulator_class(keras)(
-        rows=shapes[0][0] + 1, units=shapes[0][1], l2=l2, name="accumulator"
+        rows=shapes[0][0] + 1,
+        units=shapes[0][1],
+        l2=l2,
+        piece_inputs=family["piece_inputs"],
+        pawn_inputs=family["pawn_inputs"],
+        name="accumulator",
     )
-    index_in = keras.Input(shape=(width,), dtype="int32")
-    value_in = keras.Input(shape=(width,), dtype="float32")
+    index_in = keras.Input(shape=(family["max_entries"],), dtype="int32")
+    value_in = keras.Input(shape=(family["max_entries"],), dtype="float32")
+    rival_in = keras.Input(shape=(), dtype="int32")
     buckets = shapes[-1][1]
     output = keras.layers.Dense(buckets, kernel_initializer="he_normal", name="dense1")
-    logits = output(accumulator([index_in, value_in]))
+    logits = output(accumulator([index_in, value_in, rival_in]))
     if buckets > 1:
         ops = keras.ops
-        piece = ops.logical_and(index_in > 0, index_in - 1 < PIECE_INPUTS)
+        piece = ops.logical_and(index_in > 0, index_in - 1 < family["piece_inputs"])
         pieces = ops.sum(ops.cast(piece, "int32"), axis=1)
         bucket = ops.minimum((pieces - 1) * buckets // _core.MAX_OUTPUT_BUCKETS, buckets - 1)
         logits = ops.take_along_axis(logits, ops.expand_dims(bucket, -1), axis=1)
-    model = keras.Model([index_in, value_in], logits)
+    model = keras.Model([index_in, value_in, rival_in], logits)
     return model, [accumulator, output]
 
 
@@ -314,33 +349,40 @@ class _KerasTrainer:
         validation: pd.DataFrame,
         config: FitConfig,
         cache_dir: Optional[Path],
+        features: str,
     ):
         self.network, self.parts, self.rep, self.batches = network, parts, rep, batches
-        self.config, self.cache_dir = config, cache_dir
-        self.val_index, self.val_value, self.val_y = self.prepare(encode_frame(rep, validation))
+        self.config, self.cache_dir, self.features = config, cache_dir, features
+        self.val_index, self.val_value, self.val_rival, self.val_y = self.prepare(
+            encode_frame(rep, validation, features)
+        )
 
     def frames(self, executor: Optional[Executor]) -> Iterable[EncodedFrame]:
         return encoded_frames(
-            self.rep, self.batches(), self.config.workers, executor, self.cache_dir
+            self.rep, self.batches(), self.config.workers, executor, self.cache_dir, self.features
         )
 
-    def prepare(self, encoded: EncodedFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return _padded(encoded)
+    def prepare(
+        self, encoded: EncodedFrame
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        return _padded(encoded, self.features)
 
-    def train_batch(self, padded: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> Tuple[float, int]:
-        index, value, targets = padded
+    def train_batch(
+        self, padded: Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    ) -> Tuple[float, int]:
+        index, value, rival, targets = padded
         size, loss_sum = self.config.batch_size, 0.0
         for start in range(0, len(targets), size):
             stop = min(len(targets), start + size)
             loss = self.network.train_on_batch(
-                [index[start:stop], value[start:stop]], targets[start:stop, None]
+                [index[start:stop], value[start:stop], rival[start:stop]], targets[start:stop, None]
             )
             loss_sum += float(loss) * (stop - start)
         return loss_sum, len(targets)
 
     def validation_loss(self) -> float:
         val_z = self.network.predict(
-            [self.val_index, self.val_value], batch_size=_PREDICT_BATCH, verbose=0
+            [self.val_index, self.val_value, self.val_rival], batch_size=_PREDICT_BATCH, verbose=0
         ).reshape(-1)
         return float(np.mean(losses(val_z.astype(np.float64), self.val_y)))
 
@@ -361,7 +403,7 @@ def _compiled_network(model: NeuralEvalModel, config: FitConfig) -> Tuple[Any, L
     """
     keras = _training_keras(config.threads)
     shapes = [w.shape for w, _ in model.layers]
-    network, parts = _keras_network(keras, shapes, _core.MAX_ENTRIES, config.l2)
+    network, parts = _keras_network(keras, shapes, _core.FEATURE_SETS[model.feature_set], config.l2)
     _assign(parts, model.layers)
     network.compile(
         optimizer=keras.optimizers.Adam(learning_rate=config.lr),
@@ -416,6 +458,7 @@ def fit_stream(
         validation,
         config,
         cache_dir,
+        model.feature_set,
     )
     resume, initial_best = None, model.layers
     save = None

@@ -174,7 +174,7 @@ def calibrate(
     model, summary = fit(model_class, rep, data, rows, replace(config, max_epochs=1))
 
     started = time.perf_counter()
-    encode_frame(rep, data.validation)
+    encode_frame(rep, data.validation, model_class.feature_set)
     encode_seconds = time.perf_counter() - started
     evaluator = model.evaluator()
     started = time.perf_counter()

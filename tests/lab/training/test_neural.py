@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from chess_lab import atomic
-from chess_lab.models.definitions import NeuralEvalModel
+from chess_lab.models.definitions import KingPawnZoneModel, NeuralEvalModel
 from chess_lab.models.target import Representation
 from chess_lab.training import neural
 from chess_lab.training.epochs import FitConfig
@@ -70,7 +70,7 @@ class CutAfterOneEpoch:
         return self.frames
 
 
-@pytest.mark.parametrize("model_class", [SmallModel, NeuralEvalModel])
+@pytest.mark.parametrize("model_class", [SmallModel, NeuralEvalModel, KingPawnZoneModel])
 def test_a_fit_cut_after_an_epoch_resumes_as_if_it_had_not_stopped(tmp_path, model_class):
     boards = random_positions(64, seed=21)
     training, validation = [frame(boards[:48])], frame(boards[48:])

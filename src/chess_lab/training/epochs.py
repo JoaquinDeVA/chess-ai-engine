@@ -88,6 +88,7 @@ def encoded_frames(
     workers: int,
     executor: Optional[Executor],
     cache_dir: Optional[Path] = None,
+    features: str = _core.FEATURES,
 ) -> Iterator[EncodedFrame]:
     """Encoded frames in order, featurized by the pool when there is one.
 
@@ -100,6 +101,7 @@ def encoded_frames(
     :param workers: Number of workers (``1`` means no pool).
     :param executor: The pool, or None.
     :param cache_dir: Directory of the encoded frames, or None for no cache.
+    :param features: Name of the inputs, a key of ``_core.FEATURE_SETS``.
     :return: Iterator of :data:`EncodedFrame`, in the order of ``batches``.
     """
     complete = None
@@ -110,7 +112,7 @@ def encoded_frames(
             for index in range(int(complete.read_text())):
                 yield load_frame(cache_dir, index)
             return
-    encode = functools.partial(encode_frame, rep)
+    encode = functools.partial(encode_frame, rep, features=features)
     window = 2 * workers
     pending: deque = deque()  # (index, future)
     count = 0
@@ -318,7 +320,9 @@ def _resolve(item: Tuple[int, Any], cache_dir: Optional[Path]) -> EncodedFrame:
     return encoded
 
 
-def encode_frame(rep: Representation, frame: pd.DataFrame) -> EncodedFrame:
+def encode_frame(
+    rep: Representation, frame: pd.DataFrame, features: str = _core.FEATURES
+) -> EncodedFrame:
     """Active inputs of the rows of a frame, with their soft targets.
 
     The features come from the core (``_core.encode_many``); ``tests/core/reference.py`` is its reference.
@@ -326,17 +330,23 @@ def encode_frame(rep: Representation, frame: pd.DataFrame) -> EncodedFrame:
 
     :param rep: Representation; it sets the targets.
     :param frame: Rows with ``fen, cp, mate, white_to_move``.
-    :return: ``(index, threats, targets)``: the padded input indices (uint16) and the threat
-        values (float32) of ``_core.encode_many``, and one float32 target per row.
+    :param features: Name of the inputs, a key of ``_core.FEATURE_SETS``.
+    :return: ``(index, threats, targets)``: the padded input indices (uint16) and the dense
+        values (float32) of ``_core.encode_many``, and one float32 target per row. With king
+        blocks (``buckets > 1``) a fourth array, the ``rival_bucket`` (uint8); without them it
+        is always 0 and is not kept, so the frames of ``pst_threats`` are as they were.
     """
-    index, threats, _ = _core.encode_many(frame["fen"].tolist())
+    index, threats, rival_bucket = _core.encode_many(frame["fen"].tolist(), features)
     y = target(
         np.asarray(frame["cp"], dtype=np.float64),
         np.asarray(frame["mate"], dtype=np.float64),
         np.asarray(frame["white_to_move"], dtype=bool),
         rep,
     )
-    return index, threats, np.asarray(y, dtype=np.float32)
+    y = np.asarray(y, dtype=np.float32)
+    if _core.FEATURE_SETS[features]["buckets"] == 1:
+        return index, threats, y
+    return index, threats, y, rival_bucket
 
 
 @contextmanager

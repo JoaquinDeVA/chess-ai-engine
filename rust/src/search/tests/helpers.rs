@@ -26,7 +26,7 @@ pub(super) fn material() -> Net {
     let mut output = vec![0.0; 16];
     output[..2].copy_from_slice(&[2.0, -2.0]);
     let last = Layer::new(16, 1, output, vec![0.0]);
-    Net::new(first, last, None).unwrap()
+    Net::new(first, last).unwrap()
 }
 
 #[derive(Default)]

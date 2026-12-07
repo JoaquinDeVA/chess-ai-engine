@@ -135,6 +135,7 @@ is the first network. Measured on the compute node with `src/chess_lab/measure/r
 | `nodes_warm_k_vs_warm_ctl` | `net_ctx_k_w128_both@e15-warm-lr1e-4-ep100` against the same warm control, same recipe | 2,000 | +1.9 ± 12.9 | −0.02 | no verdict (cap, 2026-11-24); interval includes 0 |
 | `nodes_warm_mpk_vs_warm_ctl` | `net_ctx_mpk_w128_both@e15-warm-lr1e-4-ep100` against the same warm control, same recipe | 2,000 | +11.0 ± 12.8 | +0.88 | no verdict (cap, 2026-11-24); interval includes 0 |
 | `sprt_threats_w128_ob8_e100_vs_threats_w64_e100` | `net_pst_threats_w128_ob8_both@e100-lr1e-3` against `net_pst_threats_w64_both@e100`, binary `4e5ee36b8107` (`1311ef8`) | 464 | +166.7 ± 29.0 | +2.95 | H1 (2026-11-27): 279 wins, 72 losses, 113 draws; the new network plays since `14493f6` |
+| `nodes_threats_h16_e100_vs_threats_ob8_e100` | `net_pst_threats_w128_ob8h16_both@e100-lr1e-3` (a `256 → 16 → 1` head in each of 8 buckets) against `net_pst_threats_w128_ob8_both@e100-lr1e-3` at 190,000 nodes per move, SPRT [−5, 0] | 2,000 (1,000 rounds) | −6.6 ± 12.0 | −0.49 | no verdict (round cap, 2026-12-07); interval includes 0; retired for quality (it does not win per node) and for cost, see "Retired models" |
 
 Only H0, H1 or a `max_rounds` fixed before the match is a verdict ([Measurement](MEASUREMENT.md#stopping-before-the-verdict)): stopping when the 95 % interval first excludes 0 is a repeated look, which at these sizes rejects equal engines in 18 % to 38 % of the matches, not 5 %. The rows marked *interval at stop* were closed that way (up to 2026-11-23); they are kept as measured, with the interval as the evidence of the day, and are not reopened. A match stopped by hand without a bound or a preset cap is no verdict.
 All four `ctx` families lose per node (and `mpk` at 10 s + 0.2 s as well), so the `ctx` inputs lose on quality, not on the cost of the evaluation.
@@ -170,7 +171,7 @@ that plays today is therefore not exactly the one these three matches measured. 
 
 ## Retired models
 
-Retired on 2026-11-15; the weights were deleted (the code is in the history before `23696c0`). All matches: SPRT [0, 5],
+Retired on 2026-11-15; the weights were deleted (the code is in the history before `23696c0`). The hidden head of 2026-12-07 is the last row, with its own match and cost. All matches: SPRT [0, 5],
 10 s + 0.1 s, binary `cc258520bbdb` unless said (the node's configurations name `62998381c19b` for the `acc_` and `pst_` jobs and the unhashed `./uci` for the `model_` ones, which cannot be checked now). Measured on the compute node with `src/chess_lab/measure/roundrobin.py`; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job. **Orientative:**
 they are earlier than 2026-11-13 and some played without the accumulator (the hybrids and the king buckets until
 2026-11-09) or with the search of then.
@@ -186,11 +187,14 @@ they are earlier than 2026-11-13 and some played without the accumulator (the hy
 | `net_hybrid_w64` | width 64 against width 32 of the hybrid | `model_width_64_vs_32`, `net_hybrid_w64` against `net_hybrid_w32` | 1,612 | +44.0 ± 15.9 | +2.95 |
 | | the hybrid at 250,000 nodes per move | `model_terms_in_net_nodes`, `net_hybrid_w64` against `net_pst_w32` | 784 | +89.2 ± 22.5 | +2.95 |
 | `net_hybrid_w64`, `net_hybrid_k4_w64` | against the logistic model | `best_net_hybrid_w64_vs_linear` / `best_net_hybrid_k4_w64_vs_linear` against `linear_pst_terms@e30` | 888 / 900 | +82.1 ± 22.2 / +78.9 ± 21.6 | +2.95 / +2.95 |
+| `net_pst_threats_w128_ob8h16_both` | the playing network with a `256 → 16 → 1` head in each of its 8 buckets (retired 2026-12-07, code removed; reopened only if its cost falls) | `nodes_threats_h16_e100_vs_threats_ob8_e100` against `net_pst_threats_w128_ob8_both@e100-lr1e-3` at 190,000 nodes per move, SPRT [−5, 0] | 2,000 | −6.6 ± 12.0 | −0.49 |
 
 Rows with two matches give the network against `net_pst_w32` and against `net_pst_w64`; an LLR short of ±2.94 is a
 stopped match. Rule for retiring a model: for quality, when against the current one with the same binary and time
 control its interval excludes a gain above +5 Elo and it ties or loses; for cost, when the nodes per second it
 loses outweigh the quality it brings. A cost retirement can be reopened if the cost falls.
+
+The hidden head of `net_pst_threats_w128_ob8h16_both` was retired for both reasons. Quality: 1,000 rounds at a fixed 190,000 nodes per move ended with no verdict (LLR −0.49 of the bounds ±2.94), so it does not win per node. Cost: `uci bench 5` goes from 1,160,000 to 831,000 nodes/s (−28 %) and the evaluation from 3.84 to 4.33 µs (+13 %). It is reopened only if the cost falls. The stored card `net_pst_w128_ob8h16_both@e100-lr1e-3` and the static figures above are kept.
 
 ## Engine matches (Rust engine, fastchess)
 
@@ -242,7 +246,7 @@ rank close networks (above), and of the effort-100 networks with output buckets 
 | Change | Static evidence (Spearman; excess in nats, lower is better) | Games | Reading |
 |---|---|---|---|
 | Threat inputs | width 64, 30 M, same recipe: 0.7340 → 0.7489, excess 0.0776 → 0.0701. Width 128 with `ob8`, 195 M: 0.7579 → 0.7715, 0.0714 → 0.0654 (different learning rate); quiet excess unchanged (0.0444 → 0.0445), non-quiet 0.134 → 0.114 | +12.1 ± 9.4 and +40.7 ± 18.5 (no SPRT bound) | helps, on non-quiet positions |
-| Hidden head per bucket (`h16`) | against `ob8`: 0.7579 → 0.7678, quiet excess 0.0444 → 0.0415 (different learning rate and trials; a first run with a searched L2 got 0.7244) | none | promising, sensitive to the recipe, and the slowest |
+| Hidden head per bucket (`h16`) | against `ob8`: 0.7579 → 0.7678, quiet excess 0.0444 → 0.0415 (different learning rate and trials; a first run with a searched L2 got 0.7244) | −6.6 ± 12.0 per node, with the threat inputs (`nodes_threats_h16_e100_vs_threats_ob8_e100`) | retired: no gain in play and the slowest |
 | Output buckets (`ob8`) | 29 M, same recipe, against `net_pst_w128_both`: 0.7440 → 0.7389. There is no effort-100 network without buckets to compare with | −15.7 ± 23.7 per node; +7.3 ± 12.6 warm-started | no gain shown |
 | Width 128 → 256 | 29 M: 0.7440 → 0.7475, excess 0.0748 → 0.0742 | +6.6 ± 8.3 | little, at a lower speed |
 | Material, pawn-file and king inputs (`ctx_*`) | 29 M: 0.7372 to 0.7439 against 0.7440 | −31 to −86 per node from scratch; +1.9 and +11.0 warm-started, intervals include 0 | no gain shown |

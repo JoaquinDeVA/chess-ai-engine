@@ -8,7 +8,16 @@ from chess_engine import _core
 from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.target import Representation
 from tests.conftest import SmallModel, mover_score, random_net, random_positions
-from tests.core.reference import INPUTS, PIECE_INPUTS, active
+from tests.core.reference import (
+    INPUTS,
+    KPZ_BUCKETS,
+    KPZ_INPUTS,
+    KPZ_PAWN_INPUTS,
+    KPZ_PIECE_INPUTS,
+    PIECE_INPUTS,
+    active,
+    active_kpz,
+)
 from tests.lab.models.positions import frame
 
 
@@ -158,3 +167,44 @@ def test_the_two_sides_score_a_position_as_complements(model_class):
         white = evaluator.evaluate(board.fen(), True)
         black = evaluator.evaluate(board.fen(), False)
         assert white + black == pytest.approx(1.0, abs=1e-6)
+
+
+def kpz_logit(weights, board: chess.Board) -> float:
+    """Dense forward pass of a ``pst_threats_kpz`` network: the rows of the rival's view are built
+    from the mover's as the docstring of ``_core.encode_many`` says, so this checks that rule too."""
+    (w0, b0), (w1, b1) = weights
+    indices, values, rival_bucket = active_kpz(board)
+    mover, rival = np.zeros(KPZ_INPUTS), np.zeros(KPZ_INPUTS)
+    for index, value in zip(indices, values, strict=True):
+        mover[index] += value
+        if index < KPZ_PIECE_INPUTS:
+            swapped = (index % 768 + 384) % 768
+            rival[rival_bucket * 768 + swapped] += value
+        elif index < KPZ_PIECE_INPUTS + KPZ_PAWN_INPUTS:
+            rival[index - index % 128 + (index % 128 + 64) % 128] += value
+    h = np.concatenate([np.clip(mover @ w0 + b0, 0.0, 1.0), np.clip(rival @ w0 + b0, 0.0, 1.0)])
+    buckets = w1.shape[1]
+    return float((h @ w1 + b1)[(len(board.piece_map()) - 1) * buckets // 32])
+
+
+def test_the_core_scores_kpz_as_its_rows_say_with_the_rival_rows_derived_from_them():
+    rng = np.random.default_rng(11)
+    w0, b0 = rng.uniform(-0.5, 0.5, (KPZ_INPUTS, 16)), rng.uniform(-0.2, 0.2, 16)
+    w1, b1 = rng.uniform(-0.5, 0.5, (32, 8)), rng.uniform(-0.2, 0.2, 8)
+    evaluator = _core.Evaluator.network((w0, b0), (w1, b1), "pst_threats_kpz")
+    assert KPZ_BUCKETS == _core.FEATURE_SETS["pst_threats_kpz"]["buckets"]
+    boards = random_positions(40, seed=12) + [chess.Board(fen) for fen in EDGE_FENS]
+    for board in boards:
+        assert evaluator.evaluate(board.fen(), board.turn) == pytest.approx(
+            mover_score(kpz_logit(((w0, b0), (w1, b1)), board)), abs=1e-5
+        ), board.fen()
+
+
+def test_a_network_must_have_the_rows_of_its_features():
+    w0, b0 = np.zeros((INPUTS, 8)), np.zeros(8)
+    w1, b1 = np.zeros((16, 1)), np.zeros(1)
+    _core.Evaluator.network((w0, b0), (w1, b1))
+    with pytest.raises(ValueError):
+        _core.Evaluator.network((w0, b0), (w1, b1), "pst_threats_kpz")
+    with pytest.raises(ValueError):
+        _core.Evaluator.network((w0, b0), (w1, b1), "pst_slotted")

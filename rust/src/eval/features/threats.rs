@@ -16,17 +16,17 @@ const EN_PRISE_SCALE: f64 = 4.0;
 
 /// The squares the pieces of one side attack, own pieces included (so also the squares it
 /// defends), by class of the attackers that can win something over a defended piece.
-struct Attacks {
+pub(super) struct Attacks {
     pawns: Bitboard,
     /// Knights and bishops.
     minors: Bitboard,
     rooks: Bitboard,
     /// Every attacker, the queens and the king with them.
-    all: Bitboard,
+    pub(super) all: Bitboard,
 }
 
 /// What `side` attacks. Pawns by shifting the whole set, each other piece by its attack table.
-fn attacked_by(board: &Board, side: Color) -> Attacks {
+pub(super) fn attacked_by(board: &Board, side: Color) -> Attacks {
     let occupied = board.occupied();
     let mine = board.by_color(side);
     let pawns = (board.pawns() & mine).0;
@@ -104,13 +104,30 @@ fn en_prise(board: &Board, attacker: Color, attacks: &Attacks, defences: Bitboar
 /// The threat inputs: the mover's best capture, the opponent's, the pieces each side has en prise
 /// to the other, and whether the mover is in check.
 pub(super) fn threats(pos: &Chess) -> [f32; THREAT_INPUTS] {
+    let (mover_attacks, opponent_attacks) = attacks_of_both(pos);
+    threats_from(pos, &mover_attacks, &opponent_attacks)
+}
+
+/// What the side to move attacks and what its opponent does, in that order.
+pub(super) fn attacks_of_both(pos: &Chess) -> (Attacks, Attacks) {
+    let board = pos.board();
+    (
+        attacked_by(board, pos.turn()),
+        attacked_by(board, !pos.turn()),
+    )
+}
+
+/// The threat inputs from the attacks of the mover and of its opponent (see [`attacks_of_both`]).
+pub(super) fn threats_from(
+    pos: &Chess,
+    mover_attacks: &Attacks,
+    opponent_attacks: &Attacks,
+) -> [f32; THREAT_INPUTS] {
     let mover = pos.turn();
     let board = pos.board();
-    let mover_attacks = attacked_by(board, mover);
-    let opponent_attacks = attacked_by(board, !mover);
-    let (mover_gain, mover_count) = en_prise(board, mover, &mover_attacks, opponent_attacks.all);
+    let (mover_gain, mover_count) = en_prise(board, mover, mover_attacks, opponent_attacks.all);
     let (opponent_gain, opponent_count) =
-        en_prise(board, !mover, &opponent_attacks, mover_attacks.all);
+        en_prise(board, !mover, opponent_attacks, mover_attacks.all);
     let king = board.king_of(mover).expect("a king per side");
     [
         f64::from(mover_gain) / GAIN_SCALE,

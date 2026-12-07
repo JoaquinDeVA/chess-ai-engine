@@ -3,19 +3,17 @@
 //! reads the output.
 
 mod changes;
+mod kpz;
 mod logit;
 
 pub use logit::EVAL_LIMIT;
 
 use shakmaty::{Board, Chess, Color, Move, Position};
 
-use super::features::input_index;
+use super::features::{input_index, slot, Family};
 use super::net::Net;
 use changes::changes;
-
-fn slot(color: Color) -> usize {
-    usize::from(color == Color::Black)
-}
+use kpz::KpzFrame;
 
 /// Adds `row` to `acc`.
 fn add_row(acc: &mut [f32], row: &[f32]) {
@@ -60,6 +58,10 @@ const FIRST_FRAMES: usize = 2;
 ///
 /// The dense inputs (the threats) are not pieces: they are computed and added at every evaluation.
 ///
+/// With the inputs of `pst_threats_kpz` ([`kpz`]) each frame also keeps the king blocks and the pawn
+/// structure it was built with, in `kpz`; with those of `pst_threats` that stack is empty and no
+/// move touches it.
+///
 /// The search calls `apply` for every move it plays and `undo` when it takes it back, and `score`
 /// for the position it is in; the result equals that of a state built from scratch for the same
 /// position, up to the rounding of `f32` sums.
@@ -72,6 +74,9 @@ pub struct NetState<'a> {
     top: usize,
     /// The mover's accumulator with the dense inputs added.
     with_dense: Vec<f32>,
+    /// What each frame of `stack` needs besides its sums, for the inputs of `pst_threats_kpz`;
+    /// empty for those of `pst_threats`.
+    kpz: Vec<KpzFrame>,
 }
 
 impl<'a> NetState<'a> {
@@ -84,9 +89,14 @@ impl<'a> NetState<'a> {
             stack: vec![0.0; 2 * width * FIRST_FRAMES],
             top: 0,
             with_dense: vec![0.0; width],
+            kpz: Vec::new(),
         };
-        for mover in [Color::White, Color::Black] {
-            state.refresh(mover, pos.board());
+        if net.family() == Family::PstThreatsKpz {
+            state.start_kpz(pos.board());
+        } else {
+            for mover in [Color::White, Color::Black] {
+                state.refresh(mover, pos.board());
+            }
         }
         state
     }
@@ -127,6 +137,9 @@ impl NetState<'_> {
     /// The side to move in `pos` (the position before the move) plays `m`: each view adds the
     /// rows of the pieces that change.
     pub fn apply(&mut self, pos: &Chess, m: &Move) {
+        if !self.kpz.is_empty() {
+            return self.apply_kpz(pos, m);
+        }
         let (pieces, count) = changes(pos.turn(), m);
         self.step_up();
         let net = self.net;
@@ -164,6 +177,7 @@ impl NetState<'_> {
         self.step_up();
         let (parent, child) = self.parent_and_child();
         child.copy_from_slice(parent);
+        self.step_up_kpz();
     }
 
     /// Take back the last move played with `apply` or `apply_null`.
@@ -177,14 +191,27 @@ mod tests {
     use super::*;
     use crate::board::START_FEN;
     use crate::board::{legal_moves, position_from_fen};
+    use crate::eval::features::king_bucket;
     use crate::eval::net::dummy::net;
 
     /// The incremental and the full sums add the same `f32` terms in another order.
     const TOLERANCE: f32 = 1e-4;
 
+    /// What the random games of `check_net` went through.
+    #[derive(Default)]
+    struct Seen {
+        checked: usize,
+        castles: usize,
+        promotions: usize,
+        en_passant: usize,
+        captures: usize,
+        /// Moves after which the king of a view was in another block.
+        bucket_changes: usize,
+    }
+
     /// Plays random games, checking the incremental value against the full one after every move
-    /// and again after taking every move back; returns the moves checked and the castlings.
-    fn check_net(net: &Net) -> (usize, usize) {
+    /// and again after taking every move back; returns what the games went through.
+    fn check_net(net: &Net) -> Seen {
         let mut seed = 12345u64;
         let mut pick = |n: usize| {
             seed = seed
@@ -196,8 +223,12 @@ mod tests {
             START_FEN,
             "r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NP1N2/PPPQ1PPP/R3K2R w KQkq - 0 1",
             "r3k2r/1P4P1/8/3pP3/8/8/1p4p1/R3K2R w KQkq d6 0 1",
+            "4k3/pp3ppp/8/2pPp3/8/8/PPP2PPP/4K3 w - e6 0 1",
         ];
-        let (mut checked, mut castles) = (0, 0);
+        let blocks = |pos: &Chess| {
+            Color::ALL.map(|c| king_bucket(c, pos.board().king_of(c).expect("a king per side")))
+        };
+        let mut seen = Seen::default();
         for start in starts {
             for _ in 0..40 {
                 let mut pos = position_from_fen(start).unwrap();
@@ -209,17 +240,22 @@ mod tests {
                         break;
                     }
                     let m = moves[pick(moves.len())];
-                    castles += usize::from(matches!(m, Move::Castle { .. }));
+                    seen.castles += usize::from(matches!(m, Move::Castle { .. }));
+                    seen.en_passant += usize::from(matches!(m, Move::EnPassant { .. }));
+                    seen.promotions += usize::from(m.promotion().is_some());
+                    seen.captures += usize::from(m.is_capture());
+                    let before = blocks(&pos);
                     state.apply(&pos, &m);
                     trail.push(pos.clone());
                     pos.play_unchecked(m);
+                    seen.bucket_changes += usize::from(blocks(&pos) != before);
                     assert!(
                         (state.logit(&pos) - NetState::new(net, &pos).logit(&pos)).abs()
                             < TOLERANCE,
                         "{}",
                         crate::board::fen_of(&pos)
                     );
-                    checked += 1;
+                    seen.checked += 1;
                 }
                 while let Some(before) = trail.pop() {
                     state.undo();
@@ -231,13 +267,36 @@ mod tests {
                 }
             }
         }
-        assert!(checked > 5000, "{checked}");
-        assert!(castles > 0);
-        (checked, castles)
+        assert!(seen.checked > 5000, "{}", seen.checked);
+        assert!(seen.castles > 0 && seen.captures > 0);
+        seen
     }
 
     #[test]
     fn incremental_equals_full() {
-        check_net(&net());
+        check_net(&net(Family::PstThreats));
+    }
+
+    #[test]
+    fn incremental_equals_full_with_the_inputs_of_kpz() {
+        let seen = check_net(&net(Family::PstThreatsKpz));
+        assert!(seen.bucket_changes > 100, "{}", seen.bucket_changes);
+        assert!(seen.promotions > 0 && seen.en_passant > 0);
+    }
+
+    #[test]
+    fn a_null_move_keeps_the_sums_and_the_pawn_structure_of_kpz() {
+        let net = net(Family::PstThreatsKpz);
+        let pos = position_from_fen("4k3/pp3ppp/8/2pPp3/8/8/PPP2PPP/4K3 w - - 0 1").unwrap();
+        let mut state = NetState::new(&net, &pos);
+        let before = state.logit(&pos);
+        state.apply_null();
+        let swapped = position_from_fen("4k3/pp3ppp/8/2pPp3/8/8/PPP2PPP/4K3 b - - 0 1").unwrap();
+        assert!(
+            (state.logit(&swapped) - NetState::new(&net, &swapped).logit(&swapped)).abs()
+                < TOLERANCE
+        );
+        state.undo();
+        assert_eq!(state.logit(&pos), before);
     }
 }

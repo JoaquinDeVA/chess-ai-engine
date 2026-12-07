@@ -1,6 +1,7 @@
 """Widgets of the GUI, drawn offscreen (skipped when PySide6 is not installed)."""
 
 import os
+import threading
 
 import chess
 import pytest
@@ -8,7 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QPointF, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
@@ -43,6 +44,51 @@ class FakeBot:
     def close(self) -> None:
         pass
 
+    def kill(self) -> None:
+        pass
+
+
+class BlockingBot(FakeBot):
+    """An AI that searches until it is stopped (or killed); one that ignores ``stop`` hangs."""
+
+    def __init__(self, obeys_stop: bool = True):
+        self.obeys_stop = obeys_stop
+        self.searching, self.release = threading.Event(), threading.Event()
+        self.stops = self.closes = self.kills = 0
+
+    def get_move(self, board, clocks, increment):
+        self.searching.set()
+        if not self.release.wait(10):
+            raise EngineError("never released")
+        return next(iter(board.legal_moves))
+
+    def stop(self) -> None:
+        self.stops += 1
+        if self.obeys_stop:
+            self.release.set()
+
+    def close(self) -> None:
+        self.closes += 1
+
+    def kill(self) -> None:
+        self.kills += 1
+        self.release.set()
+
+
+class FlakyBot(FakeBot):
+    """An AI whose engine died: it cannot start another game."""
+
+    def __init__(self):
+        self.games = self.closes = 0
+
+    def on_game_start(self) -> None:
+        self.games += 1
+        if self.games > 1:
+            raise EngineError("the engine is not running")
+
+    def close(self) -> None:
+        self.closes += 1
+
 
 def wait_until(condition, milliseconds: int) -> None:
     """Run the event loop until ``condition()`` holds (the answer of a bot comes by signal)."""
@@ -50,6 +96,12 @@ def wait_until(condition, milliseconds: int) -> None:
         if condition():
             return
         QTest.qWait(10)
+
+
+def discard(window) -> None:
+    """Delete a window now: one left to the garbage collector dies in the middle of a later test."""
+    window.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def ai_setup(**kwargs) -> MatchSetup:
@@ -182,3 +234,120 @@ def test_main_window_starts_and_drops_a_game(app, monkeypatch):
     assert window.stack.currentWidget() is window.game
     window.show_setup()
     assert window.game is None and window.stack.currentWidget() is window.centred
+    discard(window)
+
+
+def start_search(page: GamePage, bot: BlockingBot) -> None:
+    """Play a move as the human and wait until the bot is thinking."""
+    page._human_move(chess.Move.from_uci("e2e4"))
+    wait_until(bot.searching.is_set, 5000)
+    assert bot.searching.is_set()
+
+
+def test_leaving_a_game_stops_the_search_and_keeps_the_engine(app):
+    bot = BlockingBot()
+    page = GamePage(ai_setup(), {chess.BLACK: bot})
+    start_search(page, bot)
+    assert page.close_game(keep_bots=True)
+    assert (bot.stops, bot.kills, bot.closes) == (1, 0, 0)
+
+
+def test_an_engine_that_does_not_stop_is_killed_and_not_kept(app, monkeypatch):
+    from chess_engine.gui import game_window
+
+    monkeypatch.setattr(game_window, "STOP_WAIT_MS", 100)
+    bot = BlockingBot(obeys_stop=False)
+    page = GamePage(ai_setup(), {chess.BLACK: bot})
+    start_search(page, bot)
+    assert not page.close_game(keep_bots=True)
+    assert (bot.kills, bot.closes) == (1, 1)
+
+
+def test_resigning_stops_the_search_and_its_answer_is_discarded(app):
+    bot = BlockingBot()
+    page = GamePage(ai_setup(), {chess.BLACK: bot})
+    try:
+        start_search(page, bot)
+        page._resign()
+        assert bot.stops >= 1
+        wait_until(lambda: page._thread is None, 5000)
+        assert page._thread is None
+        assert len(page.model.board.move_stack) == 1  # the answer did not play
+        assert page.model.outcome().score == "0-1"
+    finally:
+        page.close_game()
+
+
+def test_an_error_without_text_is_shown_with_its_type(app, monkeypatch):
+    shown = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda parent, title, text: shown.append((title, text))
+    )
+
+    class Failing(FakeBot):
+        def get_move(self, board, clocks, increment):
+            raise AssertionError()
+
+    page = GamePage(ai_setup(), {chess.BLACK: Failing()})
+    try:
+        page._human_move(chess.Move.from_uci("e2e4"))
+        wait_until(lambda: bool(shown), 5000)
+        assert shown == [("Engine error", "AssertionError")]
+        assert page.model.outcome().score == "1-0"  # resigned before the warning
+    finally:
+        page.close_game()
+
+
+def test_a_rematch_with_an_engine_that_died_starts_new_ones(app, monkeypatch):
+    from chess_engine.gui import game_window
+    from chess_engine.gui.app import MainWindow
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args))
+    engines = [FlakyBot(), FlakyBot()]
+    monkeypatch.setattr(game_window, "UciBot", lambda settings: engines.pop(0))
+    window = MainWindow()
+    window.start_game(ai_setup())
+    first = window.game.bots[chess.BLACK]
+    window.start_game(ai_setup(), rematch=True)
+    assert window.game is not None and window.stack.currentWidget() is window.game
+    assert window.game.bots[chess.BLACK] is not first
+    assert first.closes == 1 and shown == []
+    window.show_setup()
+    discard(window)
+
+
+def test_an_engine_that_does_not_start_is_a_warning_and_the_setup_stays(app, monkeypatch):
+    from chess_engine.gui import game_window
+    from chess_engine.gui.app import MainWindow
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: shown.append(text))
+
+    def missing(settings):
+        raise FileNotFoundError("the binary is missing")
+
+    monkeypatch.setattr(game_window, "UciBot", missing)
+    window = MainWindow()
+    window.start_game(ai_setup())
+    assert window.game is None and window.stack.currentWidget() is window.centred
+    discard(window)
+    assert shown == ["the binary is missing"]
+
+
+def test_a_page_that_cannot_start_closes_the_engines_it_started(app, monkeypatch):
+    from chess_engine.gui import game_window
+
+    started = [FlakyBot()]
+
+    def factory(settings):
+        if started:
+            return started.pop()
+        raise FileNotFoundError("the binary is missing")
+
+    monkeypatch.setattr(game_window, "UciBot", factory)
+    first = started[0]
+    both = MatchSetup(white=PlayerSetup(AISettings()), black=PlayerSetup(AISettings()), base=None)
+    with pytest.raises(FileNotFoundError):
+        GamePage(both)
+    assert first.closes == 1

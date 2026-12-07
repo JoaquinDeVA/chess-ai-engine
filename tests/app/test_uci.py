@@ -83,3 +83,21 @@ def test_closing_an_engine_that_is_already_dead_does_not_raise():
         engine.new_game()
     engine.close()
     engine.close()
+
+
+def test_killing_an_engine_ends_the_search_that_waits_for_it():
+    engine = UciEngine(1)
+    errors = []
+
+    def search():
+        try:
+            engine.bestmove(chess.Board(), "movetime 10000")
+        except EngineError as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=search)
+    thread.start()
+    time.sleep(0.3)
+    engine.kill()
+    thread.join(5)
+    assert not thread.is_alive() and len(errors) == 1

@@ -1,5 +1,6 @@
 """The game page: board, clocks, move list, game buttons and the bots that play."""
 
+import contextlib
 from typing import Dict, Optional
 
 import chess
@@ -22,7 +23,10 @@ from chess_engine.gui.board_widget import BoardPanel, BoardWidget, PlayerBar
 from chess_engine.gui.bots import Bot, UciBot
 from chess_engine.gui.game_model import Clock, GameModel, ai_accepts_draw
 from chess_engine.gui.settings import MatchSetup
+from chess_engine.uci import EngineError
 
+#: Milliseconds a search gets to end after ``stop`` when the game is left; then its engine is killed.
+STOP_WAIT_MS = 1000
 #: Pause between moves when two AIs play, by the name shown in the speed menu.
 SPEEDS = {"Fast": 0.0, "Normal": 0.8, "Slow": 2.0}
 
@@ -57,7 +61,7 @@ class MoveThread(QThread):
         try:
             move = self.bot.get_move(self.board, self.clocks, self.increment)
         except Exception as error:  # the page shows its text; the thread must not die silently
-            self.found.emit(self.token, None, str(error))
+            self.found.emit(self.token, None, str(error) or type(error).__name__)
             return
         self.found.emit(self.token, move, "")
 
@@ -89,17 +93,25 @@ class GamePage(QWidget):
         clock = Clock(setup.base, setup.increment) if setup.base is not None else None
         self.model = GameModel(setup.fen, clock)
         self.players = {chess.WHITE: setup.white, chess.BLACK: setup.black}
-        self.bots = bots
-        if bots is None:
-            self.bots = {c: UciBot(p.ai) for c, p in self.players.items() if p.ai is not None}
+        self.bots: Dict[chess.Color, Bot] = {} if bots is None else bots
         self.names = {c: p.label for c, p in self.players.items()}
         if setup.white.label == setup.black.label:
             self.names = {
                 chess.WHITE: f"{self.names[chess.WHITE]} (White)",
                 chess.BLACK: f"{self.names[chess.BLACK]} (Black)",
             }
-        for bot in self.bots.values():
-            bot.on_game_start()
+        try:
+            if bots is None:
+                for color, player in self.players.items():
+                    if player.ai is not None:
+                        self.bots[color] = UciBot(player.ai)
+            for bot in self.bots.values():
+                bot.on_game_start()
+        except BaseException:
+            if bots is None:  # the engines this page started are not left running
+                for bot in self.bots.values():
+                    bot.close()
+            raise
         self.humans = [c for c, p in self.players.items() if p.is_human]
         self._token = 0
         self._thread: Optional[MoveThread] = None
@@ -328,10 +340,11 @@ class GamePage(QWidget):
         if token != self._token or self._ended:
             return
         if move is None or move not in self.model.board.legal_moves:
+            # Resign before the modal warning: its nested event loop keeps the clocks running.
+            self._finish_with(lambda: self.model.resign(self.model.turn))
             QMessageBox.warning(
                 self, "Engine error", error or "The engine did not return a legal move."
             )
-            self._finish_with(lambda: self.model.resign(self.model.turn))
             return
         if self.model.outcome() is not None:  # flagged while thinking
             self.refresh()
@@ -365,8 +378,15 @@ class GamePage(QWidget):
         color = self.model.turn if self.model.turn in self.humans else self.humans[0]
         self._finish_with(lambda: self.model.resign(color))
 
+    def _stop_search(self) -> None:
+        """Cut the search in progress without waiting: its answer is discarded by the token."""
+        if self._thread is not None:
+            with contextlib.suppress(EngineError):
+                self._thread.bot.stop()
+
     def _finish_with(self, action) -> None:
         self._token += 1
+        self._stop_search()
         action()
         self.refresh()
 
@@ -415,6 +435,7 @@ class GamePage(QWidget):
     def _end(self) -> None:
         self._ended = True
         self._token += 1
+        self._stop_search()
         outcome = self.model.outcome()
         winner = outcome.winner
         who = "Draw" if winner is None else f"{self.names[winner]} wins"
@@ -424,18 +445,27 @@ class GamePage(QWidget):
         self.status.setText("Game over")
         self._update_controls()
 
-    def close_game(self, keep_bots: bool = False) -> None:
+    def close_game(self, keep_bots: bool = False) -> bool:
         """Stop the clocks and the running search; call before leaving the page.
 
+        A search that does not end :data:`STOP_WAIT_MS` after its ``stop`` has its engine killed.
+
         :param keep_bots: Leave the engines running, for a rematch.
+        :return: Whether the engines are still usable (False: they were closed here).
         """
         self._token += 1
         self._ended = True
         self._timer.stop()
-        if self._thread is not None:
-            self._thread.bot.stop()
-            self._thread.wait()
-            self._thread = None
-        if not keep_bots:
+        usable = True
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            with contextlib.suppress(EngineError):
+                thread.bot.stop()
+            if not thread.wait(STOP_WAIT_MS):
+                thread.bot.kill()  # the reader gets the end of the output and the thread ends
+                thread.wait()
+                usable = False
+        if not (keep_bots and usable):
             for bot in self.bots.values():
                 bot.close()
+        return usable

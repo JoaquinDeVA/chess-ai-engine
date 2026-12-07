@@ -32,6 +32,9 @@ class Bot(Protocol):
     def close(self) -> None:
         """Release the player."""
 
+    def kill(self) -> None:
+        """Release the player at once, even if it is in the middle of a search."""
+
 
 class UciBot:
     """An AI player: the engine, with the opening book and the tablebases it consults first.
@@ -73,6 +76,10 @@ class UciBot:
     def close(self) -> None:
         """Stop the engine process."""
         self.engine.close()
+
+    def kill(self) -> None:
+        """Kill the engine process: its search ends with an :class:`EngineError`."""
+        self.engine.kill()
 
     def _limits(self, clocks: Optional[Dict[chess.Color, float]], increment: float) -> str:
         parts = []

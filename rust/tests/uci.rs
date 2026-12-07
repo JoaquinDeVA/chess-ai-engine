@@ -126,6 +126,84 @@ fn pondering_keeps_the_moves_of_the_endgame_tables() {
     );
 }
 
+/// `stop` reaches every thread of a search with helper threads, and the `bestmove` comes at once.
+#[test]
+fn a_stop_ends_a_search_with_four_threads_at_once() {
+    let mut engine = Engine::start();
+    engine.send("setoption name Threads value 4");
+    engine.send("position startpos");
+    engine.send("go movetime 10000");
+    std::thread::sleep(Duration::from_millis(300));
+    let begun = Instant::now();
+    engine.send("stop");
+    engine.wait_for("bestmove");
+    assert!(begun.elapsed() < Duration::from_secs(1));
+}
+
+/// Orders that change the state do not wait for a bounded search to end.
+#[test]
+fn a_new_game_does_not_wait_for_a_bounded_search() {
+    let mut engine = Engine::start();
+    engine.send("position startpos");
+    engine.send("go movetime 3000");
+    std::thread::sleep(Duration::from_millis(300));
+    let begun = Instant::now();
+    engine.send("ucinewgame");
+    engine.send("isready");
+    engine.wait_for("readyok");
+    assert!(begun.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn searchmoves_keeps_the_search_to_the_moves_it_names() {
+    let mut engine = Engine::start();
+    engine.send("position startpos");
+    engine.send("go searchmoves a2a3 h2h3 depth 3");
+    let reply = engine.wait_for("bestmove");
+    let played = reply.split_whitespace().nth(1).unwrap();
+    assert!(["a2a3", "h2h3"].contains(&played), "{reply}");
+}
+
+#[test]
+fn a_go_that_cannot_be_read_still_gets_its_bestmove() {
+    let mut engine = Engine::start();
+    engine.send("position startpos");
+    engine.send("go depth many");
+    engine.wait_for("info string go: ");
+    assert_eq!(engine.wait_for("bestmove"), "bestmove 0000");
+}
+
+#[test]
+fn a_position_that_cannot_be_read_does_not_leave_the_one_before() {
+    let mut engine = Engine::start();
+    engine.send("position startpos moves e2e4");
+    engine.send("position fen 8/8/8 w");
+    engine.send("go depth 2");
+    assert_eq!(engine.wait_for("bestmove"), "bestmove 0000");
+}
+
+#[test]
+fn the_tables_do_not_answer_an_infinite_search_before_the_stop() {
+    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+    let mut engine = Engine::start();
+    engine.send(&format!(
+        "setoption name Tablebase value {}",
+        tables.display()
+    ));
+    engine.send("position fen 7k/8/8/8/8/8/R7/K7 w - - 0 1");
+    engine.send("go infinite");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        engine
+            .lines
+            .try_iter()
+            .all(|line| !line.starts_with("bestmove")),
+        "bestmove before stop"
+    );
+    engine.send("stop");
+    engine.wait_for("bestmove");
+}
+
 /// A pondering search names its own reply as the `ponder` move, like any other search, so the GUI
 /// can keep pondering after the `ponderhit`.
 #[test]

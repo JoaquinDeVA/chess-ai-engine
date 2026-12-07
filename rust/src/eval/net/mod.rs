@@ -1,6 +1,6 @@
 //! The sparse network: the accumulator, which [`NetState`](super::NetState) keeps move by move,
-//! and the output over both sides' accumulators, one linear unit or one hidden head per material
-//! bucket (`forward.rs`); reading a network from a file is `json.rs`. The rest of `eval/` reads the layers
+//! and the output over both sides' accumulators, one linear unit per material bucket
+//! (`forward.rs`); reading a network from a file is `json.rs`. The rest of `eval/` reads the layers
 //! through the methods below.
 
 mod forward;
@@ -42,42 +42,27 @@ impl Layer {
 }
 
 /// A network over sparse inputs: the accumulator and an output over both sides' accumulators, with
-/// one linear unit or one hidden head per material bucket.
+/// one linear unit per material bucket.
 pub struct Net {
     accumulator: Layer,
-    /// The weights of the second layer by unit: unit `u` is `columns[u * fan_in..(u + 1) *
+    /// The weights of the output layer by unit: unit `u` is `columns[u * fan_in..(u + 1) *
     /// fan_in]`, the transpose of the row-major layer, so that one evaluation reads contiguous
-    /// weights. Without a head unit `b` is the output of bucket `b`; with one, units `b * width`
-    /// to `(b + 1) * width - 1` are the hidden units of bucket `b`.
+    /// weights.
     columns: Vec<f32>,
-    /// One bias per unit of the second layer.
+    /// One bias per bucket.
     output_bias: Vec<f32>,
     /// Units of the output: one per material bucket.
     buckets: usize,
-    head: Option<Head>,
-}
-
-/// The last layer of a network with a hidden head per bucket: one linear unit per bucket over
-/// that bucket's `width` hidden units.
-struct Head {
-    width: usize,
-    /// Bucket `b` is `weights[b * width..(b + 1) * width]`, the transpose of the row-major layer.
-    weights: Vec<f32>,
-    /// One bias per bucket.
-    bias: Vec<f32>,
 }
 
 impl Net {
-    /// A network of the accumulator, whose width is a multiple of [`WIDTH_MULTIPLE`], a second
-    /// layer, which reads both sides' accumulators, which share the accumulator's weights (its
-    /// `fan_in` is twice the accumulator width), and at most a head. The opponent's view of a piece
-    /// is the other block of the same square; the dense inputs (the threats) are the mover's alone
-    /// and only reach the mover's half. Without a head the second layer is the output, one unit per
-    /// material bucket, from 1 to 32 (see [`Net::bucket`]). With one, the head is the output,
-    /// `(width, buckets)`, and the second layer holds the `width` hidden units of every bucket,
-    /// bucket after bucket, which are clipped to `[0, 1]` like the accumulator. The shapes are
+    /// A network of the accumulator, whose width is a multiple of [`WIDTH_MULTIPLE`], and the output layer, which
+    /// reads both sides' accumulators, which share the accumulator's weights (its `fan_in` is twice
+    /// the accumulator width). The opponent's view of a piece is the other block of the same square;
+    /// the dense inputs (the threats) are the mover's alone and only reach the mover's half. The
+    /// output has one unit per material bucket, from 1 to 32 (see [`Net::bucket`]). The shapes are
     /// checked.
-    pub fn new(accumulator: Layer, output: Layer, head: Option<Layer>) -> Result<Net, String> {
+    pub fn new(accumulator: Layer, output: Layer) -> Result<Net, String> {
         if accumulator.fan_in != INPUTS {
             return Err(format!(
                 "the first layer has {} inputs, the features give {INPUTS}",
@@ -92,38 +77,24 @@ impl Net {
         if output.fan_in != 2 * accumulator.fan_out {
             return Err("consecutive layers do not fit".into());
         }
-        for layer in [Some(&accumulator), Some(&output), head.as_ref()]
-            .into_iter()
-            .flatten()
-        {
+        for layer in [&accumulator, &output] {
             if layer.weights.len() != layer.fan_in * layer.fan_out
                 || layer.bias.len() != layer.fan_out
             {
                 return Err("a layer has the wrong number of weights".into());
             }
         }
-        let buckets = head.as_ref().map_or(output.fan_out, |head| head.fan_out);
+        let buckets = output.fan_out;
         if !(1..=MAX_BUCKETS).contains(&buckets) {
             return Err(format!(
                 "the output layer must have 1 to {MAX_BUCKETS} units"
             ));
-        }
-        if head
-            .as_ref()
-            .is_some_and(|head| head.fan_in * buckets != output.fan_out)
-        {
-            return Err("the hidden layer must have the head's units for every bucket".into());
         }
         Ok(Net {
             columns: transpose(&output),
             output_bias: output.bias,
             accumulator,
             buckets,
-            head: head.map(|layer| Head {
-                width: layer.fan_in,
-                weights: transpose(&layer),
-                bias: layer.bias,
-            }),
         })
     }
 
@@ -182,17 +153,7 @@ pub(in crate::eval) mod dummy {
 
     /// A network with an accumulator of 16 units and eight material buckets.
     pub(in crate::eval) fn net() -> Net {
-        Net::new(layer(INPUTS, 16, 1), layer(32, 8, 2), None).unwrap()
-    }
-
-    /// As [`net`], with a head of 12 hidden units in every bucket: a block of eight and four more.
-    pub(in crate::eval) fn head_net() -> Net {
-        Net::new(
-            layer(INPUTS, 16, 1),
-            layer(32, 96, 2),
-            Some(layer(12, 8, 3)),
-        )
-        .unwrap()
+        Net::new(layer(INPUTS, 16, 1), layer(32, 8, 2)).unwrap()
     }
 }
 
@@ -202,7 +163,7 @@ mod tests {
     use super::*;
 
     fn net(width: usize, buckets: usize) -> Result<Net, String> {
-        Net::new(layer(INPUTS, width, 1), layer(2 * width, buckets, 2), None)
+        Net::new(layer(INPUTS, width, 1), layer(2 * width, buckets, 2))
     }
 
     #[test]
@@ -226,7 +187,7 @@ mod tests {
     fn each_bucket_reads_its_column_of_the_row_major_output_layer() {
         let output = layer(16, 8, 2);
         let (weights, bias) = (output.weights.clone(), output.bias.clone());
-        let net = Net::new(layer(INPUTS, 8, 1), output, None).unwrap();
+        let net = Net::new(layer(INPUTS, 8, 1), output).unwrap();
         let mover: Vec<f32> = (0..8).map(|i| i as f32 / 7.0).collect();
         let rival: Vec<f32> = (0..8).map(|i| 1.5 - i as f32 / 4.0).collect();
         for pieces in [3, 7, 12, 18, 21, 26, 30, 32] {
@@ -236,49 +197,6 @@ mod tests {
                 + clipped
                     .enumerate()
                     .map(|(i, x)| x * weights[i * 8 + b])
-                    .sum::<f32>();
-            assert!((net.output(&mover, &rival, pieces) - expected).abs() < 1e-5);
-        }
-    }
-
-    #[test]
-    fn a_head_has_the_hidden_units_of_every_bucket() {
-        let with = |hidden: usize, width: usize, buckets: usize| {
-            Net::new(
-                layer(INPUTS, 8, 1),
-                layer(16, hidden, 2),
-                Some(layer(width, buckets, 3)),
-            )
-        };
-        assert!(with(64, 8, 8).is_ok());
-        assert!(with(60, 8, 8).is_err());
-        assert!(with(33 * 2, 2, 33).is_err());
-        assert_eq!(with(16, 2, 8).unwrap().bucket(32), 7);
-    }
-
-    #[test]
-    fn each_bucket_reads_its_block_of_hidden_units_and_its_column_of_the_head() {
-        // 12 hidden units: a block of eight and four more, so that both paths count
-        let (hidden, last) = (layer(16, 96, 2), layer(12, 8, 3));
-        let (w1, b1) = (hidden.weights.clone(), hidden.bias.clone());
-        let (w2, b2) = (last.weights.clone(), last.bias.clone());
-        let net = Net::new(layer(INPUTS, 8, 1), hidden, Some(last)).unwrap();
-        let mover: Vec<f32> = (0..8).map(|i| i as f32 / 7.0).collect();
-        let rival: Vec<f32> = (0..8).map(|i| 1.5 - i as f32 / 4.0).collect();
-        let x: Vec<f32> = mover
-            .iter()
-            .chain(&rival)
-            .map(|x| x.clamp(0.0, 1.0))
-            .collect();
-        for pieces in [3, 7, 12, 18, 21, 26, 30, 32] {
-            let b = net.bucket(pieces);
-            let expected: f32 = b2[b]
-                + (0..12)
-                    .map(|k| {
-                        let unit = 12 * b + k;
-                        let sum: f32 = (0..16).map(|i| x[i] * w1[i * 96 + unit]).sum();
-                        (b1[unit] + sum).clamp(0.0, 1.0) * w2[k * 8 + b]
-                    })
                     .sum::<f32>();
             assert!((net.output(&mover, &rival, pieces) - expected).abs() < 1e-5);
         }

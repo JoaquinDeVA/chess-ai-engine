@@ -1,5 +1,5 @@
 //! Reading a network from the JSON file that the laboratory saves (`chess_lab.models.store`): its
-//! `schema`, its `features` and its two or three `layers` (the third, a head per bucket), with the weights rounded to `f32` as they are read.
+//! `schema`, its `features` and its `layers`, with the weights rounded to `f32` as they are read.
 //! Other fields, such as the `rep` the laboratory trained it with, are not read here.
 
 use super::{Layer, Net};
@@ -60,15 +60,10 @@ impl Net {
                 })
             })
             .collect::<Result<Vec<Layer>, String>>()?;
-        let mut layers = layers.into_iter();
-        let (Some(accumulator), Some(output), head, None) =
-            (layers.next(), layers.next(), layers.next(), layers.next())
-        else {
-            return Err(
-                "model: a network has an accumulator, an output layer and at most a head".into(),
-            );
+        let Ok([accumulator, output]) = <[Layer; 2]>::try_from(layers) else {
+            return Err("model: a network has an accumulator and an output layer".into());
         };
-        Net::new(accumulator, output, head)
+        Net::new(accumulator, output)
     }
 }
 
@@ -133,15 +128,9 @@ mod tests {
     }
 
     #[test]
-    fn a_third_layer_is_a_head_per_bucket_and_a_fourth_is_rejected() {
-        let file = net_json("", INPUTS, 16, 16);
-        let head = r#"},{"fan_in":2,"fan_out":8,"weights":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"bias":[0,0,0,0,0,0,0,0]}]}"#;
-        let with_head = file.replacen("}]}", head, 1);
-        assert!(loads(&with_head));
-        assert!(!loads(
-            &net_json("", INPUTS, 16, 15).replacen("}]}", head, 1)
-        ));
-        let fourth = r#"},{"fan_in":8,"fan_out":1,"weights":[1,1,1,1,1,1,1,1],"bias":[0]}]}"#;
-        assert!(!loads(&with_head.replacen("}]}", fourth, 1)));
+    fn there_is_no_third_layer() {
+        let file = net_json("", INPUTS, 16, 1);
+        let head = r#"},{"fan_in":1,"fan_out":1,"weights":[1.0],"bias":[0.0]}]}"#;
+        assert!(!loads(&file.replacen("}]}", head, 1)));
     }
 }

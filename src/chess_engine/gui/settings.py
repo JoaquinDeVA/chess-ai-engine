@@ -30,7 +30,7 @@ class AISettings:
     """
 
     max_depth: Optional[int] = None
-    move_time: Optional[float] = NO_CLOCK_MOVE_TIME
+    move_time: Optional[float] = None
     opening_book: bool = True
     tablebase: bool = True
     threads: int = DEFAULT_THREADS

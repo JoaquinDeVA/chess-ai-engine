@@ -10,6 +10,16 @@ pub struct UciPosition {
 }
 
 impl UciPosition {
+    /// A position the GUI sent that cannot be understood: a `go` on it answers with the error,
+    /// not with a move of the position before.
+    pub fn invalid(error: &str) -> Self {
+        Self {
+            fen: String::new(),
+            moves: Vec::new(),
+            state: Err(error.to_string()),
+        }
+    }
+
     /// Full move number of the position to search: the root FEN plus the moves played.
     pub fn move_number(&self) -> u32 {
         let mut fields = self.fen.split_whitespace().skip(1);

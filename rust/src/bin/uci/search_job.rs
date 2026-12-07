@@ -56,6 +56,7 @@ impl RunningSearch {
         limits: SearchLimits,
         threads: usize,
         root_moves: Option<Vec<MoveId>>,
+        origin: Instant,
     ) -> Self {
         let (ponder, bounded) = (limits.ponder, limits.bounded());
         let budget = (limits.time.soft(), limits.time.hard());
@@ -67,7 +68,7 @@ impl RunningSearch {
             stop: AtomicBool::new(false),
             ponder_hit: AtomicBool::new(false),
             limits: time,
-            origin: Instant::now(),
+            origin,
         });
         let job = SearchJob {
             position,
@@ -105,9 +106,17 @@ impl RunningSearch {
         }
     }
 
+    /// Stops the search and waits for the thread, which prints its `bestmove`: for the orders
+    /// (`go`, `ucinewgame`, `setoption`) that must not wait for a bounded search to end.
+    pub fn abandon(self) -> Memory {
+        self.stop();
+        self.handle.join().expect("search thread panicked")
+    }
+
     /// Waits for the thread and returns the memory of the game. A search that would not end by
     /// itself (no limits, or pondering without its `ponderhit`) is stopped first: whoever waits
-    /// here no longer reads the orders that could stop it.
+    /// here no longer reads the orders that could stop it. A bounded one is waited to its end:
+    /// this is for the end of the input, which no order follows.
     pub fn finish(self) -> Memory {
         if !self.bounded || (self.ponder && !self.signals.ponder_hit.load(Relaxed)) {
             self.stop();
@@ -210,6 +219,7 @@ mod tests {
             parse_go(go, true, 1).unwrap(),
             1,
             None,
+            Instant::now(),
         )
     }
 
@@ -253,7 +263,7 @@ mod tests {
     /// Only the first `ponderhit` sets the budget; a second one leaves it as it was.
     #[test]
     fn a_second_ponderhit_does_not_move_the_limits() {
-        let search = start(&["ponder", "movetime", "500"]);
+        let search = start(&["ponder", "wtime", "5000", "btime", "5000"]);
         let limits = || (search.signals.limits.soft(), search.signals.limits.hard());
         assert!(limits().0.is_infinite());
         search.ponder_hit();

@@ -2,8 +2,9 @@ use std::io::{self, BufRead};
 use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
-use _core::board::{move_id, uci_string, MoveId, START_FEN};
+use _core::board::{legal_moves, move_id, uci_string, MoveId, START_FEN};
 use _core::eval::{Net, NetState};
 use _core::knowledge::book::OpeningBook;
 use _core::knowledge::tablebase::EndgameTablebase;
@@ -28,7 +29,7 @@ const THREADS: RangeInclusive<usize> = 1..=64;
 
 /// What an option leaves to do besides being stored.
 enum Applied {
-    /// The table is built again (its size or the number of threads changed).
+    /// The table is built again (its size changed).
     NewMemory,
     Same,
 }
@@ -63,6 +64,8 @@ pub fn load_embedded_model() -> Result<Net, String> {
 
 pub struct UciEngine {
     settings: EngineSettings,
+    /// The table and histories of the game: `Some` exactly when no search is running (`running`
+    /// is `None`); the search thread holds them meanwhile and gives them back when it ends.
     memory: Option<Memory>,
     position: UciPosition,
     running: Option<RunningSearch>,
@@ -153,7 +156,7 @@ impl UciEngine {
     }
 
     fn new_game(&mut self) {
-        self.finish_search();
+        self.abandon_search();
         self.settings.in_book = self.settings.book.is_some();
         if let Some(memory) = self.memory.as_mut() {
             memory.clear();
@@ -161,7 +164,7 @@ impl UciEngine {
     }
 
     fn set_option(&mut self, args: &[&str]) {
-        self.finish_search();
+        self.abandon_search();
         match self.apply_option(args) {
             Ok(Applied::NewMemory) => {
                 self.memory = Some(Memory::new(self.settings.hash_mb));
@@ -211,13 +214,11 @@ impl UciEngine {
             #[cfg(not(feature = "tune"))]
             _ => return Err(format!("unknown option {name:?}")),
         }
-        Ok(
-            if matches!(name.to_ascii_lowercase().as_str(), "hash" | "threads") {
-                Applied::NewMemory
-            } else {
-                Applied::Same
-            },
-        )
+        Ok(if name.eq_ignore_ascii_case("hash") {
+            Applied::NewMemory
+        } else {
+            Applied::Same
+        })
     }
 
     fn print_evaluation(&self) {
@@ -239,39 +240,66 @@ impl UciEngine {
                 self.position =
                     position::parse(args[1..7].join(" "), &args[7..], Some(&self.position));
             }
-            _ => println!("info string position needs startpos or fen"),
+            _ => {
+                let error = "position needs startpos or a fen of six fields";
+                println!("info string {error}");
+                // The next `go` must not search the position before this one.
+                self.position = UciPosition::invalid(error);
+            }
         }
     }
 
     fn start_search(&mut self, args: &[&str]) {
-        self.finish_search();
+        self.abandon_search();
+        // The clock of the search starts here, before the book, the tables and the copies.
+        let origin = Instant::now();
         let white_to_move = self
             .position
             .state()
             .map_or(true, |state| state.turn() == Color::White);
         let limits = match parse_go(args, white_to_move, self.position.move_number()) {
             Ok(limits) => limits,
-            Err(error) => {
-                println!("info string {error}");
-                return;
-            }
+            Err(error) => return Self::refuse_go(&error),
         };
-        if !limits.ponder {
+        // Every `go` has its `bestmove`; the book and the tables answer at once only when the
+        // search would end by itself and nothing restricts its moves. A pondering or unbounded
+        // search keeps them and waits for `ponderhit` or `stop`.
+        let restricted = !limits.search_moves.is_empty();
+        let direct = !limits.ponder && limits.bounded() && !restricted;
+        if direct {
             if let Some(best) = self.book_move() {
                 println!("info string book\nbestmove {best}");
                 return;
             }
         }
-        // A pondering search keeps the table moves too (`ponderhit` plays its result), but cannot
-        // answer at once.
-        let root_moves = match self.tablebase_root_moves() {
-            Some((names, _)) if names.len() == 1 && !limits.ponder => {
-                println!("info string tablebase\nbestmove {}", names[0]);
+        let tables = self.tablebase_root_moves();
+        if let Some((names, _)) = tables.as_ref().filter(|_| direct) {
+            if let [only] = names.as_slice() {
+                println!("info string tablebase\nbestmove {only}");
                 return;
             }
-            found => found.map(|(_, ids)| ids),
+        }
+        let root_moves = match self.moves_asked(&limits.search_moves) {
+            Err(error) => return Self::refuse_go(&error),
+            Ok(None) => tables.map(|(_, ids)| ids),
+            // Only the moves the tables leave; if none is among them, the ones asked.
+            Ok(Some(asked)) => Some(match tables {
+                Some((_, allowed)) => {
+                    let both: Vec<MoveId> = asked
+                        .iter()
+                        .copied()
+                        .filter(|id| allowed.contains(id))
+                        .collect();
+                    if both.is_empty() {
+                        asked
+                    } else {
+                        both
+                    }
+                }
+                None => asked,
+            }),
         };
-        let memory = self.memory.take().expect("memory is back after finish");
+        let memory = self.memory.take().expect("memory is back after abandon");
         self.running = Some(RunningSearch::start(
             memory,
             self.settings.net.clone(),
@@ -279,7 +307,37 @@ impl UciEngine {
             limits,
             self.settings.threads,
             root_moves,
+            origin,
         ));
+    }
+
+    /// A `go` that cannot be searched still gets its `bestmove`, so a client that waits for it
+    /// does not wait for ever.
+    fn refuse_go(error: &str) {
+        println!("info string {error}\nbestmove 0000");
+    }
+
+    /// The legal moves `searchmoves` names; `None` if it names none or the position is invalid
+    /// (the search then answers with its own error).
+    fn moves_asked(&self, names: &[String]) -> Result<Option<Vec<MoveId>>, String> {
+        let Ok(state) = self.position.state() else {
+            return Ok(None);
+        };
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let ids: Vec<MoveId> = legal_moves(state.pos())
+            .iter()
+            .filter(|m| names.contains(&uci_string(m)))
+            .map(move_id)
+            .collect();
+        if ids.is_empty() {
+            return Err(format!(
+                "go searchmoves names no legal move: {}",
+                names.join(" ")
+            ));
+        }
+        Ok(Some(ids))
     }
 
     fn stop_search(&self) {
@@ -294,6 +352,14 @@ impl UciEngine {
         }
     }
 
+    /// Stops the search that runs and takes its memory back (its `bestmove` comes out).
+    fn abandon_search(&mut self) {
+        if let Some(search) = self.running.take() {
+            self.memory = Some(search.abandon());
+        }
+    }
+
+    /// At the end of the input or `quit`: a bounded search is waited to its end.
     fn finish_search(&mut self) {
         if let Some(search) = self.running.take() {
             self.memory = Some(search.finish());

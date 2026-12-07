@@ -8,7 +8,7 @@
 # evaluate a failed model does not stop the others: the step fails after them. Per-model training logs go to
 # $STATE_DIR/logs/. DRY_RUN=1 prints every command (one per line, prefixed "+ ") and writes nothing.
 #
-# Variables (defaults): RAW and SIDECAR (chess_lab.defaults), EFFORT (100), MODELS (the network of chess_lab.models.definitions),
+# Variables (defaults): RAW and SIDECAR (chess_lab.defaults), EFFORT (100), MODELS (names of chess_lab.models.definitions.MODELS, space separated; default: the network that plays),
 # STEPS (all of the above), FORCE (0), DRY_RUN (0), STATE_DIR (data/results/pipeline),
 # PYTHON (.venv/bin/python if it exists, else python).
 #

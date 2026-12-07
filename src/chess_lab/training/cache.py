@@ -22,8 +22,10 @@ from chess_lab.models.target import Representation
 #: 3: padded frames in narrow types (about 100 bytes per row instead of 610).
 CACHE_VERSION = 3
 
-#: One encoded frame: ``index, threats, targets`` (see ``epochs.encode_frame``).
-EncodedFrame = Tuple[np.ndarray, np.ndarray, np.ndarray]
+#: One encoded frame: ``index, threats, targets``, and for the inputs with king blocks also
+#: ``rival_bucket`` (see ``epochs.encode_frame``). The frames of ``pst_threats`` have three arrays,
+#: as they were when they were first cached.
+EncodedFrame = Tuple[np.ndarray, ...]
 
 
 def cache_path(
@@ -74,12 +76,14 @@ def load_frame(cache_dir: Optional[Path], index: int) -> Optional[EncodedFrame]:
     if not path.exists():
         return None
     with np.load(path) as data:
-        return data["index"], data["threats"], data["targets"]
+        frame = (data["index"], data["threats"], data["targets"])
+        return frame + (data["rival_bucket"],) if "rival_bucket" in data.files else frame
 
 
 def save_frame(cache_dir: Path, index: int, encoded: EncodedFrame) -> None:
     """Write an encoded frame to the cache, atomically (temporary name, then rename)."""
     path = cache_dir / f"{index:07d}.npz"
-    index, threats, targets = encoded
+    index, threats, targets, *rival_bucket = encoded
+    arrays = {"rival_bucket": rival_bucket[0]} if rival_bucket else {}
     with atomic_path(path) as temporary, open(temporary, "wb") as handle:
-        np.savez(handle, index=index, threats=threats, targets=targets)
+        np.savez(handle, index=index, threats=threats, targets=targets, **arrays)

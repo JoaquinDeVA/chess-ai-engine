@@ -8,10 +8,10 @@ import pytest
 
 from chess_lab.datasets.raw_shards import shard_path, write_shard
 from chess_lab.datasets.sidecar import build_sidecar
-from chess_lab.models.definitions import NeuralEvalModel
+from chess_lab.models.definitions import KingPawnZoneModel, NeuralEvalModel
 from chess_lab.models.target import Representation
 from chess_lab.training import cache
-from chess_lab.training.cache import cache_path, load_frame, save_frame
+from chess_lab.training.cache import CACHE_VERSION, cache_path, load_frame, save_frame
 from tests.conftest import SmallModel
 
 
@@ -70,6 +70,17 @@ def test_cache_path_depends_on_feature_set_not_on_class(data):
     assert cache_path(model_class=slotted, **args) != cache_path(model_class=SmallModel, **args)
 
 
+def test_the_cache_of_pst_threats_keeps_its_key_and_kpz_has_another(monkeypatch, tmp_path):
+    """The caches already encoded of the network that plays must stay valid: same key, same files."""
+    monkeypatch.setattr(cache, "data_fingerprint", lambda *_: {"shards": 3, "sha12": "abc123"})
+    args = {"rep": Representation(), "positions": 1000, "seed": 42, "quiet_only": True}
+    args |= {"batch_size": 4096, "raw_dir": tmp_path, "sidecar_dir": tmp_path, "root": tmp_path}
+
+    assert CACHE_VERSION == 3
+    assert cache_path(model_class=NeuralEvalModel, **args) == tmp_path / "bed429afacd388dd"
+    assert cache_path(model_class=KingPawnZoneModel, **args) != tmp_path / "bed429afacd388dd"
+
+
 def test_cache_path_follows_the_data_and_the_split(data, monkeypatch):
     raw, side = data
     args = {"model_class": SmallModel, "rep": Representation(), "positions": 1000}
@@ -117,3 +128,20 @@ def test_a_saved_frame_is_read_back(tmp_path):
     for got, want in zip(load_frame(tmp_path, 4), encoded, strict=True):
         np.testing.assert_array_equal(got, want)
     assert load_frame(None, 4) is None
+
+
+def test_a_frame_of_pst_threats_is_stored_as_three_arrays_and_one_of_kpz_adds_the_rival_bucket(
+    tmp_path,
+):
+    three = (np.zeros((2, 3), np.uint16), np.ones((2, 5), np.float32), np.ones(2, np.float32))
+    four = (*three, np.array([0, 3], np.uint8))
+    save_frame(tmp_path, 0, three)
+    save_frame(tmp_path, 1, four)
+
+    with np.load(tmp_path / "0000000.npz") as data:
+        assert sorted(data.files) == ["index", "targets", "threats"]
+    assert len(load_frame(tmp_path, 0)) == 3
+    loaded = load_frame(tmp_path, 1)
+    assert len(loaded) == 4 and loaded[3].dtype == np.uint8
+    for got, want in zip(loaded, four, strict=True):
+        np.testing.assert_array_equal(got, want)

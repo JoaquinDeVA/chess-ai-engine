@@ -6,5 +6,8 @@ mod features;
 mod net;
 
 pub use accumulator::{NetState, EVAL_LIMIT};
-pub use features::{encode, FEATURES, INPUTS, MAX_ENTRIES, PIECE_INPUTS, THREAT_INPUTS};
+pub use features::{
+    encode, encode_kpz, Family, FeatureSet, FEATURES, INPUTS, KPZ_FEATURES, MAX_ENTRIES,
+    PIECE_INPUTS, THREAT_INPUTS,
+};
 pub use net::{Layer, Net, MAX_BUCKETS, SCHEMA, WIDTH_MULTIPLE};

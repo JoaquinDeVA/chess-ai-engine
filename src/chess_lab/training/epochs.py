@@ -329,7 +329,7 @@ def encode_frame(rep: Representation, frame: pd.DataFrame) -> EncodedFrame:
     :return: ``(index, threats, targets)``: the padded input indices (uint16) and the threat
         values (float32) of ``_core.encode_many``, and one float32 target per row.
     """
-    index, threats = _core.encode_many(frame["fen"].tolist())
+    index, threats, _ = _core.encode_many(frame["fen"].tolist())
     y = target(
         np.asarray(frame["cp"], dtype=np.float64),
         np.asarray(frame["mate"], dtype=np.float64),

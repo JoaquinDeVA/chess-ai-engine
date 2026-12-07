@@ -3,7 +3,7 @@
 //! Other fields, such as the `rep` the laboratory trained it with, are not read here.
 
 use super::{Layer, Net};
-use crate::eval::FEATURES;
+use crate::eval::{Family, FEATURES, KPZ_FEATURES};
 
 /// Version of the file format that this reader knows. A file without `schema`, or with a greater
 /// one, is rejected: the same shapes could mean something else (another bucket rule, another
@@ -26,9 +26,11 @@ impl Net {
             }
             Some(_) => {}
         }
-        if value["features"].as_str() != Some(FEATURES) {
-            return Err(format!("model: the features must be {FEATURES}"));
-        }
+        let Some(family) = value["features"].as_str().and_then(Family::from_name) else {
+            return Err(format!(
+                "model: the features must be {FEATURES} or {KPZ_FEATURES}"
+            ));
+        };
         let numbers = |value: &serde_json::Value| -> Result<Vec<f32>, String> {
             value
                 .as_array()
@@ -63,7 +65,7 @@ impl Net {
         let Ok([accumulator, output]) = <[Layer; 2]>::try_from(layers) else {
             return Err("model: a network has an accumulator and an output layer".into());
         };
-        Net::new(accumulator, output)
+        Net::with_family(family, accumulator, output)
     }
 }
 
@@ -117,6 +119,17 @@ mod tests {
     fn only_the_features_of_the_engine_load() {
         let file = net_json("", INPUTS, 16, 1);
         assert!(!loads(&file.replace(FEATURES, "pst_slotted")));
+        let error = Net::from_json(&file.replace(FEATURES, "pst_slotted"));
+        assert!(error.err().unwrap().contains("pst_threats_kpz"));
+    }
+
+    #[test]
+    fn the_rows_of_the_first_layer_are_those_of_the_family_it_names() {
+        let kpz_inputs = Family::PstThreatsKpz.set().inputs;
+        let kpz = |rows| net_json("", rows, 16, 1).replace(FEATURES, KPZ_FEATURES);
+        assert!(loads(&kpz(kpz_inputs)));
+        assert!(!loads(&kpz(INPUTS)));
+        assert!(!loads(&net_json("", kpz_inputs, 16, 1)));
     }
 
     #[test]

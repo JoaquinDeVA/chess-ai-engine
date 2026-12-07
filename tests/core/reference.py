@@ -2,7 +2,9 @@
 
 A position becomes a list of active input indices and their values, seen from the side to move: one
 entry per piece (``type * 64 + square`` for the mover's, 384 more for the opponent's, the square
-seen from the home rank of its colour), then the five threat inputs.
+seen from the home rank of its colour), then the five threat inputs (``pst_threats``, :func:`active`).
+The second family, ``pst_threats_kpz`` (:func:`active_kpz`), puts the pieces in four blocks by the
+king of the view, adds the pawn structure (passed, isolated, doubled) and two king-zone inputs.
 """
 
 from typing import List, Tuple
@@ -98,3 +100,102 @@ def active(board: chess.Board) -> Tuple[List[int], List[float]]:
         indices.append(offset + oriented)
     threat_indices, threat_values = _threat_entries(board, PIECE_INPUTS)
     return indices + threat_indices, [1.0] * len(indices) + threat_values
+
+
+#: Blocks of the piece rows of ``pst_threats_kpz``, by the king of the view.
+KPZ_BUCKETS = 4
+#: Piece rows, pawn-structure rows and dense inputs of ``pst_threats_kpz``.
+KPZ_PIECE_INPUTS = KPZ_BUCKETS * PIECE_INPUTS
+KPZ_PAWN_INPUTS = 3 * 2 * 64
+KPZ_DENSE_BASE = KPZ_PIECE_INPUTS + KPZ_PAWN_INPUTS
+KPZ_DENSE_COUNT = THREAT_COUNT + 2
+#: Number of rows of the first layer of ``pst_threats_kpz``.
+KPZ_INPUTS = KPZ_DENSE_BASE + KPZ_DENSE_COUNT
+_ZONE_SCALE = 9.0
+
+
+def _oriented(square: int, color: chess.Color) -> int:
+    """``square`` seen from the home rank of ``color``."""
+    return chess.square_mirror(square) if color == chess.BLACK else square
+
+
+def king_bucket(board: chess.Board, view: chess.Color) -> int:
+    """The block of the piece rows for the view of ``view``: its king seen from its home rank,
+    f1-h1 is 0, a1-c1 is 1, d1-e1 is 2, anywhere else 3."""
+    square = _oriented(board.king(view), view)
+    if square in (chess.F1, chess.G1, chess.H1):
+        return 0
+    if square in (chess.A1, chess.B1, chess.C1):
+        return 1
+    if square in (chess.D1, chess.E1):
+        return 2
+    return 3
+
+
+def pawn_kinds(board: chess.Board, color: chess.Color) -> List[List[int]]:
+    """The pawns of ``color`` that are passed, isolated and doubled, as three lists of squares.
+
+    Passed: no rival pawn on its file or a neighbouring one, ahead of it from its colour's side.
+    Isolated: no pawn of its own colour on a neighbouring file. Doubled: another of its colour on
+    its file (all of them are listed).
+    """
+    own = list(board.pieces(chess.PAWN, color))
+    rival = list(board.pieces(chess.PAWN, not color))
+    step = 1 if color == chess.WHITE else -1
+    kinds: List[List[int]] = [[], [], []]
+    for square in own:
+        file, rank = chess.square_file(square), chess.square_rank(square)
+        near = {file - 1, file, file + 1}
+        if not any(
+            chess.square_file(q) in near and (chess.square_rank(q) - rank) * step > 0 for q in rival
+        ):
+            kinds[0].append(square)
+        if not any(abs(chess.square_file(q) - file) == 1 for q in own):
+            kinds[1].append(square)
+        if sum(chess.square_file(q) == file for q in own) > 1:
+            kinds[2].append(square)
+    return kinds
+
+
+def _king_zone(board: chess.Board, color: chess.Color) -> List[int]:
+    """The king of ``color`` and the squares it attacks."""
+    king = board.king(color)
+    return [king, *board.attacks(king)]
+
+
+def active_kpz(board: chess.Board) -> Tuple[List[int], List[float], int]:
+    """The active inputs of ``board`` as ``pst_threats_kpz`` has them, for the side to move.
+
+    In order: the pieces from the highest square down, in the block of the mover's king
+    (``bucket * 768 + `` the row of ``pst_threats``); the pawn structure, by kind, the mover's
+    pawns before the rival's, from the highest square down (``3072 + kind * 128 + 64`` for the
+    rival's ``+`` the square seen from the home rank of the pawn's colour); then the five threats
+    and two king-zone inputs: the squares of the mover's king zone that the rival attacks and
+    those of the rival's that the mover attacks, each over 9.
+
+    :param board: The position.
+    :return: Indices, values and the block of the king of the rival's view.
+    """
+    mover, rival = board.turn, not board.turn
+    bucket = king_bucket(board, mover)
+    indices: List[int] = []
+    for square, piece in sorted(board.piece_map().items(), reverse=True):
+        offset = (piece.piece_type - 1) * 64
+        if piece.color != mover:
+            offset += PIECE_INPUTS // 2
+        indices.append(bucket * PIECE_INPUTS + offset + _oriented(square, piece.color))
+    kinds = {color: pawn_kinds(board, color) for color in (mover, rival)}
+    for kind in range(3):
+        for color in (mover, rival):
+            for square in sorted(kinds[color][kind], reverse=True):
+                row = KPZ_PIECE_INPUTS + kind * 128 + (64 if color != mover else 0)
+                indices.append(row + _oriented(square, color))
+    pieces = len(indices)
+    threat_indices, values = _threat_entries(board, KPZ_DENSE_BASE)
+    zones = [
+        sum(board.is_attacked_by(rival, q) for q in _king_zone(board, mover)),
+        sum(board.is_attacked_by(mover, q) for q in _king_zone(board, rival)),
+    ]
+    values = [1.0] * pieces + values + [count / _ZONE_SCALE for count in zones]
+    indices += threat_indices + [KPZ_DENSE_BASE + THREAT_COUNT, KPZ_DENSE_BASE + THREAT_COUNT + 1]
+    return indices, values, king_bucket(board, rival)

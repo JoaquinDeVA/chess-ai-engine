@@ -1,19 +1,94 @@
-//! The inputs of the network, seen from the side to move: one entry per piece, color and square,
-//! the mover's pieces in the first block and the opponent's in the second, each color seen from its
-//! own home rank, then the five dense threat inputs ([`threats`]). The sizes are defined here and
-//! read by the laboratory through `_core`; `tests/core/reference.py` is the slow reference of the inputs.
+//! The inputs of the network, seen from the side to move. There are two families, named by the
+//! `features` of a model file: `pst_threats` (here, the network that plays) has one entry per
+//! piece, color and square, the mover's pieces in the first block and the opponent's in the
+//! second, each color seen from its own home rank, then the five dense threat inputs
+//! ([`threats`]); `pst_threats_kpz` ([`kpz`]) adds the king of the view, the pawn structure and the
+//! king zone. The sizes are defined here and read by the laboratory through `_core`;
+//! `tests/core/reference.py` is the slow reference of the inputs.
 
 mod encode;
+mod kpz;
 mod threats;
 
 pub use encode::encode;
+pub(in crate::eval) use kpz::{
+    dense_inputs as kpz_dense_inputs, king_bucket, pawn_kinds, pawn_row, piece_row, PawnKinds,
+};
+pub use kpz::{encode_kpz, KPZ_FEATURES};
 
 use shakmaty::{Chess, Color, Role, Square};
 use threats::threats;
 pub use threats::THREAT_INPUTS;
 
-/// Name of these inputs: the only `features` a model file may carry.
+/// Name of the inputs of the network that plays, the `features` of its model file.
 pub const FEATURES: &str = "pst_threats";
+
+/// The sizes of a family of inputs, which the laboratory reads.
+#[derive(Clone, Copy, Debug)]
+pub struct FeatureSet {
+    /// Rows of the first layer.
+    pub inputs: usize,
+    /// Rows of the pieces, all the blocks.
+    pub piece_inputs: usize,
+    /// Rows of the pawn structure (they come right after the pieces).
+    pub pawn_inputs: usize,
+    /// Dense inputs (the last rows).
+    pub dense_inputs: usize,
+    /// Most active entries of a position.
+    pub max_entries: usize,
+    /// Blocks of the piece rows by the king of the view.
+    pub buckets: usize,
+}
+
+/// A family of inputs: the one a model file names with its `features`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    /// [`FEATURES`]: the network that plays.
+    PstThreats,
+    /// [`KPZ_FEATURES`].
+    PstThreatsKpz,
+}
+
+impl Family {
+    /// The family called `name`, if there is one.
+    pub fn from_name(name: &str) -> Option<Family> {
+        match name {
+            FEATURES => Some(Family::PstThreats),
+            KPZ_FEATURES => Some(Family::PstThreatsKpz),
+            _ => None,
+        }
+    }
+
+    /// The `features` name of the family.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Family::PstThreats => FEATURES,
+            Family::PstThreatsKpz => KPZ_FEATURES,
+        }
+    }
+
+    /// The sizes of the family.
+    pub const fn set(self) -> FeatureSet {
+        match self {
+            Family::PstThreats => PST_SET,
+            Family::PstThreatsKpz => kpz::KPZ_SET,
+        }
+    }
+}
+
+const PST_SET: FeatureSet = FeatureSet {
+    inputs: INPUTS,
+    piece_inputs: PIECE_INPUTS,
+    pawn_inputs: 0,
+    dense_inputs: THREAT_INPUTS,
+    max_entries: MAX_ENTRIES,
+    buckets: 1,
+};
+
+/// The side of an accumulator, by color: White 0, Black 1.
+pub(in crate::eval) fn slot(color: Color) -> usize {
+    usize::from(color == Color::Black)
+}
 const OPPONENT_PIECE_BLOCK: usize = 6 * 64;
 /// Piece inputs: one per piece, color and square.
 pub const PIECE_INPUTS: usize = 2 * OPPONENT_PIECE_BLOCK;

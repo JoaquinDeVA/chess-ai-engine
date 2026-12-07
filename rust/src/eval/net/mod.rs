@@ -8,7 +8,7 @@ mod json;
 
 pub use json::SCHEMA;
 
-use super::features::INPUTS;
+use super::features::Family;
 
 /// Most units of the output layer: one per piece count.
 pub const MAX_BUCKETS: usize = 32;
@@ -44,6 +44,8 @@ impl Layer {
 /// A network over sparse inputs: the accumulator and an output over both sides' accumulators, with
 /// one linear unit per material bucket.
 pub struct Net {
+    /// The inputs of the first layer.
+    family: Family,
     accumulator: Layer,
     /// The weights of the output layer by unit: unit `u` is `columns[u * fan_in..(u + 1) *
     /// fan_in]`, the transpose of the row-major layer, so that one evaluation reads contiguous
@@ -63,9 +65,16 @@ impl Net {
     /// output has one unit per material bucket, from 1 to 32 (see [`Net::bucket`]). The shapes are
     /// checked.
     pub fn new(accumulator: Layer, output: Layer) -> Result<Net, String> {
-        if accumulator.fan_in != INPUTS {
+        Net::with_family(Family::PstThreats, accumulator, output)
+    }
+
+    /// Like [`Net::new`] for a network over the inputs of `family`, whose first layer must have
+    /// its rows.
+    pub fn with_family(family: Family, accumulator: Layer, output: Layer) -> Result<Net, String> {
+        let inputs = family.set().inputs;
+        if accumulator.fan_in != inputs {
             return Err(format!(
-                "the first layer has {} inputs, the features give {INPUTS}",
+                "the first layer has {} inputs, the features give {inputs}",
                 accumulator.fan_in
             ));
         }
@@ -91,6 +100,7 @@ impl Net {
             ));
         }
         Ok(Net {
+            family,
             columns: transpose(&output),
             output_bias: output.bias,
             accumulator,
@@ -103,6 +113,11 @@ impl Net {
     /// first from 2 to 4 pieces and the last from 29 to 32; one bucket is always unit 0.
     pub(in crate::eval) fn bucket(&self, pieces: usize) -> usize {
         (pieces.saturating_sub(1) * self.buckets / MAX_BUCKETS).min(self.buckets - 1)
+    }
+
+    /// The family of inputs of the first layer.
+    pub(super) fn family(&self) -> Family {
+        self.family
     }
 
     /// Width of the accumulator: the units of the first layer.
@@ -132,7 +147,7 @@ fn transpose(layer: &Layer) -> Vec<f32> {
 /// and both halves of the output layer count.
 #[cfg(test)]
 pub(in crate::eval) mod dummy {
-    use super::{Layer, Net, INPUTS};
+    use super::{Family, Layer, Net};
 
     /// A layer of weights in `[-0.5, 0.5)` and biases in `[-0.25, 0.25)` drawn from `seed`.
     pub(in crate::eval) fn layer(fan_in: usize, fan_out: usize, seed: u64) -> Layer {
@@ -151,9 +166,10 @@ pub(in crate::eval) mod dummy {
         }
     }
 
-    /// A network with an accumulator of 16 units and eight material buckets.
-    pub(in crate::eval) fn net() -> Net {
-        Net::new(layer(INPUTS, 16, 1), layer(32, 8, 2)).unwrap()
+    /// A network over the inputs of `family` with an accumulator of 16 units and eight material
+    /// buckets.
+    pub(in crate::eval) fn net(family: Family) -> Net {
+        Net::with_family(family, layer(family.set().inputs, 16, 1), layer(32, 8, 2)).unwrap()
     }
 }
 
@@ -161,6 +177,7 @@ pub(in crate::eval) mod dummy {
 mod tests {
     use super::dummy::layer;
     use super::*;
+    use crate::eval::INPUTS;
 
     fn net(width: usize, buckets: usize) -> Result<Net, String> {
         Net::new(layer(INPUTS, width, 1), layer(2 * width, buckets, 2))

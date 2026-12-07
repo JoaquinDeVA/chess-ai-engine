@@ -59,13 +59,14 @@ It lists its options and plays a move; the depth, nodes and move depend on the m
 id name chess_core
 option name Hash type spin default 64 min 1 max 65536
 option name Threads type spin default 1 min 1 max 64
+option name Ponder type check default false
 option name Book type string default
 option name Tablebase type string default
 option name Model type string default net_pst_threats_w128_ob8_both@e100-lr1e-3
 uciok
 readyok
-info depth 8 score cp 20 nodes 60118 nps 1952511 hashfull 5 time 30 pv e2e4 e7e6 b1c3 c7c5 g1f3 b8c6 f1b5 g8e7
-bestmove d2d4
+info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 time 482 pv e2e4 c7c5 b1c3 b8c6 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 c1e3 f8b4
+bestmove e2e4 ponder c7c5
 ```
 
 Any UCI interface (fastchess, Cute Chess) can play the binary. `pip install -e ".[ml,data]"` adds Keras and the
@@ -88,7 +89,8 @@ python main.py
   </tr>
 </table>
 
-The window plays the opening book and the endgame tablebases itself and asks the UCI binary for every other move.
+The window only passes the paths of the opening book and the endgame tablebases to the UCI binary, which plays
+them itself, and asks it for every move.
 The captures come from `python -m chess_lab.screenshots`, which draws the window offscreen.
 
 ## The path of one move
@@ -98,9 +100,11 @@ The captures come from `python -m chess_lab.screenshots`, which draws the window
   <img src="docs/img/path-of-a-move-light.svg" alt="From the board to a move: opening book, then endgame tablebases, then iterative-deepening search with the network">
 </picture>
 
-The book answers while the game follows it; with five pieces or fewer the tablebases answer; otherwise the search
-deepens one ply at a time (alpha-beta with a transposition table, quiescence and the network) and plays the move
-of the deepest depth that finished when the time runs out.
+The book answers while the game follows it; with five pieces or fewer the tablebases keep the root moves that hold the
+best result (when only one is left it is played at once); otherwise the search deepens one ply at a time (alpha-beta
+with a transposition table, quiescence and the network) and plays the move of the deepest depth that finished when the
+time runs out. With several threads, each one searches the same position; those that reached the depth of the main one
+vote for their move, weighted by depth and score, and the main thread's move wins a tie.
 
 ## Where the data comes from
 

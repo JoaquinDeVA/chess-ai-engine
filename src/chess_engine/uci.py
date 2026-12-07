@@ -119,6 +119,11 @@ class UciEngine:
             self._process.kill()
             self._process.wait()
 
+    def kill(self) -> None:
+        """Kill the process at once: for an engine that does not answer ``stop``."""
+        self._process.kill()
+        self.close()
+
     def __enter__(self) -> "UciEngine":
         return self
 

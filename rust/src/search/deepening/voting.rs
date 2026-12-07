@@ -12,7 +12,7 @@ pub(super) fn vote(main: (usize, i32, Option<Move>), reports: &[Report]) -> Opti
     let (main_depth, main_value, main_move) = main;
     let mut voters: Vec<(usize, i32, Move)> = reports
         .iter()
-        .filter_map(|report| *report.lock().unwrap())
+        .copied()
         .filter(|(depth, _, _)| *depth >= main_depth)
         .collect();
     let main_move = main_move?;
@@ -46,8 +46,6 @@ const VOTE_MARGIN: i32 = 7;
 #[cfg(test)]
 mod tests {
     use crate::board::START_FEN;
-    use std::sync::Mutex;
-
     use shakmaty::Position;
 
     use super::*;
@@ -60,8 +58,9 @@ mod tests {
     }
 
     fn report(depth: usize, value: i32, best: Move) -> Report {
-        Mutex::new(Some((depth, value, best)))
+        (depth, value, best)
     }
+
     #[test]
     fn the_main_move_wins_when_nobody_else_is_deep_enough() {
         let (a, b) = two_moves();
@@ -77,10 +76,9 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_with_no_iteration_does_not_vote() {
+    fn without_voters_the_main_move_stays_and_without_it_there_is_none() {
         let (a, _) = two_moves();
-        let reports = [Mutex::new(None)];
-        assert_eq!(vote((6, 70, Some(a)), &reports), Some(a));
-        assert_eq!(vote((0, 70, None), &reports), None);
+        assert_eq!(vote((6, 70, Some(a)), &[]), Some(a));
+        assert_eq!(vote((0, 70, None), &[]), None);
     }
 }

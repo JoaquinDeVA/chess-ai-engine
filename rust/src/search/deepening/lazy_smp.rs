@@ -1,7 +1,6 @@
-//! Lazy SMP: the helper threads that fill the shared table while the main thread decides the move.
+//! Lazy SMP: the helper threads that fill the shared table and vote on the main thread's move.
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
 
 use shakmaty::Move;
 
@@ -18,8 +17,8 @@ use crate::search::options::*;
 const SKIP_SIZE: [usize; 6] = [1, 1, 2, 2, 2, 2];
 const SKIP_PHASE: [usize; 6] = [0, 1, 0, 1, 2, 3];
 
-/// The last finished iteration of a thread: depth, value and best move of the root.
-pub(super) type Report = Mutex<Option<(usize, i32, Move)>>;
+/// A finished iteration of a thread: depth, value and best move of the root.
+pub(super) type Report = (usize, i32, Move);
 
 /// What sets a helper thread apart from the main one.
 pub(super) struct Helper<'a> {
@@ -27,14 +26,12 @@ pub(super) struct Helper<'a> {
     pub(super) number: usize,
     /// The depth the main thread is searching.
     pub(super) main_depth: &'a AtomicUsize,
-    /// Where it leaves each finished iteration for the vote.
-    pub(super) report: &'a Report,
 }
 
 /// The work of a helper thread: its own iterative deepening on its own copy of the position,
 /// sharing the table and the history (`memory`). It never searches shallower than the main thread is, skips
 /// some depths by its number, which also turns the moves of the root, and stops when the flag of
-/// `control` is raised. Returns the nodes it visited.
+/// `control` is raised. Returns the nodes it visited and its last finished iteration, for the vote.
 pub(super) fn helper(
     state: &mut GameState,
     net: &Net,
@@ -42,13 +39,13 @@ pub(super) fn helper(
     options: &Options,
     control: &Control,
     role: &Helper,
-) -> u64 {
+) -> (u64, Option<Report>) {
     let index = role.number - 1;
     let (size, phase) = (
         SKIP_SIZE[index % SKIP_SIZE.len()],
         SKIP_PHASE[index % SKIP_PHASE.len()],
     );
-    let (mut nodes, mut depth) = (0, 1);
+    let (mut nodes, mut depth, mut last) = (0, 1, None);
     while !control.stop.is_some_and(|flag| flag.load(Relaxed)) {
         depth = depth.max(role.main_depth.load(Relaxed));
         if depth > control.max_depth {
@@ -72,9 +69,9 @@ pub(super) fn helper(
             break;
         }
         if let Some(best) = result.best {
-            *role.report.lock().unwrap() = Some((depth, result.value, best));
+            last = Some((depth, result.value, best));
         }
         depth += 1;
     }
-    nodes
+    (nodes, last)
 }

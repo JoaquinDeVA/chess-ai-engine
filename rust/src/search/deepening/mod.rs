@@ -5,8 +5,7 @@ mod iteration;
 mod lazy_smp;
 mod voting;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 use shakmaty::Move;
 
@@ -17,16 +16,17 @@ use super::stats::*;
 use crate::board::GameState;
 use crate::eval::Net;
 use iteration::deepen;
-use lazy_smp::{helper, Helper, Report};
+use lazy_smp::{helper, Helper};
 use voting::vote;
 
 /// Iterative deepening over [`alpha_beta`]: depth 1, 2, ... `control.max_depth`, returning the move of the
 /// deepest **completed** iteration.
 ///
 /// After each completed iteration the loop stops if the elapsed time passes the soft limit of
-/// `control` scaled by [`soft_scale`]: more time when the best move has just changed or shares the nodes
-/// with others, less when it holds and takes most of them. The soft limit is ignored until
-/// `control.min_depth` iterations are complete; the hard limit cuts the tree at any time. An iteration cut by the hard limit is discarded unless it is the very first.
+/// `control` scaled by [`soft_scale`]: more time when the best move has just changed or shares the
+/// nodes with others, less when it holds and takes most of them. The soft limit is ignored until
+/// `control.min_depth` iterations are complete; the hard limit cuts the tree at any time. An
+/// iteration cut by the hard limit is discarded unless it is the very first.
 ///
 /// With `control.threads > 1` the other threads search the same position and share the table (Lazy
 /// SMP); the main thread's move is the candidate and the helpers vote on it (see [`vote`]).
@@ -43,45 +43,77 @@ pub fn iterative_deepening(
         return deepen(state, net, memory, options, control, None);
     }
     // Helpers fill the shared table and vote on the main thread's move at the end, so the result
-    // can depend on how the threads interleave. They stop when the main thread is done.
+    // can depend on how the threads interleave. They stop when the main thread is done, also if it
+    // panics; a helper that panics only loses its vote and its nodes.
     let stop = AtomicBool::new(false);
-    let helper_nodes = AtomicU64::new(0);
     let main_depth = AtomicUsize::new(0);
-    let reports: Vec<Report> = (1..control.threads).map(|_| Mutex::new(None)).collect();
-    let (best, mut stats) = std::thread::scope(|scope| {
-        for (index, report) in reports.iter().enumerate() {
-            let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
-            let helper_control = Control {
-                stop: Some(&stop),
-                report: None,
-                ..*control
-            };
-            let role = Helper {
-                number: index + 1,
-                main_depth: &main_depth,
-                report,
-            };
-            let nodes = &helper_nodes;
-            scope.spawn(move || {
-                let visited = helper(
-                    &mut copy,
-                    net,
-                    &mut own_memory,
-                    options,
-                    &helper_control,
-                    &role,
-                );
-                nodes.fetch_add(visited, Relaxed);
-            });
-        }
-        let result = deepen(state, net, memory, options, control, Some(&main_depth));
-        stop.store(true, Relaxed);
-        result
+    let (best, mut stats, helped) = std::thread::scope(|scope| {
+        let helpers: Vec<_> = (1..control.threads)
+            .map(|number| {
+                let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
+                let helper_control = Control {
+                    stop: Some(&stop),
+                    report: None,
+                    ..*control
+                };
+                let role = Helper {
+                    number,
+                    main_depth: &main_depth,
+                };
+                scope.spawn(move || {
+                    helper(
+                        &mut copy,
+                        net,
+                        &mut own_memory,
+                        options,
+                        &helper_control,
+                        &role,
+                    )
+                })
+            })
+            .collect();
+        let raise_stop = StopOnDrop(&stop);
+        let (best, stats) = deepen(state, net, memory, options, control, Some(&main_depth));
+        drop(raise_stop);
+        let helped: Vec<_> = helpers
+            .into_iter()
+            .filter_map(|thread| thread.join().ok())
+            .collect();
+        (best, stats, helped)
     });
-    stats.nodes_visited += helper_nodes.load(Relaxed);
+    stats.nodes_visited += helped.iter().map(|(nodes, _)| nodes).sum::<u64>();
+    let reports: Vec<_> = helped
+        .into_iter()
+        .filter_map(|(_, report)| report)
+        .collect();
     let best = match stats.value {
         Some(value) => vote((stats.completed_depth, value, best), &reports),
         None => best,
     };
     (best, stats)
+}
+
+/// Raises the flag of the helpers when it goes out of scope, which also happens if the main thread
+/// unwinds: without it the helpers would search on, and the scope would wait for them.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_flag_of_the_helpers_is_raised_even_if_the_main_thread_panics() {
+        let stop = AtomicBool::new(false);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _raise = StopOnDrop(&stop);
+            panic!("the main thread fails");
+        }));
+        assert!(unwound.is_err() && stop.load(Relaxed));
+    }
 }

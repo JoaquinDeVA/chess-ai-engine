@@ -126,6 +126,18 @@ fn pondering_keeps_the_moves_of_the_endgame_tables() {
     );
 }
 
+/// A pondering search names its own reply as the `ponder` move, like any other search, so the GUI
+/// can keep pondering after the `ponderhit`.
+#[test]
+fn a_pondered_bestmove_carries_its_ponder_move() {
+    let mut engine = Engine::start();
+    engine.send("position startpos");
+    engine.send("go ponder depth 6");
+    engine.send("ponderhit");
+    let reply = engine.wait_for("bestmove");
+    assert!(reply.contains(" ponder "), "{reply}");
+}
+
 /// Each completed iteration reports its line: legal from the start position, and the last one
 /// begins with the move the engine plays.
 #[test]

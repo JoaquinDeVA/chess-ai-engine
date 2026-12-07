@@ -93,11 +93,15 @@ impl RunningSearch {
     pub fn ponder_hit(&self) {
         // Only the first `ponderhit` counts: a repeated one must not extend the budget.
         if self.ponder && !self.signals.ponder_hit.swap(true, Relaxed) {
-            self.signals.limits.start_budget(
-                self.signals.origin.elapsed().as_secs_f64(),
-                self.budget.0,
-                self.budget.1,
-            );
+            let thought = self.signals.origin.elapsed().as_secs_f64();
+            self.signals
+                .limits
+                .start_budget(thought, self.budget.0, self.budget.1);
+            // Already thought for more than the soft budget (as `stopOnPonderhit`): play the last
+            // completed iteration now instead of searching another full budget.
+            if thought >= self.budget.0 {
+                self.stop();
+            }
         }
     }
 
@@ -182,7 +186,6 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
     });
     // The ponder move is the reply the table keeps for the position after the best one.
     let ponder = best
-        .filter(|_| !job.limits.ponder)
         .and_then(|m| memory.reply_to(&mut state, m))
         .map(|reply| uci_string(&reply));
     Ok(BestMove {
@@ -234,6 +237,17 @@ mod tests {
             }
             search.finish();
         }
+    }
+
+    /// A long ponder followed by `ponderhit` ends at once: the time was already spent.
+    #[test]
+    fn a_ponderhit_after_a_long_ponder_ends_the_search_at_once() {
+        let search = start(&["ponder", "wtime", "200", "btime", "200"]);
+        std::thread::sleep(Duration::from_millis(400));
+        let begun = Instant::now();
+        search.ponder_hit();
+        search.finish();
+        assert!(begun.elapsed() < Duration::from_millis(300));
     }
 
     /// Only the first `ponderhit` sets the budget; a second one leaves it as it was.

@@ -1,6 +1,7 @@
 """Tests of src/chess_lab/measure/roundrobin.py: pure parts only (no fastchess is run)."""
 
 import importlib
+import json
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,27 @@ def test_an_unreadable_queue_keeps_the_last_one_read(script, tmp_path):
     runner.turn = turn
     runner.run()
     assert played == ["first", "second"]
+
+
+@pytest.mark.parametrize(
+    ("job", "expected"),
+    [({"name": "x"}, 4), ({"name": "x", "concurrency": 8}, 7)],
+    ids=["queue concurrency", "own concurrency"],
+)
+def test_resuming_applies_the_round_robin_concurrency_to_config(
+    script, tmp_path, monkeypatch, job, expected
+):
+    runner = script.Queue(tmp_path / "queue.json", tmp_path, chunk=1, concurrency=4)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"concurrency": 7, "force_concurrency": False, "rounds": 50}))
+    monkeypatch.setattr(script, "command", lambda *a: (_ for _ in ()).throw(InterruptedError))
+    with pytest.raises(InterruptedError):
+        runner.play(job, 100, tmp_path, resume=True)
+    assert json.loads(config.read_text()) == {
+        "concurrency": expected,
+        "force_concurrency": False,
+        "rounds": 50,
+    }
 
 
 def test_a_job_closed_while_it_plays_stays_stopped(script, tmp_path, monkeypatch):

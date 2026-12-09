@@ -62,7 +62,6 @@ fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
 
     for position_fen in BENCH_FENS {
         memory.clear();
-        memory.diagnostics = SearchDiagnostics::default();
         let mut game_state =
             GameState::from_moves(position_fen, &[]).expect("bench position is valid");
 

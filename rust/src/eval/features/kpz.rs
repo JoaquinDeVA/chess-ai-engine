@@ -173,27 +173,20 @@ pub fn encode_kpz(pos: &Chess) -> Result<(ArrayVec<(usize, f32), KPZ_MAX_ENTRIES
     }
     let bucket = |side| king_bucket(side, board.king_of(side).expect("a king per side"));
     let own_bucket = bucket(mover);
-    let mut entries = ArrayVec::new();
-    for square in board.occupied().into_iter().rev() {
+    let pieces = board.occupied().into_iter().rev().map(|square| {
         let piece = board.piece_at(square).expect("occupied");
         let row = piece_row(own_bucket, mover, piece.color, piece.role, square);
-        entries
-            .try_push((row, 1.0))
-            .map_err(|_| too_many_entries())?;
-    }
-    let pawns = Color::ALL.map(|color| board.pawns() & board.by_color(color));
-    let kinds = pawn_kinds(pawns);
-    for (kind, by_color) in kinds.iter().enumerate() {
-        for color in [mover, !mover] {
-            for square in by_color[slot(color)].into_iter().rev() {
-                let row = pawn_row(mover, kind, color, square);
-                entries
-                    .try_push((row, 1.0))
-                    .map_err(|_| too_many_entries())?;
-            }
-        }
-    }
-    for entry in dense_inputs(pos) {
+        (row, 1.0)
+    });
+    let kinds = pawn_kinds(Color::ALL.map(|color| board.pawns() & board.by_color(color)));
+    let structure = kinds.iter().enumerate().flat_map(|(kind, by_color)| {
+        [mover, !mover].into_iter().flat_map(move |color| {
+            let squares = by_color[slot(color)].into_iter().rev();
+            squares.map(move |square| (pawn_row(mover, kind, color, square), 1.0))
+        })
+    });
+    let mut entries = ArrayVec::new();
+    for entry in pieces.chain(structure).chain(dense_inputs(pos)) {
         entries.try_push(entry).map_err(|_| too_many_entries())?;
     }
     Ok((entries, bucket(!mover) as u8))

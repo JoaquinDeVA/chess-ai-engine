@@ -24,6 +24,9 @@ pub struct SearchLimits {
     pub node_limit: Option<u64>,
     /// The moves `searchmoves` names (UCI notation); empty when the search is not restricted.
     pub search_moves: Vec<String>,
+    /// Whether `go infinite` was given: the search respects its other limits but keeps its
+    /// `bestmove` until `stop`.
+    pub infinite: bool,
     /// Whether the search ponders: it has no time limits until `ponderhit` gives it the budget.
     pub ponder: bool,
     /// The time of the move; a pondering search gets it on `ponderhit`.
@@ -31,9 +34,11 @@ pub struct SearchLimits {
 }
 
 impl SearchLimits {
-    /// Whether some limit ends the search: `go infinite` or a bare `go` have none.
+    /// Whether the search ends by itself with its `bestmove`: `go infinite` (it waits for `stop`)
+    /// and a bare `go` do not.
     pub fn bounded(&self) -> bool {
-        self.depth_given || self.node_limit.is_some() || self.time.hard().is_finite()
+        !self.infinite
+            && (self.depth_given || self.node_limit.is_some() || self.time.hard().is_finite())
     }
 }
 
@@ -45,6 +50,7 @@ pub fn parse_go(
     move_number: u32,
 ) -> Result<SearchLimits, String> {
     let (mut depth, mut nodes, mut mate, mut ponder) = (None::<usize>, None, None, false);
+    let mut infinite = false;
     let mut search_moves = Vec::new();
     let (mut move_time, mut moves_to_go) = (None, None);
     let (mut white_time, mut black_time, mut white_increment, mut black_increment) =
@@ -55,6 +61,7 @@ pub fn parse_go(
     let mut words = args.iter().copied().peekable();
     while let Some(key) = words.next() {
         if key == "infinite" {
+            infinite = true;
             continue;
         }
         if key == "ponder" {
@@ -107,6 +114,7 @@ pub fn parse_go(
         depth_given: depth.is_some() || mate.is_some(),
         node_limit: nodes,
         search_moves,
+        infinite,
         ponder,
         time,
     })
@@ -185,6 +193,13 @@ mod tests {
         assert!(parse_go(&["mate", "2"], true, 1).unwrap().bounded());
         assert!(parse_go(&["depth", "99"], true, 1).unwrap().bounded());
         assert!(!parse_go(&["infinite"], true, 1).unwrap().bounded());
+    }
+
+    #[test]
+    fn infinite_with_a_limit_is_not_a_search_that_ends_by_itself() {
+        let limits = parse_go(&["infinite", "depth", "5"], true, 1).unwrap();
+        assert!(limits.infinite && limits.max_depth == 5 && !limits.bounded());
+        assert!(!parse_go(&["depth", "5"], true, 1).unwrap().infinite);
     }
 
     #[test]

@@ -89,3 +89,23 @@ fn the_tables_say_win_draw_or_loss_only_where_they_are_exact() {
     assert_eq!(wdl("4k3/8/8/8/8/8/8/3QK3 w - - 1 1"), None);
     assert_eq!(wdl("4k3/pppp4/8/8/8/8/8/3QK3 w - - 0 1"), None);
 }
+
+/// A temporary directory that is removed when it goes out of scope, even if the test fails.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_folder_without_tables_or_missing_is_an_error() {
+    let empty = TempDir(std::env::temp_dir().join(format!("tb_empty_{}", std::process::id())));
+    std::fs::create_dir_all(&empty.0).unwrap();
+    std::fs::write(empty.0.join("notes.txt"), "not a table").unwrap();
+    assert!(EndgameTablebase::open(&empty.0).is_err());
+    std::fs::remove_file(empty.0.join("notes.txt")).unwrap();
+    assert!(EndgameTablebase::open(&empty.0).is_err());
+    assert!(EndgameTablebase::open(&empty.0.join("missing")).is_err());
+}

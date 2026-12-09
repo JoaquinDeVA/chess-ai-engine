@@ -86,6 +86,26 @@ fn the_end_of_the_input_ends_a_search_that_would_not_end_by_itself() {
 }
 
 #[test]
+fn infinite_with_a_depth_holds_its_bestmove_until_the_stop() {
+    let mut engine = Engine::start();
+    engine.send("position startpos");
+    engine.send("go infinite depth 2");
+    engine.wait_for("info depth 2 ");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        engine
+            .lines
+            .try_iter()
+            .all(|line| !line.starts_with("bestmove")),
+        "bestmove before stop"
+    );
+    let stopped = Instant::now();
+    engine.send("stop");
+    engine.wait_for("bestmove");
+    assert!(stopped.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
 fn a_new_order_does_not_block_behind_an_infinite_search() {
     let mut engine = Engine::start();
     engine.send("position startpos");

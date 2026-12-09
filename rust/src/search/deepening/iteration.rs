@@ -38,10 +38,13 @@ pub(super) fn deepen(
             main_depth.store(depth, Relaxed);
         }
         let iteration_start = clock();
-        // The node limit is for the whole move: each iteration gets what is left of it.
+        // The node limit is for the whole move: each iteration gets what is left of it. Depth 1
+        // ignores it (only the stop flag and the clock cut it), so that a tiny limit (`nodes 0`)
+        // does not abort at the root with no move: depth 1 is a few nodes and gives the move.
         let remaining = Control {
             node_limit: control
                 .node_limit
+                .filter(|_| depth > 1)
                 .map(|limit| limit.saturating_sub(total_nodes)),
             ..*control
         };

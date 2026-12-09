@@ -72,3 +72,28 @@ def test_current_commit_marks_a_dirty_tree_and_is_unknown_outside_git(tmp_path, 
 def test_current_commit_is_the_one_given_for_a_copy_outside_git(monkeypatch):
     monkeypatch.setenv("CHESS_LAB_COMMIT", "abc1234+dirty")
     assert cards.current_commit() == "abc1234+dirty"
+
+
+def test_current_commit_ignores_changes_that_only_touch_the_cards(tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    folder = tmp_path / "src" / "chess_lab" / "models" / "store" / "cards"
+    folder.mkdir(parents=True)
+    (folder / "m.json").write_text("{}")
+    (tmp_path / "a.txt").write_text("a")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "first")
+    monkeypatch.setattr(cards, "ROOT", tmp_path)
+    clean = cards.current_commit()
+    (folder / "m.json").write_text('{"x": 1}')
+    (folder / "new.json").write_text("{}")
+    assert cards.current_commit() == clean
+    (tmp_path / "a.txt").write_text("changed")
+    assert cards.current_commit() == clean + "+dirty"

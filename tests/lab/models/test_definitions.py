@@ -123,3 +123,50 @@ def test_a_file_of_other_inputs_is_refused_with_both_names(tmp_path):
         KingPawnZoneModel.load(plain)
     with pytest.raises(ValueError):
         load_model(KPZ, plain)
+
+
+def test_every_registered_name_is_derived_from_its_shape():
+    for name, cls in MODELS.items():
+        assert name == f"net_{cls.feature_set}_w{cls.width}_ob{cls.output_buckets}_both"
+
+
+def test_save_with_nan_keeps_the_previous_artifact(tmp_path):
+    path = untrained_model(SmallModel).save(tmp_path / "net.json")
+    before = path.read_bytes()
+    model = untrained_model(SmallModel)
+    weights, bias = model.layers[0]
+    weights[0, 0] = np.nan
+    with pytest.raises(ValueError):
+        model.save(path)
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_save_with_a_value_the_core_rejects_writes_nothing(tmp_path):
+    model = untrained_model(SmallModel)
+    weights, bias = model.layers[0]
+    weights[0, 0] = 1e40
+    with pytest.raises(ValueError):
+        model.save(tmp_path / "net.json")
+    assert not (tmp_path / "net.json").exists()
+
+
+def test_the_evaluator_refuses_huge_weights_and_a_zero_width():
+    huge = untrained_model(SmallModel)
+    huge.layers[0][0][0, 0] = 1e40
+    with pytest.raises(ValueError):
+        huge.evaluator()
+    empty = untrained_model(SmallModel)
+    weights, _ = empty.layers[0]
+    empty.layers[0] = (np.zeros((weights.shape[0], 0)), np.zeros(0))
+    with pytest.raises(ValueError):
+        empty.evaluator()
+
+
+def test_a_file_whose_rep_is_not_an_object_is_refused(tmp_path):
+    path = untrained_model(SmallModel).save(tmp_path / "net.json")
+    data = json.loads(path.read_text())
+    data["rep"] = [1, 2]
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="rep"):
+        SmallModel.load(path)

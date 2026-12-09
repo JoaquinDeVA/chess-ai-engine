@@ -58,3 +58,13 @@ def test_tagged_spec_round_trip(tmp_path, monkeypatch):
     assert load_evaluator(NAME).evaluate(WHITE_UP_A_QUEEN, True) == 0.5
     with pytest.raises(FileNotFoundError):
         load_evaluator(f"{NAME}@missing")
+
+
+@pytest.mark.parametrize(
+    "spec", ["../x", "a/b", "a\\b", f"{NAME}@../x", f"{NAME}@a/b", f"{NAME}@a..b", "a@b@c", "a@@b"]
+)
+def test_specs_with_path_separators_or_several_at_signs_are_refused(spec):
+    with pytest.raises(ValueError):
+        split_spec(spec)
+    with pytest.raises(ValueError):
+        loader.artifact_path(spec)

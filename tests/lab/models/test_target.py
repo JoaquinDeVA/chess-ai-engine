@@ -95,3 +95,31 @@ def test_from_dict_accepts_the_fields_of_old_files_with_their_only_value():
     for field in ({"filter": "all"}, {"scale": "cp"}):
         with pytest.raises(ValueError):
             Representation.from_dict(field)
+
+
+@pytest.mark.parametrize("k", [0.0, -0.001, float("nan"), float("inf")])
+def test_the_slope_must_be_finite_and_positive(k):
+    with pytest.raises(ValueError, match="k"):
+        Representation(k=k)
+
+
+def test_unknown_representation_fields_are_refused():
+    with pytest.raises(ValueError, match="bogus"):
+        Representation.from_dict({"k": LICHESS_K, "bogus": 1})
+    assert Representation.from_dict({"scale": "winprob", "k": LICHESS_K}) == Representation()
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, "", "(none)"])
+def test_an_absent_best_move_counts_as_quiet(missing):
+    assert is_quiet(chess.Board(), missing)
+
+
+def test_a_best_move_that_captures_is_not_quiet():
+    board = chess.Board("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1")
+    assert not is_quiet(board, "e4d5")
+    assert is_quiet(board, "e4e5")
+
+
+def test_white_score_stays_finite_when_cp_and_mate_are_both_nan():
+    score = white_score(NAN, NAN, Representation())
+    assert score[0] == 0.5

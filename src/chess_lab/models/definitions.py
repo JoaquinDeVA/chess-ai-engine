@@ -103,6 +103,8 @@ class NeuralEvalModel:
         text = Path(path).read_text(encoding="utf-8")
         _core.Evaluator.from_json(text)
         data = json.loads(text)
+        if not isinstance(data.get("rep", {}), dict):
+            raise ValueError(f"{path}: 'rep' must be an object, got {type(data['rep']).__name__}")
         if data["features"] != cls.feature_set:
             raise ValueError(
                 f"{path} has the inputs {data['features']!r}, but {cls.name} reads "
@@ -119,9 +121,10 @@ class NeuralEvalModel:
 
         :param path: Destination.
         :return: The path that was written.
+        :raises ValueError: If the weights are not finite or the core rejects the shapes; the
+            previous file, if any, is left untouched.
         """
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "schema": _core.MODEL_SCHEMA,
             "features": self.feature_set,
@@ -136,8 +139,10 @@ class NeuralEvalModel:
                 for weights, bias in self.layers
             ],
         }
+        text = json.dumps(data, allow_nan=False)
+        self.evaluator()
         with atomic_path(path) as temporary:
-            temporary.write_text(json.dumps(data), encoding="utf-8")
+            temporary.write_text(text, encoding="utf-8")
         return path
 
 

@@ -3,8 +3,9 @@
 # Games are not played from here: they are played by the UCI engine and fastchess.
 #
 # Steps (STEPS, in this order): sidecars train evaluate report.
-# Each step runs once and writes $STATE_DIR/<step>.done; a step with a .done file is skipped
-# unless FORCE=1. A failing step is logged and stops the pipeline (non-zero exit). In train and
+# Each step runs once and writes a parameter signature (MODELS, EFFORT, RAW, SIDECAR) into
+# $STATE_DIR/<step>.done; a step is skipped only when its .done signature matches the current
+# run (unless FORCE=1). A failing step is logged and stops the pipeline (non-zero exit). In train and
 # evaluate a failed model does not stop the others: the step fails after them. Per-model training logs go to
 # $STATE_DIR/logs/. DRY_RUN=1 prints every command (one per line, prefixed "+ ") and writes nothing.
 #
@@ -94,16 +95,32 @@ step_report() {
   run "$PYTHON" -m chess_lab.measure.report
 }
 
+# Short signature of the run parameters that affect a step (keeps .done from matching stale MODELS/EFFORT).
+step_sig() {
+  local norm_models key hash
+  norm_models=$(printf '%s\n' $MODELS | LC_ALL=C sort | tr '\n' ' ')
+  case "$1" in
+    sidecars) key="raw=$RAW sidecar=$SIDECAR" ;;
+    *)        key="models=${norm_models% } effort=$EFFORT raw=$RAW sidecar=$SIDECAR" ;;
+  esac
+  hash=$(printf '%s\n' "$key" | sha256sum | cut -c1-12)
+  printf '%s %s\n' "$hash" "$key"
+}
+
 log "repository $(pwd)"
 [ "$DRY_RUN" = 1 ] || mkdir -p "$STATE_DIR"
 for step in $STEPS; do
   done_file="$STATE_DIR/$step.done"
-  if [ "$FORCE" != 1 ] && [ -f "$done_file" ]; then log "skip $step: done"; continue; fi
+  sig=$(step_sig "$step")
+  if [ "$FORCE" != 1 ] && [ -f "$done_file" ] && [ "$(cat "$done_file" 2>/dev/null || true)" = "$sig" ]; then
+    log "skip $step: done"
+    continue
+  fi
   log "$step"
   if ! "step_$step"; then
     log "FAILED $step: pipeline stopped"
     exit 1
   fi
-  [ "$DRY_RUN" = 1 ] || touch "$done_file"
+  [ "$DRY_RUN" = 1 ] || printf '%s\n' "$sig" > "$done_file"
 done
 log "Done. Review docs/RESULTS.md, data/results/reports/ and the cards in $CARDS and commit."

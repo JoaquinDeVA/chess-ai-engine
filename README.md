@@ -143,7 +143,7 @@ vote for their move, weighted by depth and score, and the main thread's move win
 | Refresh the window captures | `QT_QPA_PLATFORM=offscreen python -m chess_lab.screenshots` |
 | Test | `pytest -m "not slow"` |
 | Lint | `ruff check . && ruff format --check .` |
-| Test the Rust core | `cargo test --manifest-path rust/Cargo.toml` |
+| Test the Rust core | `cargo test --release --manifest-path rust/Cargo.toml` |
 
 The history of changes is the [changelog](CHANGELOG.md).
 

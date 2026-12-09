@@ -65,7 +65,7 @@ option name Tablebase type string default
 option name Model type string default net_pst_threats_w128_ob8_both@e100-lr1e-3
 uciok
 readyok
-info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 time 482 pv e2e4 c7c5 b1c3 b8c6 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 c1e3 f8b4
+info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 tbhits 0 time 482 pv e2e4 c7c5 b1c3 b8c6 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 c1e3 f8b4
 bestmove e2e4 ponder c7c5
 ```
 
@@ -112,7 +112,7 @@ vote for their move, weighted by depth and score, and the main thread's move win
   The project reads its first 126,000,000 lines, drops the illegal positions and keeps 124,923,027 rows
   (`src/chess_lab/datasets/build_raw_shards.py`, Parquet shards under `data/`, ignored by git).
 - **Opening book.** Built from the same database by `src/chess_lab/datasets/build_opening_book.py`.
-- **Endgame tablebases.** Syzygy tables up to five pieces, read by `shakmaty-syzygy`.
+- **Endgame tablebases.** Syzygy tables up to five pieces, read by `shakmaty-syzygy`: they filter the moves at the root and give the result of covered positions inside the search.
 - **Measurements.** Engine matches with [fastchess](https://github.com/Disservin/fastchess) and the SPRT test,
   described in [How a change is measured](docs/MEASUREMENT.md).
 

@@ -161,6 +161,15 @@ changelog. Measured on the compute node with `src/chess_lab/measure/roundrobin.p
 | `futility_margin_90` | futility margin 90 (`940b6d9`) against 120 | 4,010 | +12.9 ± 9.2 | +2.09 | no verdict (stopped 2026-11-19); kept |
 | `legal_after_prune` | legal moves generated after reverse futility and the null move (`82b4f28`) against `7104df4`, with `net_pst_threats_w64_both@e100` | 4,664 | +13.8 ± 7.7 | +2.96 | H1 (2026-11-23) |
 
+From 2026-12-09, four more SPRTs [0, 5] ran on the compute node, 10 s + 0.2 s, `Hash` 16, one thread; all four were stopped without a verdict. Figures are the last `state.json` and `llr.csv` of each job in `data/results/roundrobin/`.
+
+| job | A against B | games | Elo (95 %) | LLR | state |
+|---|---|---|---|---|---|
+| `sprt_spsa_poda_vs_serie` | SPSA-tuned pruning constants (`3cc861a`) against the previous series | 5,800 (2,900 rounds) | +4.79 ± 6.65 | +0.95 | no verdict (stopped 2026-12-09); kept |
+| `sprt_tt_repeticion_vs_spsa` | table move under a repetition without cutting (`983dbba`) against the SPSA base | 5,378 (2,689 rounds) | +8.27 ± 6.66 | +2.01 | no verdict (stopped 2026-12-09); kept |
+| `sprt_tablas_arbol_vs_spsa` | tablebases inside the search tree (`66c4cfb`) against the SPSA base | 5,200 (2,600 rounds) | +5.08 ± 6.89 | +0.96 | no verdict (stopped 2026-12-09); kept |
+| `sprt_cont_gravedad_vs_spsa` | continuation-history gravity change against the SPSA base | 5,600 (2,800 rounds) | −2.23 ± 6.28 | −1.33 | no verdict (stopped 2026-12-09); discarded |
+
 `legal_after_prune` (2026-11-22 on) keeps its `llr.csv` in `data/results/roundrobin/legal_after_prune/`.
 
 The binaries of `cont_history`, `history_gravity` and `futility_margin_90` were built on top of countermove ordering and

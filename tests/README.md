@@ -4,14 +4,13 @@ The folders mirror the source: a test sits where the code it checks sits.
 
 | Folder | Checks | Source |
 |---|---|---|
-| `app/test_uci.py` | the UCI client: the limits it sends and the moves of the binary | `src/chess_engine/uci.py` |
-| `lab/models/` | the network definition, cards, saved files and tagged specs, the shipped model through the core, target representation and the export to the binary | `src/chess_lab/models/` |
-| `app/gui/`, `app/test_uci.py` | the window (the widgets are skipped without PySide6), the UCI client | `src/chess_engine/{gui,uci.py}` |
+| `app/gui/`, `app/test_uci.py` | the window (the widgets are skipped without PySide6) and the UCI client (the limits it sends and the moves of the binary) | `src/chess_engine/{gui,uci.py}` |
 | `core/` | the Rust core against the Python reference of its inputs (`reference.py`) and the training graph (`test_parity.py`, `test_encoder_parity.py`) | `rust/` |
+| `lab/models/` | the network definition, cards, target representation, export to the binary, and saved files / tagged specs / shipped model through the core (`lab/models/test_loader.py`) | `src/chess_lab/models/` |
 | `lab/datasets/` | raw Lichess shards, perspective, sidecars, split, opening book and openings | `src/chess_lab/datasets/` |
 | `lab/training/` | fitting the networks, effort, cache, the training command | `src/chess_lab/training/` |
 | `lab/measure/` | judge, model evaluation, models table, ranking, leakage and the round robin | `src/chess_lab/measure/` |
-| `lab/test_pipeline.py`, `lab/test_screenshots.py` | the pipeline script and the window captures | `src/chess_lab/{pipeline.sh,screenshots.py}` |
+| `lab/test_atomic.py`, `lab/test_pipeline.py`, `lab/test_screenshots.py` | atomic writes, the pipeline script and the window captures | `src/chess_lab/{atomic.py,pipeline.sh,screenshots.py}` |
 | `test_docs.py` | links, commands and script paths quoted in the docs exist | `README.md`, `docs/RESULTS.md`, `docs/MEASUREMENT.md` |
 
 Shared pieces: `conftest.py` (fixtures, a material stub model, `untrained_model` and `random_net`, the `isolated_cards` fixture, and a guard that fails the run if a test
@@ -34,8 +33,8 @@ positions of the feature-parity tests), `data/syzygy/` (five 3-piece tables) and
 
 ## Pitfalls
 
-- **After touching `rust/`, run `pip install -e ".[dev]"` again.** Otherwise `pytest` tests the old compiled core.
-  `cargo test` does not build the bindings (the `python` feature is off).
+- **After touching `rust/`, run `pip install -e ".[ml,data,dev]"` again.** Otherwise `pytest` tests the old compiled core.
+  `cargo test --release` does not build the bindings (the `python` feature is off).
 - **The inputs exist twice.** The core defines them (`rust/src/eval/features/`) and training encodes
   through it; `tests/core/reference.py` is an independent python-chess version.
   `core/test_parity.py::test_core_score_matches_a_dense_numpy_reference` compares the core's score with

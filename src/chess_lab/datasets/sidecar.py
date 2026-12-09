@@ -267,14 +267,16 @@ def iter_batches(
         return
     remaining = n
     side_columns = ("split", "white_to_move") + (("quiet",) if selection.quiet_only else ())
-    buffer = pd.DataFrame(columns=BATCH_COLUMNS)
+    buffer = None  # starts as the first non-empty frame, which keeps the native dtypes
     for shard_index in rng.permutation(len(pairs)):
         pair = pairs[shard_index]
         for group in rng.permutation(pair[0].num_row_groups):
             frame = _read_group(pair, int(group), ("fen", "cp", "mate"), side_columns)
             frame = frame[selection.keep(frame)]
+            if frame.empty:
+                continue
             frame = frame.iloc[rng.permutation(len(frame))][BATCH_COLUMNS]
-            buffer = pd.concat([buffer, frame], ignore_index=True)
+            buffer = frame if buffer is None else pd.concat([buffer, frame], ignore_index=True)
             while len(buffer) >= batch_size:
                 batch, buffer = buffer.iloc[:batch_size], buffer.iloc[batch_size:]
                 if remaining is not None:
@@ -283,7 +285,7 @@ def iter_batches(
                 yield batch.reset_index(drop=True)
                 if remaining == 0:
                     return
-    if len(buffer):
+    if buffer is not None and len(buffer):
         yield buffer.iloc[:remaining].reset_index(drop=True)
 
 

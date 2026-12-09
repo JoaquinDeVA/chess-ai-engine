@@ -12,13 +12,15 @@ there. The positions are written in walk order (fastchess shuffles them with ``o
 """
 
 import argparse
+import sys
 from pathlib import Path
 from typing import Dict, List, Sequence
 
 import chess
 
 from chess_engine.paths import ROOT
-from chess_lab.datasets.book import load_book, position_key
+from chess_lab.atomic import atomic_path
+from chess_lab.datasets.book import fen_key, load_book, position_key
 
 
 def suite(books: Sequence[Dict[str, str]], plies: int) -> List[str]:
@@ -58,12 +60,23 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Write the suite."""
+    """Write the suite, each position once.
+
+    :param argv: Arguments (default: ``sys.argv[1:]``).
+    :return: Exit code; 1 (nothing written) if no position is held by every book.
+    """
     args = parse_args(argv)
     books = [load_book(p) for p in args.book]
-    fens = suite(books, args.plies)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text("".join(fen + "\n" for fen in fens), encoding="utf-8")
+    fens, seen = [], set()
+    for fen in suite(books, args.plies):
+        if fen_key(fen) not in seen:
+            seen.add(fen_key(fen))
+            fens.append(fen)
+    if not fens:
+        print("no position held by every book: nothing written", file=sys.stderr)
+        return 1
+    with atomic_path(args.out) as tmp:
+        tmp.write_text("".join(fen + "\n" for fen in fens), encoding="utf-8")
     print(f"{len(fens)} positions -> {args.out}")
     return 0
 

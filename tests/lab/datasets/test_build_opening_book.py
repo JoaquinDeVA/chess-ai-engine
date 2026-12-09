@@ -4,7 +4,11 @@ import importlib
 
 import chess
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
+
+from chess_lab.datasets.book import BOOK_MATE_CP
 
 
 @pytest.fixture(scope="module")
@@ -30,7 +34,7 @@ def test_ranking_scores_turn_mates_into_large_signed_scores(script):
     mate = np.array([np.nan, 3.0, -2.0])
     result = script.ranking_scores(cp, mate)
     assert result[0] == 35.0
-    assert result[1] == script.BOOK_MATE_CP - 3 and result[2] == -(script.BOOK_MATE_CP - 2)
+    assert result[1] == BOOK_MATE_CP - 3 and result[2] == -(BOOK_MATE_CP - 2)
 
 
 def test_each_side_takes_the_move_that_is_best_for_itself(script):
@@ -109,3 +113,32 @@ def test_lookup_finds_indexed_keys_and_misses_others(script):
     lookup = script.make_lookup(hashes, scores)
     assert lookup(order[0]) == 1.0 and lookup(order[1]) == 2.0
     assert lookup("not indexed") is None
+
+
+def test_mate_zero_ranks_as_a_loss_for_white(script):
+    scores = script.ranking_scores(np.array([np.nan, np.nan]), np.array([0.0, 2.0]))
+    assert scores[0] == np.float32(-100_000.0) and scores[1] == np.float32(99_998.0)
+
+
+def write_shard(path, perspective):
+    table = pa.table(
+        {
+            "fen": [chess.Board().fen()],
+            "cp": [10.0],
+            "mate": [np.nan],
+            "depth": [20],
+        }
+    )
+    pq.write_table(table.replace_schema_metadata({"perspective": f'"{perspective}"'}), path)
+
+
+def test_a_shard_that_is_not_from_whites_point_of_view_is_refused(script, tmp_path):
+    write_shard(tmp_path / "part-00000.parquet", "side-to-move")
+    with pytest.raises(ValueError, match="perspective"):
+        script.load_index(tmp_path, min_pieces=0, min_depth=0)
+
+
+def test_a_white_perspective_shard_is_indexed(script, tmp_path):
+    write_shard(tmp_path / "part-00000.parquet", "white")
+    hashes, scores = script.load_index(tmp_path, min_pieces=0, min_depth=0)
+    assert len(hashes) == 1 and scores[0] == np.float32(10.0)

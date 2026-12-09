@@ -9,6 +9,7 @@ the data instead of assuming it.
 
 import json
 from collections.abc import Iterable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,8 @@ import chess
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from chess_lab.atomic import atomic_path
 
 #: Rough piece values, used only to probe the perspective of ``cp`` (:func:`detect_perspective`).
 PROBE_PIECE_VALUES = {
@@ -65,6 +68,9 @@ def detect_perspective(records: Iterable[dict[str, Any]]) -> str:
     correlation = np.corrcoef(cps, balances)[0, 1]
     return WHITE if correlation > 0 else SIDE_TO_MOVE
 
+
+#: Largest ``knodes`` that fits the ``int32`` column; bigger values are clamped.
+INT32_MAX = 2**31 - 1
 
 RAW_COLUMNS = (
     "fen",
@@ -119,7 +125,7 @@ def parse_raw_record(line: str, min_depth: int = 0) -> dict[str, Any] | None:
             "cp": cp,
             "mate": mate,
             "depth": best["depth"],
-            "knodes": best.get("knodes", 0),
+            "knodes": min(best.get("knodes", 0), INT32_MAX),
             "best_move": moves[0] if moves else None,
             "n_evals": min(len(evals), 255),
             "n_pvs": min(len(pvs), 255),
@@ -171,11 +177,16 @@ def to_table(records: list[dict[str, Any]]) -> pa.Table:
     return pa.table(columns, schema=RAW_SCHEMA)
 
 
+class _AbortedError(Exception):
+    """Raised into the file context of a :class:`ShardWriter` that is abandoned."""
+
+
 class ShardWriter:
     """Write one shard row group by row group (bounded memory), atomically.
 
-    Data goes to a temporary file that is renamed on :meth:`close`, so a shard either exists
-    complete or does not exist.
+    Data goes to a temporary file (:func:`chess_lab.atomic.atomic_path`) that is renamed on
+    :meth:`close`, so a shard either exists complete or does not exist. Use it as a context
+    manager: on an exception the writer is closed and the temporary file is removed.
     """
 
     def __init__(self, path: Path):
@@ -184,10 +195,33 @@ class ShardWriter:
         :param path: Final ``.parquet`` path.
         """
         self.path = path
-        self.temporary = path.with_suffix(".tmp")
-        self.writer = pq.ParquetWriter(
-            self.temporary, RAW_SCHEMA, compression="zstd", write_statistics=True
-        )
+        self._stack = ExitStack()
+        try:
+            self.temporary = self._stack.enter_context(atomic_path(path))
+            self.writer = self._stack.enter_context(
+                pq.ParquetWriter(
+                    self.temporary, RAW_SCHEMA, compression="zstd", write_statistics=True
+                )
+            )
+        except BaseException as error:
+            self._stack.__exit__(type(error), error, error.__traceback__)
+            raise
+
+    def __enter__(self) -> "ShardWriter":
+        """Use the writer in a ``with`` block.
+
+        :return: The writer itself.
+        """
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        """Close the writer; on an exception also remove the temporary file."""
+        self._stack.__exit__(exc_type, exc, traceback)
+
+    def abort(self) -> None:
+        """Close the writer and remove the temporary file without creating the shard."""
+        error = _AbortedError()
+        self._stack.__exit__(_AbortedError, error, None)
 
     def write(self, records: list[dict[str, Any]]) -> None:
         """Append a row group.
@@ -210,9 +244,12 @@ class ShardWriter:
 
         :param metadata: JSON-serializable values stored in the file metadata.
         """
-        self.writer.add_key_value_metadata({k: json.dumps(v) for k, v in metadata.items()})
-        self.writer.close()
-        self.temporary.replace(self.path)
+        try:
+            self.writer.add_key_value_metadata({k: json.dumps(v) for k, v in metadata.items()})
+        except BaseException:
+            self.abort()
+            raise
+        self._stack.close()
 
 
 def write_shard(path: Path, records: list[dict[str, Any]], metadata: dict[str, Any]) -> None:
@@ -222,9 +259,9 @@ def write_shard(path: Path, records: list[dict[str, Any]], metadata: dict[str, A
     :param records: Records of the shard.
     :param metadata: JSON-serializable values stored in the file metadata.
     """
-    writer = ShardWriter(path)
-    writer.write(records)
-    writer.close(metadata)
+    with ShardWriter(path) as writer:
+        writer.write(records)
+        writer.close(metadata)
 
 
 def list_shards(directory: Path) -> list[Path]:

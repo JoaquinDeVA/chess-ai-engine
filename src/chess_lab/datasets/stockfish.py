@@ -1,7 +1,7 @@
 """Stockfish through ``chess.engine``: open it configured, read a score, label positions in parallel."""
 
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Callable, Iterator, Optional, TypeVar
 
 import chess
@@ -32,7 +32,8 @@ def open_engine(
         engine.configure(options)
         yield engine
     finally:
-        engine.quit()
+        with suppress(chess.engine.EngineError):  # do not hide the error that got us here
+            engine.quit()
 
 
 def cp_mate(score: chess.engine.Score) -> tuple[float, float]:
@@ -60,11 +61,12 @@ def label_position(
     """
     board = chess.Board(fen)
     count = board.legal_moves.count()
-    infos = engine.analyse(board, chess.engine.Limit(depth=depth), multipv=count)
-    rows = []
-    for info in infos:
-        rows.append((info["pv"][0].uci(), *cp_mate(info["score"].pov(board.turn))))
-    return rows
+    infos = engine.analyse(board, chess.engine.Limit(depth=depth), multipv=count, game=fen)
+    return [
+        (info["pv"][0].uci(), *cp_mate(info["score"].pov(board.turn)))
+        for info in infos
+        if info.get("pv")
+    ]
 
 
 def _label_chunk(args: tuple[str, int, list[str], Callable]) -> list[tuple[str, object]]:
@@ -90,7 +92,7 @@ def label_parallel(
     :param label: Module-level function ``(engine, fen, limit) -> result`` (it must be picklable).
     :return: ``(fen, result)`` per position, grouped by chunk: sort them if the order matters.
     """
-    count = jobs * CHUNKS_PER_JOB
+    count = min(jobs * CHUNKS_PER_JOB, len(fens))
     chunks = [(path, limit, fens[i::count], label) for i in range(count)]
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         return [pair for part in pool.map(_label_chunk, chunks) for pair in part]

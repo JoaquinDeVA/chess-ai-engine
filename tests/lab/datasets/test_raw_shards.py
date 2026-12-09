@@ -7,6 +7,7 @@ import pytest
 
 from chess_lab.datasets.raw_shards import (
     RAW_COLUMNS,
+    ShardWriter,
     is_legal_position,
     parse_raw_record,
     read_metadata,
@@ -90,6 +91,32 @@ def test_shard_roundtrip(tmp_path):
     assert table.to_pylist() == records
     assert read_metadata(path) == {"perspective": "white", "lines": 2}
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_knodes_above_int32_is_clamped(tmp_path):
+    big = [{"pvs": [{"cp": 1, "line": "e7e5"}], "knodes": 2**40, "depth": 30}]
+    record = parse_raw_record(line(big))
+    assert record["knodes"] == 2**31 - 1
+    path = shard_path(tmp_path, 0)
+    write_shard(path, [record], {})
+    assert pq.read_table(path).to_pylist()[0]["knodes"] == 2**31 - 1
+
+
+def test_a_failed_shard_leaves_no_file(tmp_path):
+    path = shard_path(tmp_path, 0)
+    bad = {name: None for name in RAW_COLUMNS} | {"fen": 5}  # not a string: Arrow rejects it
+    with pytest.raises(Exception):  # noqa: B017 (pyarrow's error type)
+        write_shard(path, [bad], {})
+    assert list(tmp_path.iterdir()) == []
+
+    with pytest.raises(RuntimeError), ShardWriter(path) as writer:
+        writer.write([])
+        raise RuntimeError("cut")
+    assert list(tmp_path.iterdir()) == []
+
+    writer = ShardWriter(path)
+    writer.abort()
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.slow  # starts a pool of worker processes

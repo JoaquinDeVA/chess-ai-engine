@@ -5,9 +5,22 @@ from pathlib import Path
 from typing import Dict, TextIO
 
 import chess
+import numpy as np
 
 #: Score of a forced mate in centipawns, minus the moves it takes (a faster mate is worth more).
 BOOK_MATE_CP = 100_000.0
+
+
+def mate_score(mate):
+    """Score of a forced mate: ``BOOK_MATE_CP`` minus the moves, signed by who is mated.
+
+    ``mate == 0`` (the side that would be scored is already mated) counts as a loss, like a negative
+    mate. Works on a number or on an array (NaN stays NaN).
+
+    :param mate: Moves to mate, positive when the scored side mates.
+    :return: The score in centipawns.
+    """
+    return np.where(np.asarray(mate) > 0, 1.0, -1.0) * (BOOK_MATE_CP - np.abs(mate))
 
 
 def fen_key(fen: str) -> str:
@@ -64,5 +77,12 @@ def append_jsonl(handle: TextIO, record: dict) -> None:
     :param handle: File open for appending.
     :param record: JSON-serialisable record.
     """
+    path = Path(handle.name)
+    if path.exists() and path.stat().st_size > 0:
+        with path.open("rb") as existing:
+            existing.seek(-1, 2)
+            cut = existing.read(1) != b"\n"
+        if cut:
+            handle.write("\n")  # close a line cut by an interruption so it does not eat this one
     handle.write(json.dumps(record) + "\n")
     handle.flush()

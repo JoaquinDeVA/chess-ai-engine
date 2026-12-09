@@ -31,6 +31,7 @@ import chess
 import chess.engine
 
 from chess_engine.uci import BOOK
+from chess_lab.atomic import atomic_path
 from chess_lab.datasets.book import BOOK_MATE_CP, append_jsonl, position_key, read_jsonl
 
 #: Lines of an analysis: ``(uci, centipawns for the side to move)``, best first.
@@ -163,7 +164,9 @@ def engine_analyse(path: str, depth: int, multipv: int, hash_mb: int) -> Analyse
             local.engine = chess.engine.SimpleEngine.popen_uci(path)
             local.engine.configure({"Threads": 1, "Hash": hash_mb})
             engines.append(local.engine)
-        infos = local.engine.analyse(board, chess.engine.Limit(depth=depth), multipv=multipv)
+        infos = local.engine.analyse(
+            board, chess.engine.Limit(depth=depth), multipv=multipv, game=board.fen()
+        )
         return [
             (
                 info["pv"][0].uci(),
@@ -228,9 +231,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         finally:
             for engine in analyse.engines:  # type: ignore[attr-defined]
-                engine.quit()
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(book, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+                try:
+                    engine.quit()
+                except (chess.engine.EngineError, OSError):
+                    pass  # one engine that fails to quit must not leave the others running
+    with atomic_path(args.out) as tmp:
+        tmp.write_text(json.dumps(book, indent=0, sort_keys=True) + "\n", encoding="utf-8")
     print(f"{len(book):,} positions -> {args.out}")
     return 0
 

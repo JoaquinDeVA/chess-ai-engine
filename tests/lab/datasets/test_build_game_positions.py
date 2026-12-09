@@ -82,3 +82,18 @@ def test_main_writes_four_field_shards_and_resumes(tmp_path, monkeypatch):
     assert second.exists() and labelled == table["fen"].tolist()[4:]
     with pytest.raises(SystemExit):
         main([*arguments[:-1], "6000"])
+
+
+def test_limit_without_out_is_refused(tmp_path):
+    pgn = tmp_path / "match.pgn"
+    pgn.write_text(PGN)
+    with pytest.raises(SystemExit) as error:
+        main(["--engine", "sf", "--pgn", str(pgn), "--limit", "2"])
+    assert error.value.code != 0
+
+
+def test_empty_pgn_glob_fails_without_writing(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_game_positions, "GAMES", tmp_path)
+    out = tmp_path / "shards"
+    assert main(["--engine", "sf", "--out", str(out)]) != 0
+    assert not out.exists()

@@ -27,7 +27,8 @@ import chess
 import chess.engine
 
 from chess_engine.paths import ROOT
-from chess_lab.datasets.book import BOOK_MATE_CP, append_jsonl, fen_key, read_jsonl
+from chess_lab.atomic import atomic_path
+from chess_lab.datasets.book import append_jsonl, fen_key, mate_score, read_jsonl
 from chess_lab.datasets.stockfish import open_engine
 
 API = "https://lichess.org/api/cloud-eval"
@@ -56,7 +57,10 @@ def fetch_cloud_eval(fen: str, lines: int, pause: float = 2.0) -> Optional[dict]
                 time.sleep(60)
                 continue
             raise
-    raise RuntimeError("the cloud evaluation keeps refusing requests (HTTP 429)")
+        except (urllib.error.URLError, TimeoutError):
+            time.sleep(60)  # network hiccup: wait and ask again
+            continue
+    raise RuntimeError("the cloud evaluation keeps failing (HTTP 429 or network errors)")
 
 
 def local_engine_fetch(engine, depth: int) -> Fetch:
@@ -91,8 +95,7 @@ def line_score(line: dict) -> float:
     :return: The score; a mate becomes a large number.
     """
     if "mate" in line:
-        mate = line["mate"]
-        return (1 if mate > 0 else -1) * (BOOK_MATE_CP - abs(mate))
+        return float(mate_score(line["mate"]))
     return float(line["cp"])
 
 
@@ -115,8 +118,11 @@ def judge_entry(fen: str, uci: str, fetch: Fetch, lines: int = 5) -> Tuple[str, 
         return "missing", 0.0
     scores: Dict[str, float] = {}
     for line in answer["pvs"]:
-        first = line["moves"].split()[0]
-        scores[first] = line_score(line)
+        moves = line["moves"].split()
+        if moves:
+            scores[moves[0]] = line_score(line)
+    if not scores:
+        return "missing", 0.0
     best = max(scores.values())
     if uci in scores:
         return "ok", best - scores[uci]
@@ -250,10 +256,11 @@ def write_report(args: argparse.Namespace, book: Dict[str, str], result: Dict[st
     for fen, uci, loss in failed[:20]:
         lines.append(f"  - `{fen}` `{uci}` loses {loss:.0f} cp")
     if args.prune:
-        bad = {fen for fen, _, _ in failed}
+        bad = {fen_key(fen) for fen, _, _ in failed}
         kept = {k: v for k, v in book.items() if fen_key(k) not in bad}
         out = args.out or args.book
-        out.write_text(json.dumps(kept, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+        with atomic_path(out) as tmp:
+            tmp.write_text(json.dumps(kept, indent=0, sort_keys=True) + "\n", encoding="utf-8")
         lines.append(f"- Pruned book: {len(kept):,} positions -> {out}")
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text("\n".join(lines) + "\n", encoding="utf-8")

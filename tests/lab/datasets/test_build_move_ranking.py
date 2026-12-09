@@ -12,7 +12,7 @@ MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1"
 class FakeEngine:
     """Answers every analysis with one line per legal move, the first one a mate."""
 
-    def analyse(self, board, limit, multipv):
+    def analyse(self, board, limit, multipv, game=None):
         moves = list(board.legal_moves)
         assert multipv == len(moves)
         infos = []

@@ -103,8 +103,8 @@ impl Search<'_> {
         failed: &MoveList,
     ) {
         let (ply, mover) = (context.ply, context.mover);
-        self.memory.killers.record(ply, *m);
         if !is_noisy(m) {
+            self.memory.killers.record(ply, *m);
             self.memory.history.reward(mover, m, depth_remaining);
             for tried in failed {
                 self.memory.history.penalize(mover, tried, depth_remaining);

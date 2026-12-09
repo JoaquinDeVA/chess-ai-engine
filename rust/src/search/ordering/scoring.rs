@@ -4,22 +4,20 @@ use arrayvec::ArrayVec;
 use shakmaty::{Move, MoveList, Role};
 
 use super::picker::MAX_MOVES;
+use crate::board::is_noisy;
 
 fn piece_order(role: Role) -> i32 {
     role as i32
 }
 
-/// Most-Valuable-Victim / Least-Valuable-Attacker score of a capture (0 for quiet moves).
+/// Most-Valuable-Victim / Least-Valuable-Attacker score of a capture or promotion, with what a
+/// promotion gains added (0 for quiet moves).
 pub fn mvv_lva_score(m: &Move) -> i32 {
-    let victim = match *m {
-        Move::Normal {
-            capture: Some(role),
-            ..
-        } => role,
-        Move::EnPassant { .. } => Role::Pawn,
-        _ => return 0,
-    };
-    10 * piece_order(victim) - piece_order(m.role())
+    if is_noisy(m) {
+        noisy_score(m)
+    } else {
+        0
+    }
 }
 
 /// Score of a move of the quiescence search: ten times what it wins (the victim plus what a pawn
@@ -90,7 +88,23 @@ mod tests {
     use super::*;
     use crate::board::{is_noisy, noisy_moves};
     use crate::search::ordering::test_support::position;
-    use shakmaty::CastlingMode;
+    use shakmaty::{CastlingMode, Position};
+
+    #[test]
+    fn mvv_lva_scores_promotions_captures_and_quiet_moves() {
+        let pos = position("1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1");
+        let score_of = |uci: &str| {
+            let m = pos
+                .legal_moves()
+                .into_iter()
+                .find(|m| m.to_uci(CastlingMode::Standard).to_string() == uci)
+                .unwrap();
+            mvv_lva_score(&m)
+        };
+        assert_eq!(score_of("a7a8q"), 39);
+        assert_eq!(score_of("a7b8q"), 79);
+        assert_eq!(score_of("e1e2"), 0);
+    }
 
     #[test]
     fn the_quiescence_tries_the_biggest_gain_first() {

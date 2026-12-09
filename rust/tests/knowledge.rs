@@ -73,3 +73,19 @@ fn a_winning_move_that_throws_a_queen_away_is_not_among_the_fastest() {
     let moves = root_moves(&tables, "6Q1/8/3k4/8/8/p7/7K/2Q5 w - - 3 65").unwrap();
     assert_eq!(moves, ["c1a3"]);
 }
+
+#[test]
+fn the_tables_say_win_draw_or_loss_only_where_they_are_exact() {
+    let tables = EndgameTablebase::open(&root().join("tests/data/syzygy")).unwrap();
+    let wdl = |fen: &str| tables.wdl(&position_from_fen(fen).unwrap());
+    assert_eq!(wdl("4k3/8/8/8/8/8/8/3QK3 w - - 0 1"), Some(1));
+    assert_eq!(wdl("4k3/8/8/8/8/8/8/3QK3 b - - 0 1"), Some(-1));
+    assert_eq!(wdl("4k3/8/8/8/8/8/8/3RK3 w - - 0 1"), Some(1));
+    // Mate, stalemate and a bare minor piece need no table.
+    assert_eq!(wdl("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1"), Some(-1));
+    assert_eq!(wdl("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), Some(0));
+    assert_eq!(wdl("4k3/8/8/8/8/8/8/3BK3 w - - 0 1"), Some(0));
+    // A counter above zero, or more than five pieces: the tables are not asked.
+    assert_eq!(wdl("4k3/8/8/8/8/8/8/3QK3 w - - 1 1"), None);
+    assert_eq!(wdl("4k3/pppp4/8/8/8/8/8/3QK3 w - - 0 1"), None);
+}

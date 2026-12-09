@@ -123,6 +123,8 @@ struct Search<'a> {
     /// How many places a helper thread of Lazy SMP turns the moves of the root (0: the main thread).
     root_rotation: usize,
     nodes: u64,
+    /// Nodes the endgame tables answered.
+    tablebase_hits: u64,
     truncated: bool,
     /// Node count from which the clock is read again (it is read every `CLOCK_EVERY_NODES`).
     next_clock_check: u64,
@@ -198,6 +200,8 @@ pub struct SearchResult {
     /// Best move of the root, `None` if the root itself was cut.
     pub best: Option<Move>,
     pub nodes: u64,
+    /// Nodes of the search that the endgame tables answered.
+    pub tablebase_hits: u64,
     /// Whether the clock or the stop flag cut the search.
     pub truncated: bool,
     /// Share of the nodes spent under the best move of the root (0 without one).
@@ -241,6 +245,7 @@ pub(in crate::search) fn rotated_alpha_beta(
         control,
         root_rotation: rotation,
         nodes: 0,
+        tablebase_hits: 0,
         truncated: false,
         next_clock_check: 0,
         net_state: NetState::new(net, &root),
@@ -270,6 +275,7 @@ pub(in crate::search) fn rotated_alpha_beta(
         value,
         best,
         nodes: search.nodes,
+        tablebase_hits: search.tablebase_hits,
         truncated: search.truncated,
         best_share,
         pv,

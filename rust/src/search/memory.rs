@@ -9,6 +9,7 @@ use super::options::DEFAULT_HASH_MB;
 use super::ordering::{ContinuationHistory, History, Killers};
 use super::transposition_table::Table;
 use crate::board::{legal_moves, move_id, GameState};
+use crate::knowledge::tablebase::EndgameTablebase;
 
 /// What a game keeps between two moves: the transposition table, the killer moves, the history
 /// and continuation history.
@@ -19,6 +20,8 @@ pub struct Memory {
     pub(super) history: History,
     pub(super) continuation_history: ContinuationHistory,
     pub diagnostics: SearchDiagnostics,
+    /// The endgame tables the search probes inside the tree, if any.
+    pub(super) tablebase: Option<Arc<EndgameTablebase>>,
 }
 
 impl Memory {
@@ -30,7 +33,13 @@ impl Memory {
             history: History::default(),
             continuation_history: ContinuationHistory::default(),
             diagnostics: SearchDiagnostics::default(),
+            tablebase: None,
         }
+    }
+
+    /// The endgame tables to probe in the next searches (`None`: none).
+    pub fn set_tablebase(&mut self, tablebase: Option<Arc<EndgameTablebase>>) {
+        self.tablebase = tablebase;
     }
 
     pub fn clear(&mut self) {
@@ -48,6 +57,7 @@ impl Memory {
             history: self.history.clone(),
             continuation_history: self.continuation_history.clone(),
             diagnostics: SearchDiagnostics::default(),
+            tablebase: self.tablebase.clone(),
         }
     }
 

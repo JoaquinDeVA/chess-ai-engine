@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use shakmaty::{Chess, Move, Position, Role};
-use shakmaty_syzygy::Tablebase;
+use shakmaty_syzygy::{Tablebase, Wdl};
 
 use crate::board::legal_moves;
 
@@ -34,6 +34,27 @@ impl EndgameTablebase {
     /// Whether the position can be probed: at most five pieces and no castling rights.
     pub fn covers(&self, pos: &Chess) -> bool {
         pos.board().occupied().count() <= MAX_PIECES && pos.castles().castling_rights().is_empty()
+    }
+
+    /// What the tables say of a position for its side to move: 1 a win, 0 a draw (a win or a loss
+    /// that the 50-move rule spoils is one), -1 a loss. Only for a covered position whose
+    /// counter of moves without a capture or a pawn move is zero, where the tables are exact;
+    /// `None` otherwise or if a table is missing.
+    pub fn wdl(&self, pos: &Chess) -> Option<i32> {
+        if pos.halfmoves() != 0 || !self.covers(pos) {
+            return None;
+        }
+        if pos.is_checkmate() {
+            return Some(-1);
+        }
+        if pos.is_stalemate() || pos.is_insufficient_material() {
+            return Some(0);
+        }
+        match self.tables.probe_wdl_after_zeroing(pos).ok()? {
+            Wdl::Win => Some(1),
+            Wdl::Loss => Some(-1),
+            _ => Some(0),
+        }
     }
 
     /// Result of a position reached by our move, for the side that moved (3 mate, 2 win, 1 win that

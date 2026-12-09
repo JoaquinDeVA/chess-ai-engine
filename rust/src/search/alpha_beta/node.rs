@@ -35,6 +35,9 @@ impl Search<'_> {
         if let Some(cut) = probe.cut {
             return cut;
         }
+        if let Some(value) = self.tablebase_value(key, depth_remaining, ply) {
+            return (value, None);
+        }
         let repetitions_before = self.memory.diagnostics.repetition_draws;
 
         // Inner nodes out of check with no repetition: the draws that need no moves now, the

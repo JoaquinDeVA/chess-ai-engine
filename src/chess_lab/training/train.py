@@ -28,7 +28,7 @@ from chess_lab.models.store.cards import clear_measurements, current_commit, tod
 from chess_lab.models.store.loader import artifact_path
 from chess_lab.models.target import DEFAULT_MATE_KEEP, Representation
 
-from .effort import Data, Plan, calibrate, effort_config, estimated_seconds, fit, search
+from .effort import MAX_EFFORT, Data, Plan, calibrate, effort_config, estimated_seconds, fit, search
 from .epochs import FitConfig
 from .neural import checkpoint_config, environment, warm_layers
 
@@ -47,6 +47,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error("--init needs --tag: the warm start would overwrite the untagged model")
     if args.tag is not None and not re.fullmatch(r"[A-Za-z0-9._-]+", args.tag):
         parser.error(f"--tag must contain only letters, digits, '.', '_' or '-': {args.tag!r}")
+    if args.effort is not None and not 0 <= args.effort <= MAX_EFFORT:
+        parser.error(f"--effort must be between 0 and {MAX_EFFORT}: {args.effort}")
     if args.lr is not None and not args.lr > 0:
         parser.error(f"--lr must be positive: {args.lr}")
     if args.l2 is not None and not args.l2 >= 0:
@@ -240,7 +242,13 @@ def resume_setup(run: Run, saved: Dict[str, Any]) -> Optional[Run]:
     :param saved: The configuration stored in the checkpoint.
     :return: The run, or None (with the differences printed) if the recipe or the
         configuration changed; the fields of :attr:`FitConfig.SPEED` may differ.
+    :raises ValueError: If the checkpoint lacks ``l2``, ``lr``, ``setup_seconds`` or ``recipe``.
     """
+    missing = [k for k in ("l2", "lr", "setup_seconds", "recipe") if k not in saved]
+    if missing:
+        raise ValueError(
+            f"{run.args.checkpoint} is damaged (no {', '.join(missing)}): remove it to start again"
+        )
     config = replace(run.config, l2=saved["l2"], lr=saved["lr"])
     expected = asdict(config)
     changed = sorted(
@@ -279,7 +287,7 @@ def new_setup(run: Run, started: float) -> Run:
     print(
         f"Estimated duration (upper bound, early stopping ends sooner): {format_duration(estimate)}"
     )
-    best = search(run.model_class, run.rep, run.data, plan, config)
+    best = search(run.model_class, run.rep, run.data, plan, config, use_cache=not args.no_cache)
     lr = best["lr"] if args.lr is None else args.lr
     l2 = best["l2"] if args.l2 is None else args.l2
     notes = {"setup_seconds": round(time.perf_counter() - started, 3), "recipe": run.recipe}
@@ -358,9 +366,10 @@ def train_by_effort(args: argparse.Namespace, model_class: type) -> int:
     )
 
     path = model.save(args.output or artifact_path(model_spec(args)))
+    # The card first: if it fails the checkpoint is still there to resume from.
+    write_card(run, model, path, summary)
     if args.checkpoint is not None:
         args.checkpoint.unlink(missing_ok=True)
-    write_card(run, model, path, summary)
     print(f"Saved {path}")
     return 0
 

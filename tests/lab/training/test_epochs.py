@@ -204,3 +204,58 @@ def test_prefetched_thread_ends_when_the_consumer_stops_early():
     assert next(items) == 0
     items.close()
     assert threading.active_count() == before
+
+
+def test_a_target_that_is_not_finite_is_refused_with_its_row(monkeypatch):
+    boards = random_positions(4, seed=5)
+    rows = frame(boards)
+    # white_score maps a NaN cp to a finite value, so the target itself is made non-finite
+    monkeypatch.setattr(
+        epochs, "target", lambda *a: np.array([0.5, 0.5, np.nan, 0.5], dtype=np.float32)
+    )
+    with pytest.raises(ValueError, match=r"non-finite target.*row 2"):
+        epochs.encode_frame(Representation(), rows)
+
+
+def test_an_error_of_the_core_names_the_batch_and_its_first_fen(monkeypatch):
+    def failing(fens, features):
+        raise ValueError("bad fen")
+
+    monkeypatch.setattr(epochs._core, "encode_many", failing)
+    rows = frame(random_positions(3, seed=5))
+    with pytest.raises(ValueError, match=r"batch of 3 rows.*first FEN.*bad fen"):
+        epochs.encode_frame(Representation(), rows)
+
+
+def _complete_cache(tmp_path):
+    plain = _encoded(_batches(), cache_dir=tmp_path)
+    assert (tmp_path / "complete").exists()
+    return plain
+
+
+def test_a_complete_cache_with_a_missing_frame_is_encoded_again(tmp_path):
+    plain = _complete_cache(tmp_path)
+    (tmp_path / "0000001.npz").unlink()
+    again = _encoded(_batches(), cache_dir=tmp_path)
+    assert len(again) == 3 and all(_same(a, b) for a, b in zip(plain, again, strict=True))
+    assert (tmp_path / "0000001.npz").exists() and (tmp_path / "complete").read_text() == "3"
+
+
+def test_a_complete_cache_with_a_corrupt_frame_is_encoded_again(tmp_path):
+    plain = _complete_cache(tmp_path)
+    (tmp_path / "0000000.npz").write_bytes(b"not a zip")
+    again = _encoded(_batches(), cache_dir=tmp_path)
+    assert len(again) == 3 and all(_same(a, b) for a, b in zip(plain, again, strict=True))
+    assert _same(epochs.load_frame(tmp_path, 0), plain[0])
+
+
+def test_the_marker_is_dropped_while_a_damaged_cache_is_recoded(tmp_path):
+    _complete_cache(tmp_path)
+    (tmp_path / "0000002.npz").unlink()
+    frames = epochs.encoded_frames(Representation(), _batches(), 1, None, tmp_path, "pst_threats")
+    next(frames)
+    next(frames)
+    next(frames)  # the damaged frame is encoded: the marker is already gone
+    assert not (tmp_path / "complete").exists()
+    list(frames)
+    assert (tmp_path / "complete").exists()

@@ -6,20 +6,11 @@ import chess
 import numpy as np
 import pytest
 
-from chess_lab.datasets.raw_shards import shard_path, write_shard
-from chess_lab.datasets.sidecar import build_sidecar
 from chess_lab.models.definitions import KingPawnZoneModel, NeuralEvalModel
 from chess_lab.models.target import Representation
 from chess_lab.training import cache
 from chess_lab.training.cache import CACHE_VERSION, cache_path, load_frame, save_frame
-from tests.conftest import SmallModel
-
-
-def record(fen):
-    return {
-        "fen": fen, "cp": 10, "mate": None, "depth": 20, "knodes": 1,
-        "best_move": None, "n_evals": 1, "n_pvs": 1,
-    }  # fmt: skip
+from tests.conftest import SmallModel, fixture_record, write_fixture_shard
 
 
 def make_shard(raw, side, index, count):
@@ -29,8 +20,7 @@ def make_shard(raw, side, index, count):
         board.push(move)
         fens.append(board.fen())
         board.pop()
-    write_shard(shard_path(raw, index), [record(fen) for fen in fens], {"perspective": "white"})
-    build_sidecar(shard_path(raw, index), side)
+    write_fixture_shard(raw, side, [fixture_record(fen) for fen in fens], index=index)
 
 
 @pytest.fixture

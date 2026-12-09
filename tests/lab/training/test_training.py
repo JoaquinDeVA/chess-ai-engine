@@ -305,3 +305,70 @@ def test_lr_not_positive_exits_with_code_2(value):
             ["--model", "net_pst_threats_w128_ob8_both", "--effort", "0", "--lr", value]
         )
     assert exit_info.value.code == 2
+
+
+@pytest.mark.parametrize("value", ["-1", "101"])
+def test_effort_out_of_range_exits_with_code_2(value):
+    with pytest.raises(SystemExit) as exit_info:
+        train_cli.parse_args(["--model", "net_pst_threats_w128_ob8_both", "--effort", value])
+    assert exit_info.value.code == 2
+
+
+class TestSetupAndCheckpoint:
+    """No-cache propagation, damaged checkpoints and the order of the card and the checkpoint."""
+
+    train = TestCommandLineWithDoubles.train
+    recipe = TestCommandLineWithDoubles.recipe
+
+    def test_no_cache_reaches_the_search(self, fake_training, monkeypatch):
+        seen = []
+
+        def recording_search(*args, **kwargs):
+            seen.append(kwargs.get("use_cache"))
+            return {"l2": 1e-3, "lr": 1e-2}
+
+        monkeypatch.setattr(train_cli, "search", recording_search)
+        assert self.train("--no-cache") == 0
+        assert self.train() == 0
+        assert seen == [False, True]
+
+    def test_a_checkpoint_without_setup_seconds_is_a_clean_error(
+        self, fake_training, monkeypatch, capsys
+    ):
+        config = {
+            **asdict(replace(FitConfig(workers=3), l2=1e-3, lr=1e-2)),
+            "recipe": self.recipe(),
+        }
+        monkeypatch.setattr(train_cli, "checkpoint_config", lambda path: config)
+        assert self.train("--checkpoint", "c.npz") == 2
+        assert "setup_seconds" in capsys.readouterr().out
+
+    def test_a_corrupt_checkpoint_file_is_a_clean_error(self, fake_training, tmp_path, capsys):
+        checkpoint = tmp_path / "c.npz"
+        checkpoint.write_bytes(b"garbage")
+        assert self.train("--checkpoint", str(checkpoint)) == 2
+        assert "not a readable checkpoint" in capsys.readouterr().out
+        assert checkpoint.exists()
+
+    def test_the_checkpoint_is_kept_if_the_card_fails_and_deleted_after_it(
+        self, fake_training, tmp_path, monkeypatch
+    ):
+        checkpoint = tmp_path / "c.npz"
+
+        def fit(*args, **kwargs):
+            checkpoint.write_bytes(b"x")
+            return FakeModel(), {"train_rows": 900, "seconds": 5.0, "config": {}}
+
+        monkeypatch.setattr(train_cli, "fit", fit)
+        monkeypatch.setattr(train_cli, "checkpoint_config", lambda path: None)
+        real_write_card = train_cli.write_card
+
+        def failing_card(*args):
+            raise ValueError("card failed")
+
+        monkeypatch.setattr(train_cli, "write_card", failing_card)
+        assert self.train("--checkpoint", str(checkpoint)) == 2
+        assert checkpoint.exists()
+        monkeypatch.setattr(train_cli, "write_card", real_write_card)
+        assert self.train("--checkpoint", str(checkpoint)) == 0
+        assert not checkpoint.exists()

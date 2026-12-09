@@ -6,8 +6,7 @@ import chess
 import pandas as pd
 import pytest
 
-from chess_lab.datasets.raw_shards import shard_path, write_shard
-from chess_lab.datasets.sidecar import Selection, build_sidecar, count_rows, load_sample
+from chess_lab.datasets.sidecar import Selection, count_rows, load_sample
 from chess_lab.datasets.split import TRAIN, VALIDATION, assign_split
 from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.target import Representation
@@ -24,7 +23,7 @@ from chess_lab.training.effort import (
     trial_rows,
 )
 from chess_lab.training.epochs import FitConfig
-from tests.conftest import material_cp, random_positions
+from tests.conftest import fixture_record, material_cp, random_positions, write_fixture_shard
 
 #: Data of the searches whose fit is replaced: nothing is read.
 DATA = Data(Path("."), Path("."), None)
@@ -32,16 +31,10 @@ DATA = Data(Path("."), Path("."), None)
 
 def write_fixture_shards(raw: Path, side: Path, count: int, seed: int) -> list[str]:
     """One raw shard with ``count`` random positions, and its sidecar. Returns the FENs."""
-    raw.mkdir(parents=True, exist_ok=True)
     boards = random_positions(count, seed=seed)
     fens = [" ".join(b.fen().split()[:4]) for b in boards]
-    records = [
-        {"fen": fen, "cp": material_cp(board), "mate": None, "depth": 20, "knodes": 1,
-         "best_move": None, "n_evals": 1, "n_pvs": 1}  # fmt: skip
-        for fen, board in zip(fens, boards, strict=True)
-    ]  # fmt: skip
-    write_shard(shard_path(raw, 0), records, {"perspective": "white"})
-    build_sidecar(shard_path(raw, 0), side)
+    records = [fixture_record(fen, material_cp(b)) for fen, b in zip(fens, boards, strict=True)]
+    write_fixture_shard(raw, side, records)
     return fens
 
 
@@ -120,7 +113,7 @@ def test_search_keeps_the_trial_with_the_lowest_validation_loss(monkeypatch):
     calls = []
     losses = iter([0.9, 0.4, 0.6, 0.5])
 
-    def fake_fit(model_class, rep, data, positions, config):
+    def fake_fit(model_class, rep, data, positions, config, **kwargs):
         calls.append(config)
         return None, {"val_losses": [next(losses)]}
 
@@ -170,17 +163,13 @@ def test_trial_path_reads_only_the_train_split(tmp_path, monkeypatch):
 
 def write_mate_fixture_shards(raw: Path, side: Path, count: int, seed: int) -> None:
     """One raw shard with ``count`` random positions, every third one a mate, and its sidecar."""
-    raw.mkdir(parents=True, exist_ok=True)
     records = []
     for index, board in enumerate(random_positions(count, seed=seed)):
-        record = {"fen": " ".join(board.fen().split()[:4]), "cp": material_cp(board),
-                  "mate": None, "depth": 20, "knodes": 1, "best_move": None,
-                  "n_evals": 1, "n_pvs": 1}  # fmt: skip
-        if index % 3 == 0:
-            record.update(cp=None, mate=2)
-        records.append(record)
-    write_shard(shard_path(raw, 0), records, {"perspective": "white"})
-    build_sidecar(shard_path(raw, 0), side)
+        fen = " ".join(board.fen().split()[:4])
+        mate = index % 3 == 0
+        cp = None if mate else material_cp(board)
+        records.append(fixture_record(fen, cp, 2 if mate else None))
+    write_fixture_shard(raw, side, records)
 
 
 def test_count_rows_counts_mates_after_the_mate_keep_filter(tmp_path):
@@ -192,3 +181,74 @@ def test_count_rows_counts_mates_after_the_mate_keep_filter(tmp_path):
     # The planned count is the number of rows the TRAIN stream yields.
     assert kept == len(load_sample(Selection(raw, side, TRAIN, mate_keep=0.2), 10**6))
     assert count_rows(Selection(raw, side, TRAIN, mate_keep=1.0)) == full
+
+
+def test_search_passes_use_cache_to_every_trial(monkeypatch):
+    seen = []
+
+    def fake_fit(*args, **kwargs):
+        seen.append(kwargs.get("use_cache"))
+        return None, {"val_losses": [0.5]}
+
+    monkeypatch.setattr(effort, "fit", fake_fit)
+    plan = Plan(1000, trials=2)
+    search(NeuralEvalModel, Representation(), DATA, plan, FitConfig(), lambda line: None, False)
+    assert seen == [False, False, False]
+
+
+def test_calibrate_never_reads_or_writes_the_cache(monkeypatch):
+    seen = []
+
+    class Evaluator:
+        def evaluate(self, fen, white):
+            return 0.0
+
+    class Model:
+        def evaluator(self):
+            return Evaluator()
+
+    def fake_fit(*args, **kwargs):
+        seen.append(kwargs.get("use_cache"))
+        return Model(), {"seconds": 1.0, "train_rows": 10}
+
+    monkeypatch.setattr(effort, "fit", fake_fit)
+    monkeypatch.setattr(effort, "encode_frame", lambda *a, **k: None)
+    data = Data(Path("."), Path("."), pd.DataFrame({"fen": ["x"]}))
+    effort.calibrate(NeuralEvalModel, Representation(), data, Plan(1000, 0), FitConfig())
+    assert seen == [False]
+
+
+def test_a_diverged_trial_counts_as_infinite_loss_and_the_search_goes_on(monkeypatch):
+    outcomes = iter([ValueError("loss is NaN"), 0.7, 0.4])
+
+    def fake_fit(*args, **kwargs):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return None, {"val_losses": [outcome]}
+
+    monkeypatch.setattr(effort, "fit", fake_fit)
+    lines = []
+    best = search(
+        NeuralEvalModel, Representation(), DATA, Plan(1000, trials=2), FitConfig(), lines.append
+    )
+    assert any("diverged" in line and "inf" in line for line in lines)
+    assert any("warning" in line and "default" in line for line in lines)  # the default one failed
+    assert len(lines) == 4  # failure, warning and the two other trials
+    assert best != {"l2": 1e-6, "lr": 0.01}
+
+
+def test_search_keeps_the_config_when_every_trial_diverges(monkeypatch):
+    def diverging(*args, **kwargs):
+        raise ValueError("loss is NaN")
+
+    monkeypatch.setattr(effort, "fit", diverging)
+    best = search(
+        NeuralEvalModel,
+        Representation(),
+        DATA,
+        Plan(1000, trials=1),
+        FitConfig(),
+        lambda line: None,
+    )
+    assert best == {"l2": 1e-6, "lr": 0.01}

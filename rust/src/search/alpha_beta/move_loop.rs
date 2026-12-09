@@ -16,16 +16,14 @@ impl Search<'_> {
     pub(super) fn search_moves(
         &mut self,
         context: &NodeContext,
-        node_moves: NodeMoves,
+        node_moves: &mut NodeMoves,
         mut window: Window,
         depth_remaining: i32,
         table_move: Option<MoveId>,
         futility_value: Option<i32>,
     ) -> NodeResult {
-        let NodeMoves {
-            mut picker,
-            killers,
-        } = node_moves;
+        // Bound by reference: the picker (a few KB) stays in the caller's frame.
+        let NodeMoves { picker, killers } = node_moves;
         let (ply, mover) = (context.ply, context.mover);
         let mut best_value = -INFINITE;
         let mut best_move = None;
@@ -81,7 +79,7 @@ impl Search<'_> {
             if window.raise(best_value) {
                 self.memory
                     .diagnostics
-                    .cutoff(index == 0, &m, table_move, &killers);
+                    .cutoff(index == 0, &m, table_move, killers);
                 self.reward_cutoff(context, &m, depth_remaining, &failed);
                 break;
             }

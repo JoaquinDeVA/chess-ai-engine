@@ -68,3 +68,72 @@ def test_each_side_gets_its_own_values(tmp_path):
     assert command.index("option.margin=88") < command.index("name=minus")
     assert command.index("option.margin=72") > command.index("name=minus")
     assert "nodes=25000" in command
+
+
+def test_parse_params_names_the_offending_line():
+    with pytest.raises(ValueError, match="bad, int, x"):
+        spsa.parse_params("margin, int, 80, 40, 160, 8, 0.002\nbad, int, x, 1, 2, 1, 0.1\n")
+    with pytest.raises(ValueError, match="broken line"):
+        spsa.parse_params("broken line\n")
+
+
+def test_save_uses_a_unique_temporary_and_cleans_up_on_error(tmp_path, monkeypatch):
+    names = []
+    real = spsa.os.replace
+
+    def replace(source, destination):
+        names.append(spsa.Path(source).name)
+        real(source, destination)
+
+    monkeypatch.setattr(spsa.os, "replace", replace)
+    spsa.write_atomic(tmp_path / "state.json", "1")
+    spsa.write_atomic(tmp_path / "state.json", "2")
+    assert names[0] != names[1] and str(spsa.os.getpid()) in names[0]
+
+    def broken(source, destination):
+        raise OSError("disk")
+
+    monkeypatch.setattr(spsa.os, "replace", broken)
+    with pytest.raises(OSError):
+        spsa.write_atomic(tmp_path / "state.json", "3")
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_a_stopped_fastchess_launches_nothing(tmp_path, monkeypatch):
+    play = spsa.Fastchess(tmp_path / "fc", tmp_path / "uci", tmp_path / "o.epd", tmp_path, 100)
+    monkeypatch.setattr(spsa.subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
+    play.stop()
+    assert play({"m": 1}, {"m": 2}, 1, 0) is None
+
+
+def test_stop_signals_the_registered_children(tmp_path, monkeypatch):
+    play = spsa.Fastchess(tmp_path / "fc", tmp_path / "uci", tmp_path / "o.epd", tmp_path, 100)
+    sent = []
+
+    class Child:
+        def communicate(self):
+            play.stop()  # arrives while the pair is running
+            return "", None
+
+        def send_signal(self, number):
+            sent.append(number)
+
+    monkeypatch.setattr(spsa.subprocess, "Popen", lambda *a, **k: Child())
+    assert play({"m": 1}, {"m": 2}, 1, 0) is None
+    assert sent == [spsa.signal.SIGINT] and play.children == {}
+
+
+@pytest.mark.parametrize("pairs", ["0", "-5"])
+def test_pairs_must_be_positive(tmp_path, pairs, capsys):
+    with pytest.raises(SystemExit):
+        spsa.main(["--engine", "x", "--dir", str(tmp_path), "--pairs", pairs])
+    assert "--pairs" in capsys.readouterr().err
+
+
+def test_an_engine_without_the_tune_feature_gets_a_hint(tmp_path, capsys):
+    engine = tmp_path / "uci"
+    engine.write_text("#!/bin/sh\nexit 2\n")
+    engine.chmod(0o755)
+    with pytest.raises(SystemExit):
+        spsa.main(["--engine", str(engine), "--dir", str(tmp_path / "d"), "--pairs", "10"])
+    assert "--features tune" in capsys.readouterr().err

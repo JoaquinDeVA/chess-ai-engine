@@ -241,3 +241,124 @@ def test_append_llr_writes_the_header_once(script, tmp_path):
         ["200", "1.5", "3.0", "2.0", "running"],
         ["400", "1.5", "3.0", "2.0", "H1"],
     ]
+
+
+def test_write_atomic_uses_a_unique_temporary_and_cleans_up_on_error(script, tmp_path, monkeypatch):
+    target = tmp_path / "state.json"
+    seen = []
+    real_replace = script.os.replace
+
+    def replace(source, destination):
+        seen.append(Path(source).name)
+        real_replace(source, destination)
+
+    monkeypatch.setattr(script.os, "replace", replace)
+    script.write_atomic(target, "1")
+    script.write_atomic(target, "2")
+    assert target.read_text() == "2"
+    assert seen[0] != seen[1] and all(name.endswith(".tmp") for name in seen)
+    assert str(script.os.getpid()) in seen[0]
+
+    def broken(source, destination):
+        raise OSError("disk")
+
+    monkeypatch.setattr(script.os, "replace", broken)
+    with pytest.raises(OSError):
+        script.write_atomic(target, "3")
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"] and target.read_text() == "2"
+
+
+def test_a_clean_stop_is_not_a_failure(script):
+    state = {"status": "running", "failures": 2}
+    script.settle(state, True, {"verdict": None}, False, stopping=True)
+    assert state == {"status": "running", "failures": 2}
+
+
+def test_sigint_arriving_before_the_child_is_set_is_forwarded(script, tmp_path, monkeypatch):
+    runner = script.Queue(tmp_path / "queue.json", tmp_path, chunk=1, concurrency=1)
+    signals = []
+
+    class Match:
+        def __init__(self, *args, **kwargs):
+            runner.stopping = True  # the handler ran while child was still None
+
+        def send_signal(self, number):
+            signals.append(number)
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(script.subprocess, "Popen", Match)
+    (tmp_path / "x").mkdir()
+    runner.play({"name": "x", "uci": "bin/u"}, 10, tmp_path / "x", resume=False)
+    assert signals == [script.signal.SIGINT]
+
+
+def test_a_corrupt_state_closes_only_that_job(script, tmp_path):
+    queue = tmp_path / "queue.json"
+    queue.write_text('{"jobs": [{"name": "bad"}, {"name": "good"}]}')
+    runner = script.Queue(queue, tmp_path, chunk=1, concurrency=1)
+    bad = tmp_path / "results" / "bad"
+    bad.mkdir(parents=True)
+    (bad / "state.json").write_text("{not json")
+    played = []
+
+    def turn(job):
+        played.append(job["name"])
+        runner.save_state(job["name"], {"status": "H1"})
+
+    runner.turn = turn
+    runner.run()
+    assert played == ["good"]
+    state = json.loads((bad / "state.json").read_text())
+    assert state["status"] == "error" and "state.json" in state["reason"]
+
+
+def test_a_turn_that_raises_marks_the_job_as_error(script, tmp_path):
+    queue = tmp_path / "queue.json"
+    queue.write_text('{"jobs": [{"name": "a"}, {"name": "b"}]}')
+    runner = script.Queue(queue, tmp_path, chunk=1, concurrency=1)
+    played = []
+
+    def turn(job):
+        played.append(job["name"])
+        if job["name"] == "a":
+            raise KeyError("uci")
+        runner.save_state("b", {"status": "H0"})
+
+    runner.turn = turn
+    runner.run()
+    assert played == ["a", "b"]
+    assert runner.state("a")["status"] == "error" and "uci" in runner.state("a")["reason"]
+
+
+def test_a_failed_turn_does_not_repeat_old_figures_in_llr_csv(script, tmp_path, monkeypatch):
+    runner = script.Queue(tmp_path / "queue.json", tmp_path, chunk=1, concurrency=1)
+    directory = tmp_path / "results" / "x"
+    directory.mkdir(parents=True)
+    (directory / "match.log").write_text(LOG)  # block of an earlier turn
+
+    class Match:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr(script.subprocess, "Popen", Match)
+    runner.turn({"name": "x", "uci": "bin/u"})
+    row = (directory / "llr.csv").read_text().splitlines()[1].split(",")
+    assert row[2:5] == ["", "", ""]
+    assert runner.state("x")["failures"] == 1
+
+
+def test_llr_accepts_inf_and_nan(script):
+    for value in ("inf", "-inf", "nan"):
+        text = f"LLR: {value} (0.0%) (-2.94, 2.94) [0.00, 5.00]\n"
+        assert str(script.parse_log(text)["llr"]) == value
+
+
+def test_absolute_engine_paths_get_no_dot_slash(script):
+    job = {"name": "m", "uci": "/opt/bin/uci", "uci_b": "bin/cd/uci"}
+    args = script.command(job, 1, 1, Path("c"), Path("p"), False)
+    assert "cmd=/opt/bin/uci" in args and "cmd=./bin/cd/uci" in args

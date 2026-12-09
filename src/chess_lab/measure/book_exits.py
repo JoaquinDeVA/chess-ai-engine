@@ -23,7 +23,7 @@ import chess
 
 from chess_lab.datasets.book import load_book, position_key
 
-_POSITION = re.compile(r"<< position startpos moves ?(.*)$")
+_POSITION = re.compile(r"<< position startpos(?: moves ?(.*))?$")
 
 
 def read_games(lines: Iterable[str]) -> List[List[str]]:
@@ -32,11 +32,16 @@ def read_games(lines: Iterable[str]) -> List[List[str]]:
     :param lines: Lines of the bot's log, in order.
     :return: One list of UCI moves per game.
     """
-    commands = [m.group(1).split() for line in lines if (m := _POSITION.search(line))]
-    following = commands[1:] + [[]]
-    return [
-        moves for moves, nxt in zip(commands, following, strict=True) if nxt[: len(moves)] != moves
-    ]
+    commands = [(m.group(1) or "").split() for line in lines if (m := _POSITION.search(line))]
+    games = []
+    for index, moves in enumerate(commands):
+        nxt = commands[index + 1] if index + 1 < len(commands) else None
+        # A game goes on only if the next command is a strictly longer extension of this one: an
+        # empty ``position startpos`` or an identical command starts a new game.
+        continues = nxt is not None and len(nxt) > len(moves) and nxt[: len(moves)] == moves
+        if not continues:
+            games.append(moves)
+    return games
 
 
 def book_exit(book: Dict[str, str], moves: Sequence[str]) -> Tuple[int, str]:
@@ -71,12 +76,20 @@ def summary(book: Dict[str, str], games: Sequence[Sequence[str]]) -> Dict[str, o
 
     :param book: ``{position key: uci}``.
     :param games: Move lists.
-    :return: ``{"games", "median", "reasons": Counter, "plies": Counter}``.
+    :return: ``{"games", "discarded", "median", "reasons": Counter, "plies": Counter}``; games
+        with an illegal move are not replayed and count as ``discarded``.
     """
-    exits = [book_exit(book, moves) for moves in games]
+    exits = []
+    discarded = 0
+    for moves in games:
+        try:
+            exits.append(book_exit(book, moves))
+        except ValueError:
+            discarded += 1
     plies = [ply for ply, _ in exits]
     return {
         "games": len(exits),
+        "discarded": discarded,
         "median": statistics.median(plies) if plies else None,
         "reasons": Counter(reason for _, reason in exits),
         "plies": Counter(plies),
@@ -99,14 +112,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Print the exits of each book over the games of the logs."""
     args = parse_args(argv)
     lines: List[str] = []
-    for path in args.log:
+    # Rotated logs (``.log.1``, ...) in the order they were written, not the alphabetical one.
+    for path in sorted(args.log, key=lambda log: log.stat().st_mtime):
         lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
     games = read_games(lines)
     for path in args.book:
         result = summary(load_book(path), games)
         reasons = ", ".join(f"{k} {v}" for k, v in sorted(result["reasons"].items()))
         plies = " ".join(f"{k}:{v}" for k, v in sorted(result["plies"].items()))
-        print(f"{path}: {result['games']} games, median exit {result['median']}, {reasons}")
+        print(
+            f"{path}: {result['games']} games ({result['discarded']} discarded), median exit {result['median']}, {reasons}"
+        )
         print(f"  exits by half-move: {plies}")
     return 0
 

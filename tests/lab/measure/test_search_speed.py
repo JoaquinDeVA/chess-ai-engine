@@ -60,3 +60,55 @@ def test_a_dead_engine_is_an_error_not_a_mean_of_nothing(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="bestmove"):
         search_speed.seconds_to_depth(1, ["8/8/8/8/8/8/8/K6k w - - 0 1"], 5, 16)
+
+
+def test_read_fens_skips_blank_lines_and_comments(tmp_path):
+    epd = tmp_path / "o.epd"
+    epd.write_text(
+        "# header\n\n"
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - bm e4;\n"
+        "   \n# another\n"
+        "8/8/8/8/8/8/8/K6k w - - bm Kb1;\n"
+    )
+    fens = search_speed.read_fens(epd, 10)
+    assert fens == [
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "8/8/8/8/8/8/8/K6k w - - 0 1",
+    ]
+    assert len(search_speed.read_fens(epd, 1)) == 1
+
+
+def test_a_position_without_moves_is_skipped_not_timed(tmp_path, monkeypatch, capsys):
+    class Engine:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def new_game(self):
+            pass
+
+        def bestmove(self, board, limits):
+            return None if board.is_game_over() else next(iter(board.legal_moves))
+
+    monkeypatch.setattr(search_speed, "UciEngine", Engine)
+    mated = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"
+    playable = "4k3/8/8/8/8/8/8/R3K3 w - - 0 1"
+    assert search_speed.seconds_to_depth(1, [mated, playable], 3, 16) >= 0.0
+    assert "skipped" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="legal move"):
+        search_speed.seconds_to_depth(1, [mated], 3, 16)
+
+
+def test_the_engine_option_replaces_the_default_binary(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(uci, "ENGINE", uci.ENGINE)  # restored by monkeypatch afterwards
+    monkeypatch.setattr(search_speed, "read_fens", lambda *a: ["8/8/8/8/8/8/8/K6k w - - 0 1"])
+    monkeypatch.setattr(search_speed, "seconds_to_depth", lambda *a: seen.append(uci.ENGINE) or 0.0)
+    monkeypatch.setattr(sys, "argv", ["x", "--engine", str(tmp_path / "mine"), "--threads", "1"])
+    search_speed.main()
+    assert seen == [tmp_path / "mine"]

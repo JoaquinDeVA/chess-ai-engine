@@ -30,28 +30,29 @@ from chess_lab.defaults import (
     SAMPLE_SEED,
     add_data_arguments,
 )
-from chess_lab.measure.judge import by_quiet, judge, predictions, static_metrics
+from chess_lab.measure.judge import by_quiet, evaluate_fen, judge, predictions, static_metrics
 from chess_lab.measure.ranking import judge_ranking
 from chess_lab.models.definitions import MODELS, load_model
 from chess_lab.models.store.cards import current_commit, load_card, today, update_card
 from chess_lab.models.store.loader import artifact_path, split_spec
 from chess_lab.models.target import is_quiet
 
-#: Positions of the fixed test sample (the first rows of a seeded sample of the test split).
 #: Leading sample rows used for best-move agreement (each costs one search step).
 AGREEMENT_ROWS = 20_000
 #: Positions timed for the cost section.
 COST_SAMPLES = 1000
 
 
-def _median_us(evaluator: _core.Evaluator, fens: List[str], warmup: int) -> float:
-    """Median time of one evaluation of White's score, in microseconds."""
-    for fen in fens[:warmup]:
-        evaluator.evaluate(fen, True)
+def _median_us(evaluator: _core.Evaluator, fens: List[str], warmup: int) -> Optional[float]:
+    """Median time of one evaluation of White's score, in microseconds (None without positions)."""
+    if not fens:
+        return None
+    for i, fen in enumerate(fens[:warmup]):
+        evaluate_fen(evaluator, fen, True, f"warm-up {i}")
     timings = []
-    for fen in fens:
+    for i, fen in enumerate(fens):
         started = time.perf_counter()
-        evaluator.evaluate(fen, True)
+        evaluate_fen(evaluator, fen, True, f"cost row {i}")
         timings.append((time.perf_counter() - started) * 1e6)
     return statistics.median(timings)
 
@@ -79,8 +80,9 @@ def sample_benchmark(
         "hash": sample_hash(sample["fen"]),
     }
     cost_fens = sample["fen"].head(COST_SAMPLES).tolist()
+    median = _median_us(evaluator, cost_fens, 20)
     cost = {
-        "us_per_eval": round(_median_us(evaluator, cost_fens, 20), 2),
+        "us_per_eval": None if median is None else round(median, 2),
         "samples": len(cost_fens),
         "date": today(),
         "commit": current_commit(),
@@ -97,6 +99,8 @@ def games_benchmark(evaluator: _core.Evaluator, games: Path) -> Dict[str, Any]:
     :return: ``{"all", "quiet", "non_quiet"}`` of :func:`~.judge.static_metrics`, plus ``file``.
     """
     files = list_shards(games) if games.is_dir() else [games]
+    if not files:
+        raise ValueError(f"no game-position shards in {games}")
     table = pd.concat([pd.read_parquet(path) for path in files], ignore_index=True)
     if "quiet" not in table:
         table["quiet"] = [

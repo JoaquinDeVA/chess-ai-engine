@@ -1,5 +1,7 @@
 """Tests of the models table and the history file."""
 
+import pytest
+
 from chess_lab.measure import evaluate, report
 from chess_lab.models.store import cards
 from chess_lab.models.target import Representation
@@ -142,3 +144,24 @@ def test_old_effort_is_marked_and_the_real_positions_are_shown(isolated_cards):
     assert "| 30 ‡ | 30.0 |" in old and "‡" not in new
     assert "| 15 | 29.3 |" in new  # positions fall back to the recipe
     assert "‡ Effort of the old meaning" in text
+
+
+def test_a_card_without_accuracy_is_not_marked_as_another_sample(isolated_cards):
+    for name in ("a", "b"):
+        _judged_on(name, "same")
+    cards.update_card("fresh", status="current", architecture="A")
+    text = report.render_tables()
+    fresh = next(line for line in text.splitlines() if line.startswith("| `fresh`"))
+    assert "†" not in fresh
+
+
+def test_markers_in_the_wrong_order_raise(tmp_path):
+    path = tmp_path / "RESULTS.md"
+    path.write_text(f"{report.END_MARKER}\nx\n{report.BEGIN_MARKER}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="END marker"):
+        report.update_history_file(path)
+
+
+def test_the_row_name_uses_split_spec(isolated_cards):
+    cards.update_card("m@e15-warm", status="current", architecture="A", training={"effort": 15})
+    assert "| `m` |" in report.render_tables()

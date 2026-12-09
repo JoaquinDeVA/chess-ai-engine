@@ -95,6 +95,23 @@ def static_metrics(pred_white: np.ndarray, true_white: np.ndarray) -> dict:
     }
 
 
+def evaluate_fen(evaluator: _core.Evaluator, fen: str, white: bool, where: str = "") -> float:
+    """``evaluator.evaluate`` with the position in the error message.
+
+    :param evaluator: Evaluation as the engine plays it.
+    :param fen: Position to evaluate.
+    :param white: Whether to score from White's point of view.
+    :param where: Optional context of the position (e.g. ``"row 7"``).
+    :return: The score.
+    :raises ValueError: If the core rejects the position, naming it (and ``where``).
+    """
+    try:
+        return evaluator.evaluate(fen, white)
+    except ValueError as error:
+        context = f"{where}: " if where else ""
+        raise ValueError(f"{context}cannot evaluate {fen!r}: {error}") from error
+
+
 #: Score of a mating move: above any evaluation.
 MATE_SCORE = 2.0
 
@@ -120,7 +137,7 @@ def move_scores(
         if outcome is not None:
             scores.append(MATE_SCORE if outcome.winner is not None else 0.5)
         else:
-            scores.append(evaluator.evaluate(child.fen(), mover == chess.WHITE))
+            scores.append(evaluate_fen(evaluator, child.fen(), mover == chess.WHITE))
     return np.array(scores, dtype=np.float64)
 
 
@@ -145,7 +162,10 @@ def predictions(evaluator: _core.Evaluator, table: pd.DataFrame) -> tuple[np.nda
     :param table: Rows with ``fen``, ``cp`` and ``mate``.
     :return: ``(pred, truth)``, one value per row.
     """
-    pred = np.array([evaluator.evaluate(fen, True) for fen in table["fen"]], dtype=np.float64)
+    pred = np.array(
+        [evaluate_fen(evaluator, fen, True, f"row {i}") for i, fen in enumerate(table["fen"])],
+        dtype=np.float64,
+    )
     truth = white_score(table["cp"].to_numpy(), table["mate"].to_numpy(), Representation())
     return pred, truth
 
@@ -186,10 +206,13 @@ def judge(evaluator: _core.Evaluator, test: pd.DataFrame, agreement_n: int = 20_
     agree = np.empty(head, dtype=np.float64)
     for row in range(head):
         best = test["best_move"].iloc[row]
-        if best is None or (isinstance(best, float) and np.isnan(best)):
+        if pd.isna(best):  # None, NaN or pd.NA
             agree[row] = np.nan
             continue
-        choice = one_ply_choice(evaluator, chess.Board(fens[row]))
+        try:
+            choice = one_ply_choice(evaluator, chess.Board(fens[row]))
+        except ValueError as error:
+            raise ValueError(f"row {row} ({fens[row]!r}): {error}") from error
         agree[row] = float(choice.uci() == best)
 
     def slice_report(mask: np.ndarray) -> dict:

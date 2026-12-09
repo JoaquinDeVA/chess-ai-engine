@@ -127,6 +127,20 @@ def _old_effort(card: Dict[str, Any]) -> bool:
     )
 
 
+def _other_sample(card: Dict[str, Any], reference: Optional[str]) -> bool:
+    """Whether a card was judged on another sample than ``reference`` (only if it has accuracy)."""
+    return (
+        reference is not None
+        and _dig(card, "accuracy") is not None
+        and _sample_hash(card) != reference
+    )
+
+
+def _base_name(card: Dict[str, Any]) -> str:
+    """Name of the model of a card, without the ``@tag``."""
+    return split_spec(card["name"])[0]
+
+
 def _row(card: Dict[str, Any], reference: Optional[str] = None) -> str:
     """One line of the history table.
 
@@ -135,10 +149,10 @@ def _row(card: Dict[str, Any], reference: Optional[str] = None) -> str:
         marked.
     :return: Markdown table row.
     """
-    name = f"`{card['name'].split('@')[0]}`"
+    name = f"`{_base_name(card)}`"
     if card.get("status") == "retired":
         name += " (retired)"
-    if reference is not None and _sample_hash(card) != reference:
+    if _other_sample(card, reference):
         name += f" {_OTHER_SAMPLE}"
     accuracy = _dig(card, "accuracy", "all") or {}
     non_quiet = _dig(card, "accuracy", "non_quiet") or {}
@@ -182,15 +196,15 @@ def render_tables(cards: Optional[List[Dict[str, Any]]] = None) -> str:
     for card in load_all_cards() if cards is None else cards:
         if card.get("status") not in _STATUS_ORDER:
             continue
-        base = card["name"].split("@")[0]
+        base = _base_name(card)
         if base not in best or _best_key(card) > _best_key(best[base]):
             best[base] = card
     rows = list(best.values())
-    rows.sort(key=lambda card: (_STATUS_ORDER[card["status"]], card["name"].split("@")[0]))
+    rows.sort(key=lambda card: (_STATUS_ORDER[card["status"]], _base_name(card)))
     reference = _reference_sample(rows)
     lines = [_HEADER, _ALIGNMENT, *(_row(card, reference) for card in rows)]
     notes = []
-    if reference is not None and any(_sample_hash(card) != reference for card in rows):
+    if any(_other_sample(card, reference) for card in rows):
         notes.append(_NOTES[_OTHER_SAMPLE])
     if any(_old_effort(card) for card in rows):
         notes.append(_NOTES[_OLD_EFFORT])
@@ -204,15 +218,19 @@ def update_history_file(path: Optional[Path] = None) -> bool:
 
     :param path: File to update (default: ``RESULTS.md`` of the project).
     :return: True if the file was rewritten, False if it does not exist or has no markers yet.
+    :raises ValueError: If the END marker comes before the BEGIN one.
     """
     path = HISTORY_FILE if path is None else path
     if not path.exists():
         return False
     text = path.read_text(encoding="utf-8")
-    if BEGIN_MARKER not in text or END_MARKER not in text:
+    begin, end = text.find(BEGIN_MARKER), text.find(END_MARKER)
+    if begin < 0 or end < 0:
         return False
-    head, rest = text.split(BEGIN_MARKER, 1)
-    _, tail = rest.split(END_MARKER, 1)
+    if end < begin:
+        raise ValueError(f"{path}: END marker comes before BEGIN marker")
+    head = text[:begin]
+    tail = text[end + len(END_MARKER) :]
     with atomic_path(path) as temporary:
         temporary.write_text(
             f"{head}{BEGIN_MARKER}\n{render_tables()}\n{END_MARKER}{tail}", encoding="utf-8"

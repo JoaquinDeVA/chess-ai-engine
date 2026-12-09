@@ -11,7 +11,10 @@ pub(super) fn late_move_reduction(
     index: usize,
     favorable_history: bool,
 ) -> i32 {
-    if depth_remaining < params::lmr_from_depth() || index < params::lmr_from_index() as usize {
+    if depth_remaining < 2
+        || depth_remaining < params::lmr_from_depth()
+        || index < params::lmr_from_index() as usize
+    {
         return 0;
     }
     let steps = params::lmr(depth_remaining, index) - i32::from(favorable_history);
@@ -63,6 +66,14 @@ mod tests {
             1,
             "never below one ply of search"
         );
+    }
+
+    #[test]
+    fn late_move_reductions_never_panic_below_two_plies() {
+        for depth in [-1, 0, 1] {
+            assert_eq!(late_move_reduction(depth, 100, false), 0);
+            assert_eq!(late_move_reduction(depth, 100, true), 0);
+        }
     }
 
     #[test]

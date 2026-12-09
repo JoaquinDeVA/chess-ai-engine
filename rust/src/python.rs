@@ -111,11 +111,11 @@ fn encode_many<'py>(
             for (fen, (row, rival)) in fens.iter().zip(rows) {
                 let pos = position_from_fen(fen)?;
                 match family {
-                    Family::PstThreats => fill(row, &mut dense, &encode(&pos), set.dense_inputs),
+                    Family::PstThreats => fill(row, &mut dense, &encode(&pos)?, set.dense_inputs)?,
                     Family::PstThreatsKpz => {
-                        let (entries, bucket) = encode_kpz(&pos);
+                        let (entries, bucket) = encode_kpz(&pos)?;
                         *rival = bucket;
-                        fill(row, &mut dense, &entries, set.dense_inputs);
+                        fill(row, &mut dense, &entries, set.dense_inputs)?;
                     }
                 }
             }
@@ -130,11 +130,31 @@ fn encode_many<'py>(
 }
 
 /// Writes the rows of `entries` plus one into `row` and appends the values of its last `n_dense`.
-fn fill(row: &mut [u16], dense: &mut Vec<f32>, entries: &[(usize, f32)], n_dense: usize) {
+/// An error if `entries` does not fit in `row` or has fewer than `n_dense` entries.
+fn fill(
+    row: &mut [u16],
+    dense: &mut Vec<f32>,
+    entries: &[(usize, f32)],
+    n_dense: usize,
+) -> Result<(), String> {
+    if entries.len() > row.len() {
+        return Err(format!(
+            "{} entries do not fit in a row of {}",
+            entries.len(),
+            row.len()
+        ));
+    }
+    if entries.len() < n_dense {
+        return Err(format!(
+            "{} entries are fewer than the {n_dense} dense inputs",
+            entries.len()
+        ));
+    }
     for (slot, &(col, _)) in row.iter_mut().zip(entries) {
         *slot = col as u16 + 1;
     }
     dense.extend(entries[entries.len() - n_dense..].iter().map(|&(_, v)| v));
+    Ok(())
 }
 
 /// The family of inputs called `name`, or a `ValueError` naming the ones there are.

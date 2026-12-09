@@ -10,7 +10,7 @@ mod see;
 pub use history::{piece_to, ContinuationHistory, History};
 pub use killers::{Killers, MAX_KILLERS_PER_PLY};
 pub use picker::MovePicker;
-pub use scoring::{mvv_lva_score, order_noisy};
+pub use scoring::{mvv_lva_score, NoisyPicker};
 pub use see::see_ge;
 
 use shakmaty::Move;
@@ -22,19 +22,6 @@ pub fn move_to_front(moves: &mut [Move], id: Option<MoveId>) {
     if let Some(id) = id {
         if let Some(position) = moves.iter().position(|m| move_id(m) == id) {
             moves[..=position].rotate_right(1);
-        }
-    }
-}
-
-/// Sort `moves` by descending `keys`, keeping the incoming order among equal keys (insertion sort:
-/// stable and with no allocation, for the few dozen moves of a position).
-fn sort_descending(moves: &mut [Move], keys: &mut [i32]) {
-    for i in 1..moves.len() {
-        let mut j = i;
-        while j > 0 && keys[j - 1] < keys[j] {
-            moves.swap(j - 1, j);
-            keys.swap(j - 1, j);
-            j -= 1;
         }
     }
 }

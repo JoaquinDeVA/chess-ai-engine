@@ -1,10 +1,10 @@
 //! The quiescence search: at the horizon, only captures and promotions that do not lose material.
 
-use shakmaty::{MoveList, Position};
+use shakmaty::{Move, Position};
 
 use super::{Search, Window};
 use crate::board::{has_legal_move, legal_moves, noisy_moves};
-use crate::search::ordering::{order_noisy, see_ge};
+use crate::search::ordering::{see_ge, NoisyPicker};
 use crate::search::scores::INFINITE;
 
 impl Search<'_> {
@@ -23,7 +23,14 @@ impl Search<'_> {
             if let Some(value) = self.finished_game_value(&evasions, ply) {
                 return value;
             }
-            return self.search_horizon(window, plies_left, ply, &evasions, true, -INFINITE);
+            return self.search_horizon(
+                window,
+                plies_left,
+                ply,
+                &mut evasions.iter().copied(),
+                true,
+                -INFINITE,
+            );
         }
         if self.state.is_drawn_out_of_check() {
             if has_legal_move(self.state.pos()) {
@@ -36,21 +43,22 @@ impl Search<'_> {
         if plies_left == 0 || window.raise(value) {
             return value;
         }
-        let noisy = order_noisy(noisy_moves(self.state.pos()));
-        self.search_horizon(window, plies_left, ply, &noisy, false, value)
+        let mut noisy = NoisyPicker::new(noisy_moves(self.state.pos()));
+        self.search_horizon(window, plies_left, ply, &mut noisy, false, value)
     }
 
-    /// The best of `best_value` and the values of the `candidates`.
+    /// The best of `best_value` and the values of the `candidates`. They come by reference so a
+    /// picker (a few KB) stays in the caller's frame instead of being copied into this call.
     fn search_horizon(
         &mut self,
         mut window: Window,
         plies_left: u32,
         ply: i32,
-        candidates: &MoveList,
+        candidates: &mut impl Iterator<Item = Move>,
         in_check: bool,
         mut best_value: i32,
     ) -> i32 {
-        for &m in candidates {
+        for m in candidates {
             if !in_check && !see_ge(self.state.pos(), &m, 0) {
                 continue;
             }

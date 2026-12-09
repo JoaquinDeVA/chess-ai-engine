@@ -78,19 +78,31 @@ impl Net {
                 accumulator.fan_in
             ));
         }
+        if accumulator.fan_out == 0 {
+            return Err("the accumulator width must not be 0".into());
+        }
         if !accumulator.fan_out.is_multiple_of(WIDTH_MULTIPLE) {
             return Err(format!(
                 "the accumulator width must be a multiple of {WIDTH_MULTIPLE}"
             ));
         }
-        if output.fan_in != 2 * accumulator.fan_out {
+        if accumulator.fan_out.checked_mul(2) != Some(output.fan_in) {
             return Err("consecutive layers do not fit".into());
         }
         for layer in [&accumulator, &output] {
-            if layer.weights.len() != layer.fan_in * layer.fan_out
-                || layer.bias.len() != layer.fan_out
-            {
+            let Some(count) = layer.fan_in.checked_mul(layer.fan_out) else {
+                return Err("a layer is too large: fan_in * fan_out overflows".into());
+            };
+            if layer.weights.len() != count || layer.bias.len() != layer.fan_out {
                 return Err("a layer has the wrong number of weights".into());
+            }
+            if !layer
+                .weights
+                .iter()
+                .chain(&layer.bias)
+                .all(|w| w.is_finite())
+            {
+                return Err("a layer has a weight that is not finite".into());
             }
         }
         let buckets = output.fan_out;
@@ -187,6 +199,33 @@ mod tests {
     fn the_accumulator_width_is_a_multiple_of_8() {
         assert!(net(8, 1).is_ok());
         assert!(net(12, 1).is_err());
+    }
+
+    #[test]
+    fn the_accumulator_width_cannot_be_0() {
+        assert!(net(0, 1).err().unwrap().contains("must not be 0"));
+    }
+
+    #[test]
+    fn a_layer_whose_size_overflows_is_an_error() {
+        let huge = 1usize << 62;
+        let accumulator = Layer::new(INPUTS, huge, vec![], vec![]);
+        let output = Layer::new(2 * huge, 1, vec![], vec![]);
+        let error = Net::new(accumulator, output).err().unwrap();
+        assert!(error.contains("overflows"), "{error}");
+    }
+
+    #[test]
+    fn weights_and_biases_must_be_finite() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut accumulator = layer(INPUTS, 8, 1);
+            accumulator.weights[3] = bad;
+            let error = Net::new(accumulator, layer(16, 1, 2)).err().unwrap();
+            assert!(error.contains("not finite"), "{error}");
+            let mut output = layer(16, 1, 2);
+            output.bias[0] = bad;
+            assert!(Net::new(layer(INPUTS, 8, 1), output).is_err());
+        }
     }
 
     #[test]

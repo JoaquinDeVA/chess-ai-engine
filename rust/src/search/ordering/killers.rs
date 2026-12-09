@@ -18,7 +18,8 @@ pub struct Killers {
 
 impl Killers {
     pub fn clear(&mut self) {
-        self.by_ply.clear();
+        // Keeps the plies' storage: only the killers are forgotten.
+        self.by_ply.iter_mut().for_each(ArrayVec::clear);
     }
 
     pub fn get(&self, ply: i32) -> &[MoveId] {

@@ -23,6 +23,8 @@ const BYTE: u64 = 0xFF;
 /// Bytes of one slot: three words and one of padding, so that a slot never straddles two cache lines.
 const SLOT_BYTES: usize = 32;
 const VALID: u64 = 1 << 63;
+/// Slots (32 MB) from which `clear` uses several threads; below, thread costs more than it saves.
+const PARALLEL_CLEAR_SLOTS: usize = 1 << 20;
 
 /// What an entry says about the value of the position.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,8 +68,8 @@ pub struct Entry {
     pub flag: Bound,
 }
 
-/// The three words of a slot, aligned to half a cache line.
-#[repr(align(32))]
+/// The three words of a slot and one of padding, aligned to half a cache line.
+#[repr(C, align(32))]
 struct Slot([AtomicU64; 4]);
 
 /// Lock-free transposition table with one slot per index.
@@ -85,8 +87,9 @@ impl Table {
     /// A table with `count` slots (at least 1024).
     pub fn with_slots(count: usize) -> Table {
         let count = count.max(1024);
-        // SAFETY: a slot of zeros is four atomic words holding 0, a valid (empty) slot. Zeroed
-        // memory comes from the system untouched, so a large table costs nothing until it is used.
+        // SAFETY: a slot of zeros is four atomic words holding 0, a valid (empty) slot. With
+        // `align(32)` the allocator cannot hand out zeroed pages through `calloc`, so `std`
+        // allocates and then writes the zeros: the table is touched here, not lazily.
         let slots = unsafe { Box::<[Slot]>::new_zeroed_slice(count).assume_init() };
         Table {
             slots,
@@ -99,12 +102,33 @@ impl Table {
         self.age.fetch_add(1, Relaxed);
     }
 
+    /// Empty the table. A large one is zeroed by several threads, each on its own chunk.
     pub fn clear(&self) {
-        for slot in &self.slots {
-            for word in &slot.0 {
-                word.store(0, Relaxed);
+        fn zero(slots: &[Slot]) {
+            for slot in slots {
+                for word in &slot.0 {
+                    word.store(0, Relaxed);
+                }
             }
         }
+        let threads = if self.slots.len() >= PARALLEL_CLEAR_SLOTS {
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+                .min(8)
+        } else {
+            1
+        };
+        if threads <= 1 {
+            zero(&self.slots);
+            return;
+        }
+        let chunk = self.slots.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            for part in self.slots.chunks(chunk) {
+                scope.spawn(move || zero(part));
+            }
+        });
     }
 
     /// How many of the first 1000 slots hold an entry of the current search: the permille of the

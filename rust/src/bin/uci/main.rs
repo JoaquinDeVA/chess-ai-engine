@@ -27,12 +27,26 @@ mod search_job;
 /// `bench` measures fixed-position search performance, `ttd` measures the time to reach a
 /// depth for one FEN per line, and no mode starts the interactive UCI protocol on `stdin`.
 fn main() {
+    const USAGE: &str = "usage: uci [bench [repetitions] [model.json] | ttd <depth> <positions> [limit_s] [model.json] | spsa]";
     match std::env::args().nth(1).as_deref() {
         Some("ttd") => run_time_to_depth(),
         Some("bench") => run_bench(),
         #[cfg(feature = "tune")]
         Some("spsa") => print_spsa(),
-        _ => UciEngine::new(Arc::new(embedded_model())).run(),
+        #[cfg(not(feature = "tune"))]
+        Some("spsa") => {
+            eprintln!("`uci spsa` requires a build with `--features tune`");
+            std::process::exit(1);
+        }
+        Some("--help" | "-h") => {
+            println!("{USAGE}");
+            std::process::exit(0);
+        }
+        Some(other) => {
+            eprintln!("unknown argument `{other}`\n{USAGE}");
+            std::process::exit(1);
+        }
+        None => UciEngine::new(Arc::new(embedded_model())).run(),
     }
 }
 
@@ -106,10 +120,13 @@ fn run_bench() {
         },
     };
     match std::env::args().nth(3) {
-        Some(path) => bench(
-            &load_model_file(&path).unwrap_or_else(|e| panic!("bench model {path}: {e}")),
-            repetitions,
-        ),
+        Some(path) => match load_model_file(&path) {
+            Ok(net) => bench(&net, repetitions),
+            Err(e) => {
+                eprintln!("bench model {path}: {e}");
+                std::process::exit(1);
+            }
+        },
         None => bench(&embedded_model(), repetitions),
     }
 }

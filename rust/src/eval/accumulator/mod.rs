@@ -77,6 +77,8 @@ pub struct NetState<'a> {
     /// What each frame of `stack` needs besides its sums, for the inputs of `pst_threats_kpz`;
     /// empty for those of `pst_threats`.
     kpz: Vec<KpzFrame>,
+    /// Whether the net takes the inputs of `pst_threats_kpz`, so that `kpz` is in use.
+    is_kpz: bool,
 }
 
 impl<'a> NetState<'a> {
@@ -90,8 +92,9 @@ impl<'a> NetState<'a> {
             top: 0,
             with_dense: vec![0.0; width],
             kpz: Vec::new(),
+            is_kpz: net.family() == Family::PstThreatsKpz,
         };
-        if net.family() == Family::PstThreatsKpz {
+        if state.is_kpz {
             state.start_kpz(pos.board());
         } else {
             for mover in [Color::White, Color::Black] {
@@ -111,7 +114,7 @@ impl<'a> NetState<'a> {
     fn refresh(&mut self, mover: Color, board: &Board) {
         let net = self.net;
         self.acc(mover).copy_from_slice(net.first_bias());
-        for (square, piece) in board.clone() {
+        for (square, piece) in board {
             let row = input_index(mover, piece.color, piece.role, square);
             add_row(self.acc(mover), net.first_row(row));
         }
@@ -137,7 +140,7 @@ impl NetState<'_> {
     /// The side to move in `pos` (the position before the move) plays `m`: each view adds the
     /// rows of the pieces that change.
     pub fn apply(&mut self, pos: &Chess, m: &Move) {
-        if !self.kpz.is_empty() {
+        if self.is_kpz {
             return self.apply_kpz(pos, m);
         }
         let (pieces, count) = changes(pos.turn(), m);
@@ -177,7 +180,9 @@ impl NetState<'_> {
         self.step_up();
         let (parent, child) = self.parent_and_child();
         child.copy_from_slice(parent);
-        self.step_up_kpz();
+        if self.is_kpz {
+            self.step_up_kpz();
+        }
     }
 
     /// Take back the last move played with `apply` or `apply_null`.
@@ -193,6 +198,7 @@ mod tests {
     use crate::board::{legal_moves, position_from_fen};
     use crate::eval::features::king_bucket;
     use crate::eval::net::dummy::net;
+    use shakmaty::Role;
 
     /// The incremental and the full sums add the same `f32` terms in another order.
     const TOLERANCE: f32 = 1e-4;
@@ -282,6 +288,51 @@ mod tests {
         let seen = check_net(&net(Family::PstThreatsKpz));
         assert!(seen.bucket_changes > 100, "{}", seen.bucket_changes);
         assert!(seen.promotions > 0 && seen.en_passant > 0);
+    }
+
+    /// Every underpromotion (also capturing, for both colors) keeps the incremental sums equal to
+    /// the full ones, and taking it back restores them.
+    fn check_underpromotions(net: &Net) {
+        let roles = [Role::Knight, Role::Rook, Role::Bishop];
+        let mut seen = [0usize; 3];
+        for fen in [
+            "r3k2r/1P4P1/8/3pP3/8/8/1p4p1/R3K2R w KQkq - 0 1",
+            "r3k2r/1P4P1/8/3pP3/8/8/1p4p1/R3K2R b KQkq - 0 1",
+        ] {
+            let pos = position_from_fen(fen).unwrap();
+            let before = NetState::new(net, &pos).logit(&pos);
+            for m in legal_moves(&pos) {
+                let Some(i) = m
+                    .promotion()
+                    .and_then(|r| roles.iter().position(|x| *x == r))
+                else {
+                    continue;
+                };
+                let mut state = NetState::new(net, &pos);
+                state.apply(&pos, &m);
+                let mut after = pos.clone();
+                after.play_unchecked(m);
+                assert!(
+                    (state.logit(&after) - NetState::new(net, &after).logit(&after)).abs()
+                        < TOLERANCE,
+                    "{fen} {m}"
+                );
+                state.undo();
+                assert!((state.logit(&pos) - before).abs() < TOLERANCE);
+                seen[i] += 1;
+            }
+        }
+        assert!(seen.iter().all(|&n| n >= 4), "{seen:?}");
+    }
+
+    #[test]
+    fn underpromotions_keep_the_sums_of_pst_threats() {
+        check_underpromotions(&net(Family::PstThreats));
+    }
+
+    #[test]
+    fn underpromotions_keep_the_sums_of_kpz() {
+        check_underpromotions(&net(Family::PstThreatsKpz));
     }
 
     #[test]

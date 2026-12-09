@@ -44,7 +44,7 @@ impl NetState<'_> {
         let net = self.net;
         let bucket = usize::from(frame.buckets[slot(view)]);
         self.acc(view).copy_from_slice(net.first_bias());
-        for (square, piece) in board.clone() {
+        for (square, piece) in board {
             let row = piece_row(bucket, view, piece.color, piece.role, square);
             add_row(self.acc(view), net.first_row(row));
         }
@@ -60,20 +60,18 @@ impl NetState<'_> {
         }
     }
 
-    /// The new top frame of `kpz` is the one below it, as `apply_null` leaves the sums.
-    #[inline(always)]
-    pub(super) fn step_up_kpz(&mut self) {
-        if self.kpz.is_empty() {
-            return;
-        }
-        self.step_up_kpz_frame();
-    }
-
+    /// Room for the top frame in `kpz`; the frame holds whatever was there.
     #[inline(never)]
-    fn step_up_kpz_frame(&mut self) {
+    fn grow_kpz(&mut self) {
         if self.top >= self.kpz.len() {
             self.kpz.resize(2 * self.kpz.len(), KpzFrame::default());
         }
+    }
+
+    /// The new top frame of `kpz` is the one below it, as `apply_null` leaves the sums.
+    #[inline(never)]
+    pub(super) fn step_up_kpz(&mut self) {
+        self.grow_kpz();
         self.kpz[self.top] = self.kpz[self.top - 1];
     }
 
@@ -84,7 +82,7 @@ impl NetState<'_> {
         let (pieces, count) = changes(pos.turn(), m);
         let pieces = &pieces[..count];
         self.step_up();
-        self.step_up_kpz();
+        self.grow_kpz();
         let parent = self.kpz[self.top - 1];
         let mut frame = parent;
         for &(piece, square, put) in pieces {
@@ -117,6 +115,17 @@ impl NetState<'_> {
             }
             board
         });
+        // The pawns that leave and come into each structure, the same for both views.
+        let moved = pawns_changed.then(|| {
+            let mut gone = PawnKinds::default();
+            let mut came = PawnKinds::default();
+            for (kind, (g, c)) in gone.iter_mut().zip(&mut came).enumerate() {
+                let (old, new) = (parent.kinds[kind], frame.kinds[kind]);
+                *g = [0, 1].map(|color| old[color] & !new[color]);
+                *c = [0, 1].map(|color| new[color] & !old[color]);
+            }
+            (gone, came)
+        });
         let net = self.net;
         let width = self.width;
         for view in Color::ALL {
@@ -137,17 +146,13 @@ impl NetState<'_> {
                     sub_row(to, row);
                 }
             }
-            if pawns_changed {
-                for kind in 0..parent.kinds.len() {
+            if let Some((gone, came)) = &moved {
+                for kind in 0..gone.len() {
                     for color in Color::ALL {
-                        let (old, new) = (
-                            parent.kinds[kind][slot(color)],
-                            frame.kinds[kind][slot(color)],
-                        );
-                        for square in old & !new {
+                        for square in gone[kind][slot(color)] {
                             sub_row(to, net.first_row(pawn_row(view, kind, color, square)));
                         }
-                        for square in new & !old {
+                        for square in came[kind][slot(color)] {
                             add_row(to, net.first_row(pawn_row(view, kind, color, square)));
                         }
                     }

@@ -89,6 +89,13 @@ def test_an_illegal_fen_is_a_value_error():
         _core.encode_many(["not a fen"])
 
 
+@pytest.mark.parametrize("features", FAMILIES)
+def test_more_than_32_pieces_is_a_value_error(features):
+    fen = "rnbqkbnr/pppppppp/pppppppp/8/8/PPPPPPPP/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    with pytest.raises(ValueError, match="too many"):
+        _core.encode_many([fen], features)
+
+
 def test_an_unknown_features_name_is_a_value_error():
     with pytest.raises(ValueError, match="pst_threats_kpz"):
         _core.encode_many([chess.STARTING_FEN], "pst_slotted")

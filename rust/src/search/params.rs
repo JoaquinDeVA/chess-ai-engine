@@ -74,23 +74,23 @@ params! {
     /// Reverse futility pruning works up to this depth.
     rfp_up_to_depth = 6, 2..=10, 1;
     /// Reverse futility margin per ply left, in centipawns (60 lost its SPRT).
-    rfp_margin_per_ply = 80, 40..=160, 8;
+    rfp_margin_per_ply = 52, 40..=160, 8;
     /// Futility pruning works up to this depth.
-    shallow_up_to_depth = 3, 1..=6, 1;
+    shallow_up_to_depth = 5, 1..=6, 1;
     /// Futility margin per ply left, in centipawns (it was 120).
-    futility_margin_per_ply = 90, 40..=180, 8;
+    futility_margin_per_ply = 40, 40..=180, 8;
     /// Internal iterative reduction works from this depth on.
     iir_from_depth = 4, 2..=8, 1;
     /// Late move reductions start at this depth.
-    lmr_from_depth = 3, 2..=6, 1;
+    lmr_from_depth = 2, 2..=6, 1;
     /// Late move reductions start at this position in the move order.
     lmr_from_index = 3, 1..=8, 1;
     /// Constant term of the late move reduction, in hundredths of a ply.
-    lmr_base = 75, 0..=200, 10;
+    lmr_base = 90, 0..=200, 10;
     /// Divisor of `ln(depth)·ln(index)` in the late move reduction, in hundredths.
-    lmr_divisor = 225, 100..=400, 15;
+    lmr_divisor = 223, 100..=400, 15;
     /// A quiet move with a history above this is reduced one ply less.
-    lmr_history_threshold = 0, -2000..=2000, 200;
+    lmr_history_threshold = 175, -2000..=2000, 200;
     /// Bound of the history scores: a bonus pushes a score less the closer it is to it.
     history_bound = 16384, 4096..=65536, 2048;
     /// Value above which the continuation history scores are halved.

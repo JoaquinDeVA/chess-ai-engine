@@ -115,17 +115,6 @@ impl NetState<'_> {
             }
             board
         });
-        // The pawns that leave and come into each structure, the same for both views.
-        let moved = pawns_changed.then(|| {
-            let mut gone = PawnKinds::default();
-            let mut came = PawnKinds::default();
-            for (kind, (g, c)) in gone.iter_mut().zip(&mut came).enumerate() {
-                let (old, new) = (parent.kinds[kind], frame.kinds[kind]);
-                *g = [0, 1].map(|color| old[color] & !new[color]);
-                *c = [0, 1].map(|color| new[color] & !old[color]);
-            }
-            (gone, came)
-        });
         let net = self.net;
         let width = self.width;
         for view in Color::ALL {
@@ -146,13 +135,15 @@ impl NetState<'_> {
                     sub_row(to, row);
                 }
             }
-            if let Some((gone, came)) = &moved {
-                for kind in 0..gone.len() {
+            if pawns_changed {
+                // The pawns that leave and come into each structure.
+                for (kind, (old, new)) in parent.kinds.iter().zip(&frame.kinds).enumerate() {
                     for color in Color::ALL {
-                        for square in gone[kind][slot(color)] {
+                        let (old, new) = (old[slot(color)], new[slot(color)]);
+                        for square in old & !new {
                             sub_row(to, net.first_row(pawn_row(view, kind, color, square)));
                         }
-                        for square in came[kind][slot(color)] {
+                        for square in new & !old {
                             add_row(to, net.first_row(pawn_row(view, kind, color, square)));
                         }
                     }

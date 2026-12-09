@@ -27,13 +27,6 @@ const MODEL_JSON: &str = include_str!(concat!("../../../models/", model_name!(),
 const HASH_MB: RangeInclusive<usize> = 1..=65536;
 const THREADS: RangeInclusive<usize> = 1..=64;
 
-/// What an option leaves to do besides being stored.
-enum Applied {
-    /// The table is built again (its size changed).
-    NewMemory,
-    Same,
-}
-
 /// The number of an option that takes one, within its range.
 fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<usize, String> {
     match value.parse::<usize>() {
@@ -49,7 +42,6 @@ fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<us
 /// Settings changed with `setoption`.
 struct EngineSettings {
     threads: usize,
-    hash_mb: usize,
     net: Arc<Net>,
     /// The compiled-in network, to go back to it without parsing it again.
     embedded: Arc<Net>,
@@ -75,17 +67,15 @@ impl UciEngine {
     pub fn new(net: Arc<Net>) -> Self {
         let settings = EngineSettings {
             threads: 1,
-            hash_mb: DEFAULT_HASH_MB,
             embedded: net.clone(),
             net,
             book: None,
             in_book: false,
             tablebase: None,
         };
-        let memory = Some(Memory::new(settings.hash_mb));
         Self {
             settings,
-            memory,
+            memory: Some(Memory::new(DEFAULT_HASH_MB)),
             position: position::parse(START_FEN.into(), &[], None),
             running: None,
         }
@@ -165,16 +155,12 @@ impl UciEngine {
 
     fn set_option(&mut self, args: &[&str]) {
         self.abandon_search();
-        match self.apply_option(args) {
-            Ok(Applied::NewMemory) => {
-                self.memory = Some(Memory::new(self.settings.hash_mb));
-            }
-            Ok(Applied::Same) => {}
-            Err(error) => println!("info string {error}"),
+        if let Err(error) = self.apply_option(args) {
+            println!("info string {error}");
         }
     }
 
-    fn apply_option(&mut self, args: &[&str]) -> Result<Applied, String> {
+    fn apply_option(&mut self, args: &[&str]) -> Result<(), String> {
         let text = args.join(" ");
         let (name, value) = match text.split_once(" value ") {
             Some((name, value)) => (name, value.trim()),
@@ -183,7 +169,8 @@ impl UciEngine {
         let name = name.strip_prefix("name ").unwrap_or(name).trim();
         // The names of the options do not distinguish upper and lower case (UCI).
         match name.to_ascii_lowercase().as_str() {
-            "hash" => self.settings.hash_mb = in_range("Hash", &HASH_MB, value)?,
+            // The table is built again with the new size.
+            "hash" => self.memory = Some(Memory::new(in_range("Hash", &HASH_MB, value)?)),
             "threads" => self.settings.threads = in_range("Threads", &THREADS, value)?,
             "ponder" => {
                 value
@@ -214,11 +201,7 @@ impl UciEngine {
             #[cfg(not(feature = "tune"))]
             _ => return Err(format!("unknown option {name:?}")),
         }
-        Ok(if name.eq_ignore_ascii_case("hash") {
-            Applied::NewMemory
-        } else {
-            Applied::Same
-        })
+        Ok(())
     }
 
     fn print_evaluation(&self) {

@@ -10,16 +10,6 @@ pub enum StopReason {
     Truncated,
 }
 
-impl StopReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StopReason::MaxDepth => "max_depth",
-            StopReason::Budget => "budget",
-            StopReason::Truncated => "truncated",
-        }
-    }
-}
-
 /// One iteration of the deepening: depth, nodes and whether it was cut.
 #[derive(Clone, Copy, Debug)]
 pub struct IterationInfo {

@@ -3,7 +3,7 @@
 use arrayvec::ArrayVec;
 use shakmaty::{Move, MoveList, Role};
 
-use super::picker::MAX_MOVES;
+use super::picker::{MAX_MOVES, ORDER_BITS};
 use crate::board::is_noisy;
 
 fn piece_order(role: Role) -> i32 {
@@ -53,7 +53,7 @@ impl NoisyPicker {
         let keys = moves
             .iter()
             .enumerate()
-            .map(|(incoming, m)| (noisy_score(m) << 8) | (MAX_MOVES - 1 - incoming) as i32)
+            .map(|(incoming, m)| (noisy_score(m) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i32)
             .collect();
         NoisyPicker {
             moves,

@@ -348,6 +348,7 @@ impl GameState {
             .pos
             .clone()
             .swap_turn()
+            .or_else(shakmaty::PositionError::ignore_too_much_material)
             .expect("a null move is only played when the side to move is not in check");
         let previous = std::mem::replace(&mut self.pos, passed);
         self.push(previous, key, false);
@@ -440,6 +441,17 @@ mod tests {
 
     fn outcome_of(s: &GameState) -> Option<Outcome> {
         s.outcome(&legal_moves(s.pos()))
+    }
+
+    #[test]
+    fn a_null_move_works_with_more_material_than_a_game_allows() {
+        let mut s = state("4k3/8/8/8/8/8/PPPPPPPP/QQQQKQQQ w - - 0 1");
+        let before = s.key();
+        s.apply_null();
+        assert_eq!(s.turn(), Color::Black);
+        assert_eq!(s.key(), zobrist(s.pos()));
+        s.undo();
+        assert_eq!(s.key(), before);
     }
 
     #[test]

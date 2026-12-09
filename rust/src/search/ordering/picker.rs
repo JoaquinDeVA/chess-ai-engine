@@ -14,10 +14,11 @@ use shakmaty::{Chess, Color, Move, MoveList};
 use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
 use crate::board::{is_noisy, move_id, MoveId};
 
-/// Most moves of a position (218 is the most known; the keys have room for 256).
-pub(super) const MAX_MOVES: usize = 256;
+/// Most moves of a position, the capacity of `MoveList`: a game reaches 218 at most, but a FEN
+/// with too much material reaches 270.
+pub(super) const MAX_MOVES: usize = 270;
 /// Bits of a key that hold the position before sorting.
-const ORDER_BITS: u32 = 8;
+pub(super) const ORDER_BITS: u32 = 9;
 // The position before sorting must fit in those bits.
 const _: () = assert!(MAX_MOVES <= 1 << ORDER_BITS);
 /// Key of a capture found to lose material, until the last stage hands it out.
@@ -353,6 +354,17 @@ mod tests {
         assert_eq!(killed.len(), moves.len());
         assert_eq!(killed.iter().filter(|m| **m == queening).count(), 1);
         assert_eq!(killed, plain);
+    }
+
+    #[test]
+    fn the_position_with_the_most_moves_hands_out_all_of_them_in_order() {
+        let fen = "kBQQQQQQ/BR5Q/Q6Q/Q6Q/Q6Q/Q6Q/Q6Q/KQQQQQQQ w - - 0 1";
+        let pos = crate::board::position_from_fen(fen).unwrap();
+        let moves: Vec<Move> = pos.legal_moves().into_iter().collect();
+        assert_eq!(moves.len(), 270);
+        // No captures and no history: every key ties on score, so the incoming order stays.
+        let picker = picker_of(&moves, &[], &History::default());
+        assert_eq!(all(picker, &pos), moves);
     }
 
     #[test]

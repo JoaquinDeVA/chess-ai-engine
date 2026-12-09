@@ -7,7 +7,7 @@ import chess
 import numpy as np
 import pyarrow.parquet as pq
 
-from .book import position_key
+from .book import fen_key, position_key
 from .fen_index import hash_keys, lookup, sorted_index
 from .raw_shards import list_shards
 from .sidecar import sidecar_path
@@ -20,13 +20,22 @@ def load_index(raw_dir: Path, sidecar_dir: Path) -> tuple[np.ndarray, np.ndarray
     :param raw_dir: Folder with the ``part-*.parquet`` shards.
     :param sidecar_dir: Folder with their ``part-*.sidecar.parquet`` files.
     :return: ``(hashes, splits)`` sorted by hash; the hash is Python's string hash, valid only in
-        this process.
+        this process. The hash is of the :func:`~chess_lab.datasets.book.fen_key` of each FEN, as
+        :func:`child_splits` looks it up.
+    :raises ValueError: If there are no shards, or a sidecar does not have one row per shard row.
     """
     hashes, splits = [], []
-    for shard in list_shards(raw_dir):
+    shards = list_shards(raw_dir)
+    if not shards:
+        raise ValueError(f"no shards in {raw_dir}")
+    for shard in shards:
         side = pq.read_table(sidecar_path(shard, sidecar_dir), columns=["split"])
         fens = pq.read_table(shard, columns=["fen"])["fen"].to_pylist()
-        hashes.append(hash_keys(fens))
+        if len(fens) != side.num_rows:
+            raise ValueError(
+                f"{shard.name} has {len(fens)} rows but its sidecar has {side.num_rows}"
+            )
+        hashes.append(hash_keys([fen_key(fen) for fen in fens]))
         splits.append(side["split"].to_numpy().astype(np.int8))
     return sorted_index(hashes, splits)
 

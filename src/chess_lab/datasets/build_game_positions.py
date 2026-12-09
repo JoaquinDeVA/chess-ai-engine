@@ -15,6 +15,7 @@ at the first shard it had not written. ``build_sidecars`` and ``measure.evaluate
 """
 
 import argparse
+import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -154,8 +155,17 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--pgn", type=Path, nargs="*", help=f"PGN files (default: {GAMES}/{GAMES_GLOB})"
     )
     parser.add_argument("--limit", type=int, help="label only the first N positions (dry run)")
-    parser.add_argument("--out", type=Path, default=OUT, help="output folder")
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--out", type=Path, help=f"output folder (default: {OUT}; required with --limit)"
+    )
+    args = parser.parse_args(argv)
+    if args.limit and args.out is None:
+        parser.error(
+            "--limit needs an explicit --out, so a dry run does not fill the default folder"
+        )
+    if args.out is None:
+        args.out = OUT
+    return args
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -166,6 +176,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     """
     args = parse_args(argv)
     pgns = args.pgn or sorted(GAMES.glob(GAMES_GLOB))
+    if not pgns:
+        print(f"no PGN files found in {GAMES}/{GAMES_GLOB}", file=sys.stderr)
+        return 1
     rng = np.random.default_rng(SEED)
     fens = unique(fen for pgn in pgns for fen in game_positions(pgn, args.per_game, rng))
     fens = [fen_key(fen) for fen in (fens[: args.limit] if args.limit else fens)]

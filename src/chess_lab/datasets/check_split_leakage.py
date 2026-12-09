@@ -27,14 +27,13 @@ import chess
 import numpy as np
 import pyarrow.parquet as pq
 
-from chess_engine.paths import ROOT
 from chess_lab.datasets.book import position_key
 from chess_lab.datasets.fen_index import lookup
 from chess_lab.datasets.raw_shards import list_shards
-from chess_lab.datasets.sidecar import sidecar_path
+from chess_lab.datasets.sidecar import data_fingerprint, sidecar_path
 from chess_lab.datasets.split import TEST, TRAIN, VALIDATION
 from chess_lab.datasets.split_index import child_splits, load_index
-from chess_lab.defaults import SAMPLE_SEED, add_data_arguments
+from chess_lab.defaults import ROOT, SAMPLE_SEED, add_data_arguments
 
 SPLIT_NAMES = {TRAIN: "train", VALIDATION: "validation", TEST: "test"}
 
@@ -98,10 +97,14 @@ def sample_test_fens(raw_dir: Path, sidecar_dir: Path, count: int, seed: int) ->
     :param sidecar_dir: Folder with the sidecars.
     :param count: How many positions.
     :param seed: Seed of the random choice.
-    :return: FEN strings of test rows.
+    :return: FEN strings of test rows (none if there are no shards or ``count`` is 0).
     """
     rng = np.random.default_rng(seed)
     shards = list_shards(raw_dir)
+    if not shards or count <= 0:
+        return []
+    if len(shards) > count:  # one position each from shards drawn at random, not the first ones
+        shards = [shards[i] for i in sorted(rng.choice(len(shards), size=count, replace=False))]
     per_shard = max(1, count // len(shards))
     fens: List[str] = []
     for shard in shards:
@@ -139,12 +142,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     args = parse_args(argv)
     hashes, splits = load_index(args.raw, args.sidecar)
+    data = data_fingerprint(args.raw, args.sidecar)
     duplicates = duplicate_report(hashes, splits)
     counts = {SPLIT_NAMES[s]: int((splits == s).sum()) for s in SPLIT_NAMES}
     test_fens = sample_test_fens(args.raw, args.sidecar, args.positions, args.seed)
     near = neighbour_report(hashes, splits, test_fens)
     lines = [
         "# Split leakage check",
+        "",
+        f"Data: {data['shards']} shards, fingerprint `{data['sha12']}`.",
         "",
         f"{duplicates['rows']:,} rows ({', '.join(f'{k} {v:,}' for k, v in counts.items())}).",
         "",

@@ -76,3 +76,60 @@ def test_a_second_run_takes_every_analysis_from_the_cache(tmp_path):
     again = fake_engine()
     assert deep.build_book(again, deep.load_cache(path), budget=30) == first
     assert again.calls == []
+
+
+def test_the_engine_is_asked_with_the_position_as_game_and_every_engine_is_quit(monkeypatch):
+    calls, quits = [], []
+
+    class Engine:
+        def configure(self, options):
+            pass
+
+        def analyse(self, board, limit, multipv=1, game=None):
+            calls.append(game)
+            move = next(iter(board.legal_moves))
+            return [{"pv": [move], "score": chess.engine.PovScore(chess.engine.Cp(5), board.turn)}]
+
+        def quit(self):
+            quits.append(1)
+
+    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda path: Engine())
+    analyse = deep.engine_analyse("x", 1, 1, 16)
+    board = chess.Board()
+    assert analyse(board)[0][1] == 5.0
+    assert calls == [board.fen()]
+    assert len(analyse.engines) == 1
+
+
+def test_main_writes_the_book_atomically_and_quits_every_engine(tmp_path, monkeypatch):
+    quits = []
+
+    class Engine:
+        def __init__(self, fail):
+            self.fail = fail
+
+        def quit(self):
+            quits.append(self.fail)
+            if self.fail:
+                raise chess.engine.EngineTerminatedError()
+
+    def fake_analyse(board):
+        return [(next(iter(board.legal_moves)).uci(), 0.0)]
+
+    fake_analyse.engines = [Engine(True), Engine(False)]
+    monkeypatch.setattr(deep, "engine_analyse", lambda *a: fake_analyse)
+    out = tmp_path / "out" / "book.json"
+    argv = [
+        "--engine",
+        "x",
+        "--budget",
+        "3",
+        "--cache",
+        str(tmp_path / "c.jsonl"),
+        "--out",
+        str(out),
+    ]
+    assert deep.main(argv) == 0
+    assert quits == [True, False]
+    assert len(json.loads(out.read_text(encoding="utf-8"))) == 3
+    assert [p.name for p in out.parent.iterdir()] == ["book.json"]

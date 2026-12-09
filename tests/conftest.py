@@ -5,8 +5,12 @@ from typing import List
 
 import chess
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
+from chess_lab.datasets.raw_shards import shard_path, write_shard
+from chess_lab.datasets.sidecar import build_sidecar, sidecar_path
 from chess_lab.measure import report
 from chess_lab.models.definitions import NeuralEvalModel
 from chess_lab.models.store import cards
@@ -168,3 +172,29 @@ def random_net(
         for weights, bias in model.layers
     ]
     return model
+
+
+def fixture_record(fen: str, cp: int | None = 10, mate: int | None = None) -> dict:
+    """A raw-shard row with the evaluation columns filled in."""
+    return {
+        "fen": fen, "cp": cp, "mate": mate, "depth": 20, "knodes": 1,
+        "best_move": None, "n_evals": 1, "n_pvs": 1,
+    }  # fmt: skip
+
+
+def write_fixture_shard(raw, side, records: list[dict], index: int = 0, splits=None) -> None:
+    """Shard ``index`` of ``raw`` and its sidecar in ``side`` (both created if missing).
+
+    Without ``splits``: a full shard from ``records`` and the real sidecar (``build_sidecar``).
+    With ``splits`` (one per record): a minimal shard with only ``fen`` and a sidecar with only
+    the given ``split`` column, for tests that control the split by hand.
+    """
+    raw.mkdir(parents=True, exist_ok=True)
+    side.mkdir(parents=True, exist_ok=True)
+    path = shard_path(raw, index)
+    if splits is None:
+        write_shard(path, records, {"perspective": "white"})
+        build_sidecar(path, side)
+        return
+    pq.write_table(pa.table({"fen": [r["fen"] for r in records]}), path)
+    pq.write_table(pa.table({"split": pa.array(list(splits), pa.int8())}), sidecar_path(path, side))

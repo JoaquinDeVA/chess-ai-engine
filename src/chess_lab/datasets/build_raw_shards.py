@@ -27,9 +27,9 @@ from pathlib import Path
 import pyarrow as pa
 import zstandard
 
+from chess_lab.datasets import raw_shards
 from chess_lab.datasets.raw_shards import (
     DETECTION_SAMPLE,
-    ROW_GROUP_SIZE,
     ShardWriter,
     detect_perspective,
     parse_chunk,
@@ -176,17 +176,18 @@ class Progress:
                 handle.write(text + "\n")
 
 
-def skip_shard(path: Path, lines, expected: int, counts: Counts) -> bool:
+def skip_shard(path: Path, lines, expected: int, counts: Counts, min_depth: int = 0) -> bool:
     """Skip a shard that an earlier run wrote whole: its lines are read, not parsed.
 
     :param path: Shard file.
     :param lines: Iterator of database lines, positioned at the start of the shard.
     :param expected: Lines the shard holds when whole.
     :param counts: Totals, to which the shard's are added.
+    :param min_depth: Shallowest depth of this run; a shard written with another one is redone.
     :return: True if the shard was whole and its lines were skipped.
     """
     meta = read_metadata(path) if path.exists() else {}
-    if meta.get("lines") != expected:
+    if meta.get("lines") != expected or meta.get("min_depth", 0) != min_depth:
         return False
     for _ in zip(range(expected), lines, strict=False):
         pass
@@ -221,7 +222,39 @@ def convert_shard(
     :param report: Progress line, called after each chunk.
     :return: Lines read (fewer than ``expected`` if the stream ended) and the perspective.
     """
-    writer, tables, buffered, sample = ShardWriter(path), [], 0, []
+    with ShardWriter(path) as writer:
+        return write_shard_lines(
+            writer, lines, expected, pool, window, min_depth, perspective, counts, report
+        )
+
+
+def write_shard_lines(
+    writer: ShardWriter,
+    lines,
+    expected: int,
+    pool,
+    window: int,
+    min_depth: int,
+    perspective: str | None,
+    counts: Counts,
+    report: Progress,
+) -> tuple[int, str | None]:
+    """Parse the next ``expected`` lines into ``writer`` (see :func:`convert_shard`).
+
+    No shard is created if the stream has no more lines.
+
+    :param writer: Open writer of the shard.
+    :param lines: Iterator of database lines, positioned at the start of the shard.
+    :param expected: Lines the shard holds when whole.
+    :param pool: Process pool, or None to parse in this process.
+    :param window: Chunks being parsed at most (see :func:`parse_in_order`).
+    :param min_depth: Shallowest depth kept.
+    :param perspective: Perspective of cp and mate, or None to detect it on the first rows.
+    :param counts: Totals, to which the shard's are added.
+    :param report: Progress line, called after each chunk.
+    :return: Lines read and the perspective.
+    """
+    tables, buffered, sample = [], 0, []
     count = bad = bad_position = saved = 0
     for table, unusable, not_legal in parse_in_order(
         pool, read_chunks(lines, expected), window, min_depth
@@ -234,11 +267,14 @@ def convert_shard(
             sample += table.to_pylist()
             if len(sample) >= DETECTION_SAMPLE:
                 perspective = detect_perspective(sample[:DETECTION_SAMPLE])
-        if buffered >= ROW_GROUP_SIZE:
+        if buffered >= raw_shards.ROW_GROUP_SIZE:
             writer.write_table(pa.concat_tables(tables))
             saved, tables, buffered = saved + buffered, [], 0
         counts.lines += table.num_rows + unusable + not_legal
         report()
+    if count == 0:
+        writer.abort()
+        return 0, perspective
     if perspective is None:
         perspective = detect_perspective(sample)
     if tables:
@@ -251,6 +287,7 @@ def convert_shard(
             "kept": saved,
             "dropped": bad,
             "illegal": bad_position,
+            "min_depth": min_depth,
         }
     )
     counts.kept += saved
@@ -293,24 +330,26 @@ def fetch(
     try:
         reader = zstandard.ZstdDecompressor().stream_reader(io.BufferedReader(counter))
         lines = io.TextIOWrapper(reader, encoding="utf-8")
-        index = 0
+        index, ended = 0, False
         while rows is None or counts.lines < rows:
             expected = shard_rows if rows is None else min(shard_rows, rows - counts.lines)
             path = shard_path(output_dir, index)
             index += 1
-            if skip_shard(path, lines, expected, counts):
+            if skip_shard(path, lines, expected, counts, min_depth):
                 report()
                 continue
             count, perspective = convert_shard(
                 path, lines, expected, pool, 2 * workers, min_depth, perspective, counts, report
             )
             if count < expected:
+                ended = True
                 break
     finally:
         if pool is not None:
             pool.terminate()
         raw.close()
     report(force=True)
+    truncated = ended and total_bytes > 0 and counter.count < total_bytes
     wall, cpu = time.perf_counter() - start, time.process_time() - cpu_start
     size = sum(p.stat().st_size for p in output_dir.glob("part-*.parquet"))
     return {
@@ -319,6 +358,7 @@ def fetch(
         "dropped": counts.dropped,
         "illegal": counts.illegal,
         "perspective": perspective,
+        "truncated": truncated,
         "wall_s": wall,
         "cpu_s": cpu,
         "compressed_mb": counter.count / 1e6,
@@ -377,6 +417,12 @@ def main() -> int:
     print(f"parquet size                : {m['parquet_bytes'] / 1e6:.1f} MB")
     print(f"bytes per position          : {m['parquet_bytes'] / max(m['kept'], 1):.1f}")
     print(f"peak memory (main process)  : {m['peak_rss_mb']:.0f} MB")
+    if m["truncated"]:
+        print(
+            f"WARNING: the stream ended after {m['compressed_mb']:.1f} MB, before the whole input "
+            "was read; repeat to resume."
+        )
+        return 1
     if args.rows is not None and m["lines"] < args.rows:
         print(f"WARNING: the stream ended after {m['lines']:,} lines; repeat to resume.")
         return 1

@@ -17,6 +17,7 @@ from chess_lab.datasets.sidecar import (
 )
 from chess_lab.datasets.split import TEST, TRAIN, VALIDATION, assign_split
 from chess_lab.models.target import is_quiet
+from tests.conftest import write_fixture_shard
 
 START = chess.STARTING_FEN
 CHECK = "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"  # white in check
@@ -48,14 +49,10 @@ def random_fens(count, offset=0):
 def dirs(tmp_path, monkeypatch):
     monkeypatch.setattr("chess_lab.datasets.raw_shards.ROW_GROUP_SIZE", 64)  # many groups
     raw, side = tmp_path / "raw", tmp_path / "side"
-    raw.mkdir()
-    side.mkdir()
     fens = random_fens(400)
     for index, chunk in enumerate((fens[:250], fens[250:])):
         records = [record(fen, "e7e5" if " b " in fen else "e2e4") for fen in chunk]
-        write_shard(shard_path(raw, index), records, {"perspective": "white"})
-    for index in range(2):
-        build_sidecar(shard_path(raw, index), side)
+        write_fixture_shard(raw, side, records, index=index)
     return raw, side
 
 
@@ -177,8 +174,6 @@ def mate_dirs(tmp_path, monkeypatch):
     """Two shards where every fourth position is a mate in 3 (cp is then NaN)."""
     monkeypatch.setattr("chess_lab.datasets.raw_shards.ROW_GROUP_SIZE", 64)
     raw, side = tmp_path / "raw", tmp_path / "side"
-    raw.mkdir()
-    side.mkdir()
     fens = random_fens(400)
     for index, chunk in enumerate((fens[:250], fens[250:])):
         records = []
@@ -187,9 +182,7 @@ def mate_dirs(tmp_path, monkeypatch):
             if position % 4 == 0:
                 rec.update(cp=None, mate=3)
             records.append(rec)
-        write_shard(shard_path(raw, index), records, {"perspective": "white"})
-    for index in range(2):
-        build_sidecar(shard_path(raw, index), side)
+        write_fixture_shard(raw, side, records, index=index)
     return raw, side
 
 
@@ -225,15 +218,12 @@ def test_iter_batches_mate_keep(mate_dirs):
 
 def test_samplers_return_the_raw_depth(tmp_path):
     raw, side = tmp_path / "raw", tmp_path / "side"
-    raw.mkdir()
-    side.mkdir()
     fens = random_fens(120)
     records = [
         dict(record(fen, "e7e5" if " b " in fen else "e2e4"), depth=10 + 5 * (index % 3))
         for index, fen in enumerate(fens)
     ]
-    write_shard(shard_path(raw, 0), records, {"perspective": "white"})
-    build_sidecar(shard_path(raw, 0), side)
+    write_fixture_shard(raw, side, records)
     depth_of = {r["fen"]: r["depth"] for r in records}
 
     sample = load_sample(Selection(raw, side, TRAIN), 10_000)
@@ -281,3 +271,39 @@ def test_the_test_sample_is_drawn_once_per_data(dirs, tmp_path, monkeypatch):
     drawn.iloc[::-1].to_parquet(cached, index=False)
     with pytest.raises(AssertionError, match="drawn again"):
         sidecar.load_test_sample(raw, side, root)
+
+
+def test_iter_batches_keep_native_dtypes(dirs):
+    raw, side = dirs
+    for quiet_only in (False, True):
+        for batch in iter_batches(Selection(raw, side, TRAIN, quiet_only=quiet_only), 16, 40, 3):
+            assert batch["fen"].dtype == object or pd.api.types.is_string_dtype(batch["fen"])
+            assert pd.api.types.is_numeric_dtype(batch["cp"])
+            assert pd.api.types.is_numeric_dtype(batch["mate"])
+            assert batch["white_to_move"].dtype == bool
+
+
+def test_iter_batches_of_an_empty_selection_yield_nothing(dirs):
+    raw, side = dirs
+    nothing = Selection(raw, side, TRAIN, quiet_only=True)
+    # a selection that keeps no row at all: every group is skipped without touching the dtypes
+    for path in side.glob("*.parquet"):
+        table = pq.read_table(path)
+        quiet = pa_false_like(table)
+        # same row groups as the raw shard, which the sidecar must mirror
+        meta = pq.ParquetFile(raw / path.name.replace(".sidecar", "")).metadata
+        with pq.ParquetWriter(path, quiet.schema) as writer:
+            start = 0
+            for i in range(meta.num_row_groups):
+                size = meta.row_group(i).num_rows
+                writer.write_table(quiet.slice(start, size))
+                start += size
+    assert list(iter_batches(nothing, 16, None, seed=1)) == []
+
+
+def pa_false_like(table):
+    """The sidecar with ``quiet`` False everywhere."""
+    import pyarrow as pa
+
+    index = table.column_names.index("quiet")
+    return table.set_column(index, "quiet", pa.array([False] * table.num_rows))

@@ -27,10 +27,11 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from chess_engine.uci import BOOK
-from chess_lab.datasets.book import BOOK_MATE_CP, position_key
+from chess_lab.atomic import atomic_path
+from chess_lab.datasets.book import mate_score, position_key
 from chess_lab.datasets.fen_index import hash_keys, sorted_index
 from chess_lab.datasets.fen_index import lookup as lookup_keys
-from chess_lab.datasets.raw_shards import list_shards
+from chess_lab.datasets.raw_shards import WHITE, list_shards, read_metadata
 from chess_lab.defaults import RAW_DIR
 
 Lookup = Callable[[str], Optional[float]]
@@ -42,12 +43,11 @@ def ranking_scores(cp: np.ndarray, mate: np.ndarray) -> np.ndarray:
     Not the [0, 1] ``white_score`` of the models: the scale here is centipawns up to ``BOOK_MATE_CP``.
 
     :param cp: Centipawns of each row (NaN where the row is a mate).
-    :param mate: Moves to mate, positive when White mates (NaN where the row is not a mate).
+    :param mate: Moves to mate, positive when White mates, 0 when White is mated (NaN where the row
+        is not a mate).
     :return: One score per row.
     """
-    return np.where(np.isnan(mate), cp, np.sign(mate) * (BOOK_MATE_CP - np.abs(mate))).astype(
-        np.float32
-    )
+    return np.where(np.isnan(mate), cp, mate_score(mate)).astype(np.float32)
 
 
 def load_index(
@@ -65,6 +65,11 @@ def load_index(
     hashes: List[np.ndarray] = []
     scores: List[np.ndarray] = []
     for path in list_shards(raw_dir)[:max_shards]:
+        perspective = read_metadata(path).get("perspective")
+        if perspective != WHITE:
+            raise ValueError(
+                f"{path}: perspective {perspective!r}, the book needs {WHITE!r} scores"
+            )
         table = pq.read_table(path, columns=["fen", "cp", "mate", "depth"])
         placement = pc.list_element(pc.split_pattern(table["fen"], " "), 0)
         pieces = pc.count_substring_regex(placement, "[A-Za-z]")
@@ -181,8 +186,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.eval_limit,
         args.cap_per_ply,
     )
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(book, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+    with atomic_path(args.out) as tmp:
+        tmp.write_text(json.dumps(book, indent=0, sort_keys=True) + "\n", encoding="utf-8")
     print(
         f"{len(book):,} positions in the book -> {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)"
     )

@@ -3,12 +3,11 @@
 import importlib
 
 import chess
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 
 from chess_lab.datasets.split import TEST, TRAIN, VALIDATION
 from chess_lab.datasets.split_index import has_train_child, load_index
+from tests.conftest import write_fixture_shard
 
 
 @pytest.fixture(scope="module")
@@ -26,12 +25,8 @@ def key(*ucis):
 def write_shard(tmp_path, rows):
     """One shard ``part-00000`` and its sidecar from ``[(fen key, split)]``."""
     raw, side = tmp_path / "raw", tmp_path / "side"
-    raw.mkdir(exist_ok=True)
-    side.mkdir(exist_ok=True)
-    pq.write_table(pa.table({"fen": [k for k, _ in rows]}), raw / "part-00000.parquet")
-    pq.write_table(
-        pa.table({"split": pa.array([s for _, s in rows], pa.int8())}),
-        side / "part-00000.sidecar.parquet",
+    write_fixture_shard(
+        raw, side, [{"fen": k} for k, _ in rows], splits=[split for _, split in rows]
     )
     return raw, side
 
@@ -98,3 +93,35 @@ def test_has_train_child_flags_only_positions_with_a_child_in_train(script, tmp_
     )
     # the start has the child e4 in train; after 1.e4 the only child in the data is in validation
     assert flags.tolist() == [True, False, True]
+
+
+def write_numbered_shards(tmp_path, count):
+    """``count`` shards of one test row each (``part-00000`` ...), plus their sidecars."""
+    raw, side = tmp_path / "raw", tmp_path / "side"
+    for index in range(count):
+        write_fixture_shard(raw, side, [{"fen": f"fen-{index}"}], index=index, splits=[TEST])
+    return raw, side
+
+
+def test_sample_test_fens_without_shards_is_empty(script, tmp_path):
+    raw, side = tmp_path / "raw", tmp_path / "side"
+    raw.mkdir()
+    side.mkdir()
+    assert script.sample_test_fens(raw, side, count=5, seed=1) == []
+
+
+def test_sample_test_fens_with_more_shards_than_count_is_not_biased(script, tmp_path):
+    raw, side = write_numbered_shards(tmp_path, 40)
+    picks = [script.sample_test_fens(raw, side, count=3, seed=seed) for seed in range(30)]
+    assert all(len(p) == 3 and len(set(p)) == 3 for p in picks)
+    seen = {fen for p in picks for fen in p}
+    assert len(seen) > 3 and any(int(fen.split("-")[1]) >= 3 for fen in seen)
+
+
+def test_report_carries_the_data_fingerprint(script, tmp_path):
+    raw, side = write_shard(tmp_path, [(key(), TEST), (key("e2e4"), TRAIN)])
+    report = tmp_path / "report.md"
+    assert script.main(["--raw", str(raw), "--sidecar", str(side), "--report", str(report)]) == 0
+    from chess_lab.datasets.sidecar import data_fingerprint
+
+    assert data_fingerprint(raw, side)["sha12"] in report.read_text()

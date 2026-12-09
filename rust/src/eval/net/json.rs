@@ -37,9 +37,15 @@ impl Net {
                 .ok_or("model: no weights")?
                 .iter()
                 .map(|w| {
-                    w.as_f64()
-                        .map(|w| w as f32)
-                        .ok_or("model: weight is not a number".to_string())
+                    let w = w
+                        .as_f64()
+                        .ok_or("model: weight is not a number".to_string())?
+                        as f32;
+                    if w.is_finite() {
+                        Ok(w)
+                    } else {
+                        Err("model: weight is not finite".to_string())
+                    }
                 })
                 .collect()
         };
@@ -138,6 +144,29 @@ mod tests {
         assert!(!loads(&net_json("", 768, 16, 8)));
         assert!(!loads(&net_json("", INPUTS, 8, 8)));
         assert!(!loads(&net_json("", INPUTS, 16, 33)));
+    }
+
+    #[test]
+    fn a_weight_that_is_not_finite_as_f32_is_rejected() {
+        let file = net_json("", INPUTS, 16, 1);
+        // 1e40 fits an f64 but rounds to infinity as f32
+        let big = file.replacen("0.0", "1e40", 1);
+        assert!(Net::from_json(&big).err().unwrap().contains("not finite"));
+        let nan = file.replacen("0.0", "NaN", 1);
+        assert!(!loads(&nan));
+    }
+
+    #[test]
+    fn a_width_of_0_and_a_layer_that_overflows_are_errors() {
+        let empty = r#"{"fan_in":3463,"fan_out":0,"weights":[],"bias":[]}"#;
+        let last = r#"{"fan_in":0,"fan_out":1,"weights":[],"bias":[0.0]}"#;
+        let file =
+            format!(r#"{{"schema":{SCHEMA},"features":"{FEATURES}","layers":[{empty},{last}]}}"#);
+        assert!(!loads(&file));
+        let huge = r#"{"fan_in":773,"fan_out":4611686018427387904,"weights":[],"bias":[]}"#;
+        let file =
+            format!(r#"{{"schema":{SCHEMA},"features":"{FEATURES}","layers":[{huge},{last}]}}"#);
+        assert!(Net::from_json(&file).is_err());
     }
 
     #[test]

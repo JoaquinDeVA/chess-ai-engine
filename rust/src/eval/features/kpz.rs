@@ -20,7 +20,9 @@ use shakmaty::attacks::king_attacks;
 use shakmaty::{Bitboard, Chess, Color, Position, Role, Square};
 
 use super::threats::{attacks_of_both, threats_from, Attacks};
-use super::{input_index, slot, FeatureSet, PIECE_INPUTS, THREAT_INPUTS};
+use super::{
+    input_index, slot, too_many_entries, FeatureSet, MAX_PIECES, PIECE_INPUTS, THREAT_INPUTS,
+};
 
 /// Name of these inputs, the `features` of a model file.
 pub const KPZ_FEATURES: &str = "pst_threats_kpz";
@@ -160,30 +162,41 @@ fn zones(pos: &Chess, mover_attacks: &Attacks, rival_attacks: &Attacks) -> [f32;
 /// reference: the pieces from the highest square down, then the pawn structure by kind, the
 /// mover's pawns before the rival's and from the highest square down, then the dense inputs; and
 /// the block of the king of the rival, from which the laboratory builds the rival's rows.
-pub fn encode_kpz(pos: &Chess) -> (ArrayVec<(usize, f32), KPZ_MAX_ENTRIES>, u8) {
+/// A position with more entries than the family has room for (more than 32 pieces) is an error.
+pub fn encode_kpz(pos: &Chess) -> Result<(ArrayVec<(usize, f32), KPZ_MAX_ENTRIES>, u8), String> {
     let mover = pos.turn();
     let board = pos.board();
+    // KPZ_MAX_ENTRIES has room for the pawn structure, so the capacity alone would let through
+    // positions of up to 48 pieces: the limit of pieces is checked on its own.
+    if board.occupied().count() > MAX_PIECES {
+        return Err(too_many_entries());
+    }
     let bucket = |side| king_bucket(side, board.king_of(side).expect("a king per side"));
     let own_bucket = bucket(mover);
     let mut entries = ArrayVec::new();
     for square in board.occupied().into_iter().rev() {
         let piece = board.piece_at(square).expect("occupied");
-        entries.push((
-            piece_row(own_bucket, mover, piece.color, piece.role, square),
-            1.0,
-        ));
+        let row = piece_row(own_bucket, mover, piece.color, piece.role, square);
+        entries
+            .try_push((row, 1.0))
+            .map_err(|_| too_many_entries())?;
     }
     let pawns = Color::ALL.map(|color| board.pawns() & board.by_color(color));
     let kinds = pawn_kinds(pawns);
     for (kind, by_color) in kinds.iter().enumerate() {
         for color in [mover, !mover] {
             for square in by_color[slot(color)].into_iter().rev() {
-                entries.push((pawn_row(mover, kind, color, square), 1.0));
+                let row = pawn_row(mover, kind, color, square);
+                entries
+                    .try_push((row, 1.0))
+                    .map_err(|_| too_many_entries())?;
             }
         }
     }
-    entries.extend(dense_inputs(pos));
-    (entries, bucket(!mover) as u8)
+    for entry in dense_inputs(pos) {
+        entries.try_push(entry).map_err(|_| too_many_entries())?;
+    }
+    Ok((entries, bucket(!mover) as u8))
 }
 
 #[cfg(test)]
@@ -272,7 +285,7 @@ mod tests {
     #[test]
     fn the_start_position_has_its_pieces_in_the_block_of_the_castled_king_and_no_pawn_structure() {
         let (entries, rival_bucket) =
-            encode_kpz(&position_from_fen(crate::board::START_FEN).unwrap());
+            encode_kpz(&position_from_fen(crate::board::START_FEN).unwrap()).unwrap();
         // Both kings on e1/e8: block 2. The h8 rook of the rival comes first, as in `encode`.
         assert_eq!(rival_bucket, 2);
         assert_eq!(entries.len(), 32 + DENSE_INPUTS);
@@ -288,5 +301,12 @@ mod tests {
         let values = dense(&pos);
         assert_eq!(values[THREAT_INPUTS], (2.0f64 / 9.0) as f32);
         assert_eq!(values[THREAT_INPUTS + 1], 0.0);
+    }
+
+    #[test]
+    fn more_than_32_pieces_is_an_error_not_a_panic() {
+        let fen = "rnbqkbnr/pppppppp/pppppppp/8/8/PPPPPPPP/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let error = encode_kpz(&position_from_fen(fen).unwrap()).err().unwrap();
+        assert!(error.contains("too many"), "{error}");
     }
 }

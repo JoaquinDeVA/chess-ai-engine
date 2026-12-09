@@ -62,40 +62,45 @@ impl MovePicker {
         (history, color): (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) -> MovePicker {
-        let mut killer = [false; MAX_MOVES];
+        let has_killers = !killers.is_empty();
+        let need_id = has_killers || table_id.is_some();
         let mut table_move = None;
-        if !killers.is_empty() || table_id.is_some() {
-            for (k, m) in moves.iter().enumerate() {
+        // Group of a move: 0 killer captures, 1 other captures, 2 quiet killers, 3 other quiet
+        // moves; the moves go to their group in incoming order. Each move is looked at once: its
+        // group and whether it is the (first) table move.
+        let mut groups: ArrayVec<u8, MAX_MOVES> = ArrayVec::new();
+        let mut starts = [0usize; 5];
+        for m in moves {
+            let mut is_killer = false;
+            if need_id {
                 let id = move_id(m);
-                killer[k] = killers.contains(&id);
-                if table_move.is_none() && table_id == Some(id) {
+                is_killer = has_killers && killers.contains(&id);
+                if table_move.is_none() && table_id.as_ref() == Some(&id) {
                     table_move = Some(*m);
                 }
             }
+            let group = u8::from(!m.is_capture()) * 2 + u8::from(!is_killer);
+            groups.push(group);
+            starts[usize::from(group) + 1] += 1;
         }
-        // Captures, killers first; quiet killers; the other quiet moves.
-        let group = |capture: bool, is_killer: bool| {
-            moves
-                .iter()
-                .zip(&killer)
-                .filter(move |&(m, &k)| m.is_capture() == capture && k == is_killer)
-                .map(|(m, _)| *m)
-        };
+        for g in 0..4 {
+            starts[g + 1] += starts[g];
+        }
         let mut picker = MovePicker {
-            moves: MoveList::new(),
+            moves: moves.iter().copied().collect(),
             keys: ArrayVec::new(),
-            captures_end: 0,
-            killers_end: 0,
+            captures_end: starts[2],
+            killers_end: starts[3],
             cursor: 0,
             stage: Stage::TableMove,
             table_move,
         };
-        picker.moves.extend(group(true, true));
-        picker.moves.extend(group(true, false));
-        picker.captures_end = picker.moves.len();
-        picker.moves.extend(group(false, true));
-        picker.killers_end = picker.moves.len();
-        picker.moves.extend(group(false, false));
+        let mut next = starts;
+        for (m, &group) in moves.iter().zip(&groups) {
+            let g = usize::from(group);
+            picker.moves[next[g]] = *m;
+            next[g] += 1;
+        }
         picker.push_keys(0..picker.captures_end, mvv_lva_score);
         let killers = picker.killers_end - picker.captures_end;
         picker.keys.extend(std::iter::repeat_n(0, killers));

@@ -85,6 +85,11 @@ const PST_SET: FeatureSet = FeatureSet {
     buckets: 1,
 };
 
+/// The error of a position with more active entries than a family has room for.
+pub(in crate::eval) fn too_many_entries() -> String {
+    format!("too many pieces to encode: at most {MAX_PIECES} are supported")
+}
+
 /// The side of an accumulator, by color: White 0, Black 1.
 pub(in crate::eval) fn slot(color: Color) -> usize {
     usize::from(color == Color::Black)
@@ -95,7 +100,7 @@ pub const PIECE_INPUTS: usize = 2 * OPPONENT_PIECE_BLOCK;
 /// Number of inputs (rows of the first layer).
 pub const INPUTS: usize = PIECE_INPUTS + THREAT_INPUTS;
 /// Most pieces on a board.
-const MAX_PIECES: usize = 32;
+pub(super) const MAX_PIECES: usize = 32;
 /// Most active inputs of a position: every piece and every threat input.
 pub const MAX_ENTRIES: usize = MAX_PIECES + THREAT_INPUTS;
 // The laboratory stores an input as `index + 1` in a `u16` (0 pads).

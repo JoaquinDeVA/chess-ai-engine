@@ -211,6 +211,23 @@ def test_a_network_must_have_the_rows_of_its_features():
         _core.Evaluator.network((w0, b0), (w1, b1), "pst_slotted")
 
 
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_a_network_with_weights_that_are_not_finite_is_a_value_error(bad):
+    w1, b1 = np.zeros((16, 1)), np.zeros(1)
+    for where in ("weights", "bias"):
+        w0, b0 = np.zeros((INPUTS, 8)), np.zeros(8)
+        (w0 if where == "weights" else b0).flat[0] = bad
+        with pytest.raises(ValueError, match="finite"):
+            _core.Evaluator.network((w0, b0), (w1, b1))
+
+
+def test_a_network_of_accumulator_width_0_is_a_value_error():
+    with pytest.raises(ValueError, match="width"):
+        _core.Evaluator.network(
+            (np.zeros((INPUTS, 0)), np.zeros(0)), (np.zeros((0, 1)), np.zeros(1))
+        )
+
+
 #: Squares of the kings in each block of the piece rows: f1-h1, a1-c1, d1-e1 and anywhere else.
 WHITE_KINGS = [chess.G1, chess.B1, chess.E1, chess.E4]
 BLACK_KINGS = [chess.G8, chess.B8, chess.E8, chess.E5]

@@ -258,3 +258,170 @@ fn every_iteration_reports_a_legal_line_that_ends_in_the_best_move() {
         }
     }
 }
+
+/// A temporary file that is removed when it goes out of scope.
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn new(name: &str, content: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("uci_test_{}_{name}", std::process::id()));
+        std::fs::write(&path, content).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Runs the binary with `args` and no input, killing it if it waits for `stdin`.
+fn run_with_args(args: &[&str]) -> (Option<i32>, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_uci"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // `stdin` stays open: a binary that started the UCI loop would block here.
+    let _input = child.stdin.take();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > WAIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{args:?}: the binary waits for input");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.code(), text)
+}
+
+#[test]
+fn the_uci_handshake_names_the_engine_and_lists_its_options() {
+    let mut engine = Engine::start();
+    engine.send("uci");
+    let mut lines = Vec::new();
+    loop {
+        let line = engine.wait_for("");
+        let done = line == "uciok";
+        lines.push(line);
+        if done {
+            break;
+        }
+    }
+    assert!(lines.iter().any(|l| l.starts_with("id name ")));
+    for option in ["Hash", "Threads", "Ponder", "Book", "Tablebase", "Model"] {
+        let prefix = format!("option name {option} type ");
+        assert!(lines.iter().any(|l| l.starts_with(&prefix)), "{option}");
+    }
+}
+
+#[test]
+fn a_bad_setoption_does_not_bring_the_engine_down() {
+    let mut engine = Engine::start();
+    for order in [
+        "setoption name NoSuchOption value 1",
+        "setoption name Hash value abc",
+        "setoption name Hash value 0",
+        "setoption name Hash value 99999999",
+        "setoption name Threads value -3",
+        "setoption name Threads value 1000",
+        "setoption name Ponder value maybe",
+        "setoption name Hash",
+        "setoption",
+    ] {
+        engine.send(order);
+        engine.send("isready");
+        engine.wait_for("readyok");
+    }
+    engine.send("position startpos");
+    engine.send("go depth 1");
+    engine.wait_for("bestmove");
+}
+
+#[test]
+fn setoption_book_plays_the_book_move_of_a_valid_file() {
+    let book = TempFile::new(
+        "book.json",
+        r#"{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": "a2a3"}"#,
+    );
+    let mut engine = Engine::start();
+    engine.send(&format!("setoption name Book value {}", book.path()));
+    engine.send("position startpos");
+    engine.send("go depth 1");
+    assert!(engine.wait_for("bestmove").starts_with("bestmove a2a3"));
+}
+
+#[test]
+fn setoption_book_with_an_invalid_or_missing_file_reports_and_keeps_running() {
+    let corrupt = TempFile::new("corrupt.json", "{ not json");
+    for path in [corrupt.path(), "/nonexistent/dir/book.json"] {
+        let mut engine = Engine::start();
+        engine.send(&format!("setoption name Book value {path}"));
+        engine.send("isready");
+        let info = engine.wait_for("info string");
+        assert!(!info.is_empty());
+        engine.wait_for("readyok");
+        engine.send("position startpos");
+        engine.send("go depth 1");
+        engine.wait_for("bestmove");
+    }
+}
+
+#[test]
+fn an_unknown_command_line_argument_exits_with_an_error_instead_of_waiting() {
+    let (code, text) = run_with_args(&["--unknown-flag"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("unknown argument"), "{text}");
+}
+
+#[test]
+fn help_prints_the_usage_and_exits_successfully() {
+    for arg in ["--help", "-h"] {
+        let (code, text) = run_with_args(&[arg]);
+        assert_eq!(code, Some(0), "{arg}: {text}");
+        assert!(text.contains("usage: uci"), "{arg}: {text}");
+    }
+}
+
+#[cfg(not(feature = "tune"))]
+#[test]
+fn spsa_without_the_tune_feature_says_it_needs_it() {
+    let (code, text) = run_with_args(&["spsa"]);
+    assert_eq!(code, Some(1));
+    assert!(text.contains("--features tune"), "{text}");
+}
+
+#[test]
+fn bench_with_a_missing_model_exits_cleanly() {
+    let (code, text) = run_with_args(&["bench", "1", "/nonexistent/model.json"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("bench model"), "{text}");
+    assert!(!text.contains("panicked"), "{text}");
+}
+
+#[test]
+fn bench_visits_the_same_nodes_on_every_run() {
+    let total = || {
+        let (code, text) = run_with_args(&["bench", "1"]);
+        assert_eq!(code, Some(0), "{text}");
+        text.lines()
+            .find(|line| line.starts_with("total nodes "))
+            .unwrap_or_else(|| panic!("no total nodes line in {text}"))
+            .to_string()
+    };
+    assert_eq!(total(), total());
+}

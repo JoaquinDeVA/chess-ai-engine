@@ -61,6 +61,11 @@ impl Search<'_> {
             let child =
                 self.search_child(context, index, window, depth_remaining, reducible, piece_to);
             self.undo();
+            // A cut child returns a static value, not a search: it neither improves the best nor
+            // rewards a cut (killers, history and continuation stay clean), nor are the siblings tried.
+            if self.truncated {
+                return (best_value, best_move);
+            }
             if ply == 0 {
                 self.root_nodes.push((id, self.nodes - nodes_before));
             }

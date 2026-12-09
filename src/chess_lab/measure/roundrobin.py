@@ -5,8 +5,9 @@ python roundrobin.py queue.json --chunk-rounds 100 --concurrency 6
 
 Runs on the worker (standard library only), from ``~/chessai/roundrobin`` where ``bin/``, ``fastchess`` and ``openings.epd`` are.
 Each turn resumes one match for ``--chunk-rounds`` rounds (or the ``chunk_rounds`` of the job) (2 games per round) and appends a line to
-``results/<name>/llr.csv``. A match leaves the queue when fastchess ends its SPRT (H0 or H1 accepted) or when it reaches
-``max_rounds`` (no verdict). A job without ``elo0``/``elo1`` runs no SPRT and plays its ``max_rounds``. A job may set its own ``concurrency`` (taken on its first turn; one without it takes the ``--concurrency`` of the round robin
+``results/<name>/llr.csv``. A match stops getting turns when fastchess ends its SPRT (H0 or H1 accepted) or when it reaches
+``max_rounds`` (status ``cap``): ``roundrobin.py`` only runs entries whose ``state.json`` has ``status == "running"``,
+leaving finished entries in ``queue.json`` (until closed or cleaned via ``cola.py``) and never deleting ``results/`` automatically. A job without ``elo0``/``elo1`` runs no SPRT and plays its ``max_rounds``. A job may set its own ``concurrency`` (taken on its first turn; one without it takes the ``--concurrency`` of the round robin
 also when resumed, rewritten into its ``config.json``; only a match at a fixed
 node count should run more games than cores, because the clock does not decide its moves). The queue file is read again before every pass, so jobs can be added while it runs; a job removed from it
 loses its next turn, and while it cannot be read the last one read stands. To close a job without a verdict, set ``"status": "stopped"``
@@ -345,7 +346,7 @@ class Queue:
         return code
 
     def run(self) -> None:
-        """Turns until every job has left the queue or a stop is asked."""
+        """Turns until no queued job has status ``running`` or a stop is asked."""
         stop_file = self.root / "results" / "STOP"
         while not self.stopping and not stop_file.exists():
             pending = [job for job in self.jobs() if self.state(job["name"])["status"] == "running"]

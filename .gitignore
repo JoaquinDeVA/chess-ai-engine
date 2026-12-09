@@ -66,6 +66,8 @@ desktop.ini
 
 # Instrucciones de agente y diseño interno: local, no se versiona
 CLAUDE.md
+AGENTS.md
+.agents/
 
 # Contenido didáctico propio
 guia

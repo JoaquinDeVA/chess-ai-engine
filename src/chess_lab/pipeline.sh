@@ -48,7 +48,7 @@ run() {
 
 # Whether the artifact of a model at the effort of this run exists.
 trained() {
-  "$PYTHON" -c "import sys; from chess_lab.models.store.loader import artifact_path as a; sys.exit(0 if a('$1@e$EFFORT').exists() else 1)" 2>/dev/null
+  "$PYTHON" -c "import sys; from chess_lab.models.store.loader import artifact_path as a; sys.exit(0 if a(sys.argv[1] + '@e' + sys.argv[2]).exists() else 1)" "$1" "$EFFORT" 2>/dev/null
 }
 
 # Models of MODELS that (outside a dry run) have a trained artifact.
@@ -67,13 +67,18 @@ step_sidecars() {
 
 step_train() {
   local model failed=0
-  [ "$DRY_RUN" = 1 ] || mkdir -p "$STATE_DIR/logs"
+  if [ "$DRY_RUN" != 1 ]; then
+    mkdir -p "$STATE_DIR/logs"
+    # New models: what was evaluated and reported before no longer holds.
+    rm -f "$STATE_DIR/evaluate.done" "$STATE_DIR/report.done"
+  fi
   for model in $MODELS; do
     log "train $model"
     if [ "$DRY_RUN" = 1 ]; then
-      echo "+ $PYTHON -m chess_lab.training.train --model $model --effort $EFFORT --raw $RAW --sidecar $SIDECAR"
+      echo "+ $PYTHON -m chess_lab.training.train --model $model --effort $EFFORT --raw $RAW --sidecar $SIDECAR --checkpoint $STATE_DIR/ckpt_$model.npz"
     elif ! "$PYTHON" -m chess_lab.training.train --model "$model" --effort "$EFFORT" \
-        --raw "$RAW" --sidecar "$SIDECAR" > "$STATE_DIR/logs/train_$model.log" 2>&1; then
+        --raw "$RAW" --sidecar "$SIDECAR" --checkpoint "$STATE_DIR/ckpt_$model.npz" \
+        > "$STATE_DIR/logs/train_$model.log" 2>&1; then
       log "FAILED train $model (log: $STATE_DIR/logs/train_$model.log); the other models continue"
       failed=1
     fi
@@ -82,8 +87,19 @@ step_train() {
 }
 
 step_evaluate() {
-  local model failed=0
-  for model in $(present_models); do
+  local model failed=0 present missing=()
+  present=$(present_models)
+  if [ "$DRY_RUN" != 1 ]; then
+    for model in $MODELS; do
+      case " $present " in *" $model "*) ;; *) missing+=("$model") ;; esac
+    done
+    [ ${#missing[@]} -eq 0 ] || log "no trained artifact at effort $EFFORT for: ${missing[*]}"
+    if [ -z "$present" ]; then
+      log "FAILED evaluate: no trained model to evaluate (run the train step first)"
+      return 1
+    fi
+  fi
+  for model in $present; do
     log "evaluate $model"
     run "$PYTHON" -m chess_lab.measure.evaluate --model "$model@e$EFFORT" \
       --raw "$RAW" --sidecar "$SIDECAR" || { log "FAILED evaluate $model"; failed=1; }
@@ -109,6 +125,12 @@ step_sig() {
 
 log "repository $(pwd)"
 [ "$DRY_RUN" = 1 ] || mkdir -p "$STATE_DIR"
+for step in $STEPS; do
+  if ! declare -F "step_$step" > /dev/null; then
+    echo "unknown step: $step (valid: sidecars train evaluate report)" >&2
+    exit 2
+  fi
+done
 for step in $STEPS; do
   done_file="$STATE_DIR/$step.done"
   sig=$(step_sig "$step")

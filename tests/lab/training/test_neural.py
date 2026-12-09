@@ -157,3 +157,26 @@ def test_a_cut_between_writing_and_renaming_a_checkpoint_keeps_the_previous_one(
         neural._save_checkpoint(path, network, {"epoch": 2}, best)
     with np.load(path) as data:
         assert json.loads(str(data["loop"])) == {"epoch": 1}
+
+
+def test_a_damaged_checkpoint_is_a_clean_value_error(tmp_path):
+    path = tmp_path / "ckpt.npz"
+    path.write_bytes(b"not a checkpoint")
+    with pytest.raises(ValueError, match="not a readable checkpoint"):
+        checkpoint_config(path)
+    np.savez(path, other=np.zeros(1))  # a valid archive without the loop
+    with pytest.raises(ValueError, match="not a readable checkpoint"):
+        checkpoint_config(path)
+
+
+def test_a_thread_setting_that_could_not_be_applied_is_reported(monkeypatch, capsys):
+    pytest.importorskip("tensorflow")
+    import tensorflow as tf
+
+    def refuse(threads):
+        raise RuntimeError("already initialized")
+
+    monkeypatch.setattr(tf.config.threading, "set_intra_op_parallelism_threads", refuse)
+    monkeypatch.setattr(tf.config.threading, "get_intra_op_parallelism_threads", lambda: 7)
+    neural._training_keras(3)
+    assert "threads=3 could not be applied" in capsys.readouterr().out

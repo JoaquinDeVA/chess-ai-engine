@@ -171,7 +171,10 @@ def calibrate(
     :return: The measured :class:`Timing`.
     """
     rows = min(TIMED_POSITIONS, plan.positions)
-    model, summary = fit(model_class, rep, data, rows, replace(config, max_epochs=1))
+    # Never on the cache: a warm one would hide the featurization cost the estimate must include.
+    model, summary = fit(
+        model_class, rep, data, rows, replace(config, max_epochs=1), use_cache=False
+    )
 
     started = time.perf_counter()
     encode_frame(rep, data.validation, model_class.feature_set)
@@ -245,6 +248,7 @@ def search(
     plan: Plan,
     config: FitConfig,
     log: Callable[[str], None] = print,
+    use_cache: bool = True,
 ) -> Dict[str, float]:
     """Random search over ``l2`` and ``lr``, scored by the best validation loss.
 
@@ -257,7 +261,10 @@ def search(
     :param plan: Output of :func:`effort_config`.
     :param config: Configuration of the trials, but for ``l2`` and ``lr``.
     :param log: Receives one line per trial.
-    :return: The best ``{"l2": ..., "lr": ...}``; those of ``config`` if there are no trials.
+    :param use_cache: Keep the encoded batches in ``data/cache`` and reuse them.
+    :return: The best ``{"l2": ..., "lr": ...}``; those of ``config`` if there are no trials. A
+        trial that diverges (a ``ValueError`` from non-finite values) counts as ``loss=inf`` and
+        the search goes on; if every candidate diverges the ``config`` ones are returned.
     """
     best = {"l2": config.l2, "lr": config.lr}
     if plan.trials == 0:
@@ -270,12 +277,20 @@ def search(
     ]
     best_loss = math.inf
     for trial, candidate in enumerate(candidates, 1):
-        _, summary = fit(model_class, rep, data, rows, replace(config, **candidate))
-        loss = min(summary["val_losses"])
-        log(
-            f"trial {trial}/{len(candidates)}{' (defaults)' if trial == 1 else ''}: "
-            f"l2={candidate['l2']:.2e} lr={candidate['lr']:.2e} validation loss {loss:.5f}"
-        )
+        label = f"trial {trial}/{len(candidates)}{' (defaults)' if trial == 1 else ''}"
+        values = f"l2={candidate['l2']:.2e} lr={candidate['lr']:.2e}"
+        try:
+            _, summary = fit(
+                model_class, rep, data, rows, replace(config, **candidate), use_cache=use_cache
+            )
+            loss = min(summary["val_losses"])
+        except ValueError as error:
+            loss = math.inf
+            log(f"{label}: {values} diverged (loss=inf): {error}")
+            if trial == 1:
+                log("warning: the default l2 and lr diverged; the search goes on with the rest")
+            continue
+        log(f"{label}: {values} validation loss {loss:.5f}")
         if loss < best_loss:
             best, best_loss = candidate, loss
     return best

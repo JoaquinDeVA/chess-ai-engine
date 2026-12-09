@@ -5,12 +5,14 @@ into network inputs with their soft targets and runs the epochs with early stopp
 """
 
 import functools
+import itertools
 import math
 import multiprocessing
 import os
 import queue
 import threading
 import time
+import zipfile
 from collections import deque
 from collections.abc import Iterable, Iterator
 from concurrent.futures import Executor, ProcessPoolExecutor
@@ -36,7 +38,8 @@ class FitConfig:
     An epoch without validation improvement multiplies the learning rate by ``lr_decay``; the fit
     stops when the rate falls below ``min_lr``, after ``patience`` such epochs in a row, or at
     ``max_epochs``. ``workers`` (featurization processes) and ``threads`` (intra-op threads of
-    the training process) only set the speed: the weights are the same with any values.
+    the training process) only set the speed: the weights are equivalent with any values, up to
+    floating-point noise (the order of the parallel sums may change the last bits).
     """
 
     l2: float = 1e-6
@@ -82,6 +85,14 @@ _PROGRESS_SECONDS = 60.0
 _COMPLETE = "complete"
 
 
+def _read_frame(cache_dir: Optional[Path], index: int) -> Optional[EncodedFrame]:
+    """Frame ``index`` of the cache, or None if it is missing or unreadable."""
+    try:
+        return load_frame(cache_dir, index)
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+        return None
+
+
 def encoded_frames(
     rep: Representation,
     batches: Iterable[pd.DataFrame],
@@ -105,20 +116,36 @@ def encoded_frames(
     :return: Iterator of :data:`EncodedFrame`, in the order of ``batches``.
     """
     complete = None
+    start = 0
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
         complete = cache_dir / _COMPLETE
+        total = None
         if complete.exists():
-            for index in range(int(complete.read_text())):
-                yield load_frame(cache_dir, index)
-            return
+            try:
+                total = int(complete.read_text())
+            except (ValueError, OSError):
+                # Corrupt marker: drop it and encode again from the start.
+                complete.unlink(missing_ok=True)
+        if total is not None:
+            for index in range(total):
+                cached = _read_frame(cache_dir, index)
+                if cached is None:
+                    # A missing or damaged file: the cache is no longer complete. Drop the marker
+                    # and encode again from this frame on (the earlier ones were already read).
+                    complete.unlink(missing_ok=True)
+                    start = index
+                    break
+                yield cached
+            else:
+                return
     encode = functools.partial(encode_frame, rep, features=features)
     window = 2 * workers
     pending: deque = deque()  # (index, future)
     count = 0
-    for index, frame in enumerate(batches):
+    for index, frame in enumerate(itertools.islice(batches, start, None), start):
         count = index + 1
-        cached = load_frame(cache_dir, index)
+        cached = _read_frame(cache_dir, index)
         if cached is not None:
             pending.append((index, cached))
         elif executor is None:
@@ -336,7 +363,14 @@ def encode_frame(
         blocks (``buckets > 1``) a fourth array, the ``rival_bucket`` (uint8); without them it
         is always 0 and is not kept, so the frames of ``pst_threats`` are as they were.
     """
-    index, threats, rival_bucket = _core.encode_many(frame["fen"].tolist(), features)
+    fens = frame["fen"].tolist()
+    try:
+        index, threats, rival_bucket = _core.encode_many(fens, features)
+    except ValueError as error:
+        first = fens[0] if fens else None
+        raise ValueError(
+            f"encoding a batch of {len(fens)} rows (first FEN {first!r}) failed: {error}"
+        ) from error
     y = target(
         np.asarray(frame["cp"], dtype=np.float64),
         np.asarray(frame["mate"], dtype=np.float64),
@@ -344,6 +378,12 @@ def encode_frame(
         rep,
     )
     y = np.asarray(y, dtype=np.float32)
+    if not np.isfinite(y).all():
+        bad = int(np.flatnonzero(~np.isfinite(y))[0])
+        raise ValueError(
+            f"non-finite target in a batch of {len(y)} rows: row {bad} "
+            f"(fen {fens[bad]!r}, cp={frame['cp'].iloc[bad]}, mate={frame['mate'].iloc[bad]})"
+        )
     if _core.FEATURE_SETS[features]["buckets"] == 1:
         return index, threats, y
     return index, threats, y, rival_bucket

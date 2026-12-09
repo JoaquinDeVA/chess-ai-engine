@@ -11,6 +11,7 @@ to NumPy arrays, which are what the saved model stores.
 import json
 import math
 import time
+import zipfile
 from concurrent.futures import Executor
 from dataclasses import asdict
 from pathlib import Path
@@ -134,7 +135,12 @@ def _training_keras(threads: int) -> Any:
     try:
         tf.config.threading.set_intra_op_parallelism_threads(threads)
     except RuntimeError:  # the TensorFlow runtime is already running: keep its setting
-        pass
+        effective = tf.config.threading.get_intra_op_parallelism_threads()
+        if effective != threads:
+            print(
+                f"warning: threads={threads} could not be applied (TensorFlow is already "
+                f"running); using {effective}"
+            )
     return keras
 
 
@@ -297,11 +303,15 @@ def checkpoint_config(path: Optional[Path]) -> Optional[Dict[str, Any]]:
 
     :param path: Checkpoint file of :func:`fit_stream`, or None.
     :return: The configuration, or None if there is no checkpoint there.
+    :raises ValueError: If the file is not a readable checkpoint.
     """
     if path is None or not Path(path).exists():
         return None
-    with np.load(path) as data:
-        return json.loads(str(data["loop"]))["config"]
+    try:
+        with np.load(path) as data:
+            return json.loads(str(data["loop"]))["config"]
+    except (OSError, KeyError, ValueError, EOFError, zipfile.BadZipFile) as error:
+        raise ValueError(f"{path} is not a readable checkpoint ({error}): remove it") from error
 
 
 def _save_checkpoint(path: Path, network: Any, loop: Dict[str, Any], best: List[Layer]) -> None:

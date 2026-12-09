@@ -1,6 +1,7 @@
 //! One search running on its own thread: the signals the UCI thread sends it (`stop`, `ponderhit`,
 //! the budget) and the `bestmove` it prints when it ends.
 
+use std::io::Write;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -13,6 +14,12 @@ use _core::search::{self, Control, Memory, Options, Progress, TimeLimits, MATE, 
 
 use crate::limits::SearchLimits;
 use crate::position::UciPosition;
+
+/// Prints one line (or several) to `stdout` ignoring a closed pipe: a GUI that died must not turn
+/// into a panic of the search thread, which `println!` would be.
+fn emit(text: &str) {
+    let _ = writeln!(std::io::stdout().lock(), "{text}");
+}
 
 /// What the UCI thread and the search thread share.
 struct Signals {
@@ -126,21 +133,24 @@ impl RunningSearch {
 }
 
 fn search_job(mut memory: Memory, net: Arc<Net>, job: SearchJob) -> Memory {
-    let (ponder, signals) = (job.limits.ponder, job.signals.clone());
+    // `go infinite` (even with `depth`, `nodes` or `movetime`) holds its `bestmove` until `stop`.
+    let (ponder, infinite) = (job.limits.ponder, job.limits.infinite);
+    let signals = job.signals.clone();
     // A panic of the search must not leave the GUI without its `bestmove` or lose the table.
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| run_search(&mut memory, &net, job)))
         .unwrap_or_else(|_| Err("the search failed".to_string()));
-    // UCI: a search started with `go ponder` must not print `bestmove` before `ponderhit` or `stop`,
-    // even if it ended by itself (maximum depth, node limit, forced mate).
-    while ponder && !signals.stop.load(Relaxed) && !signals.ponder_hit.load(Relaxed) {
+    // UCI: a search started with `go ponder` or `go infinite` must not print `bestmove` before
+    // `ponderhit` (only a ponder) or `stop`, even if it ended by itself (maximum depth, node limit,
+    // forced mate). Only a ponder can get a `ponderhit`.
+    while (ponder || infinite) && !signals.stop.load(Relaxed) && !signals.ponder_hit.load(Relaxed) {
         std::thread::sleep(Duration::from_millis(1));
     }
     match outcome {
         Ok(result) => match result.ponder {
-            Some(ponder) => println!("bestmove {} ponder {ponder}", result.best),
-            None => println!("bestmove {}", result.best),
+            Some(ponder) => emit(&format!("bestmove {} ponder {ponder}", result.best)),
+            None => emit(&format!("bestmove {}", result.best)),
         },
-        Err(error) => println!("info string {error}\nbestmove 0000"),
+        Err(error) => emit(&format!("info string {error}\nbestmove 0000")),
     }
     memory
 }
@@ -179,7 +189,7 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
         ..Options::default()
     };
     let clock = || signals.origin.elapsed().as_secs_f64();
-    let report = |progress: &Progress| println!("{}", info_line(progress));
+    let report = |progress: &Progress| emit(&info_line(progress));
     let control = Control {
         stop: Some(&signals.stop),
         max_depth: job.limits.max_depth,
@@ -262,6 +272,16 @@ mod tests {
     }
 
     /// Only the first `ponderhit` sets the budget; a second one leaves it as it was.
+    /// `go infinite depth 1` ends its search by itself but holds the `bestmove` until `stop`.
+    #[test]
+    fn a_finished_infinite_search_with_a_limit_waits_for_the_stop() {
+        let search = start(&["infinite", "depth", "1"]);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!search.handle.is_finished(), "bestmove came out early");
+        search.stop();
+        search.finish();
+    }
+
     #[test]
     fn a_second_ponderhit_does_not_move_the_limits() {
         let search = start(&["ponder", "wtime", "5000", "btime", "5000"]);

@@ -25,9 +25,15 @@ impl EndgameTablebase {
             ));
         }
         let mut tables = Tablebase::new();
-        tables
+        let loaded = tables
             .add_directory(directory)
             .map_err(|e| format!("{}: {e}", directory.display()))?;
+        if loaded == 0 {
+            return Err(format!(
+                "no Syzygy tables in the directory: {}",
+                directory.display()
+            ));
+        }
         Ok(EndgameTablebase { tables })
     }
 

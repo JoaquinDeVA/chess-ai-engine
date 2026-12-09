@@ -100,3 +100,17 @@ fn the_node_limit_covers_all_the_iterations_of_a_move() {
     // The cut is seen when a node is entered: the nodes already open add a few.
     assert!(stats.nodes_visited < 3100, "{stats:?}");
 }
+
+#[test]
+fn a_zero_node_limit_still_gives_a_move_from_depth_1() {
+    // Depth 1 ignores the node limit: without it the first node would cut the search with no move.
+    let (best, stats) = run_with(START, 1e9, 1e12, 0.0, |control| {
+        control.max_depth = 6;
+        control.node_limit = Some(0);
+    });
+    assert!(best.is_some() && !stats.truncated, "{stats:?}");
+    assert_eq!(
+        (stats.completed_depth, stats.stop_reason),
+        (1, StopReason::Budget)
+    );
+}

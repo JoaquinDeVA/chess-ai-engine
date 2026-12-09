@@ -71,8 +71,9 @@ impl Search<'_> {
             probe.table_move,
             futility_value,
         );
-        // A cut search has partial values, so it must not be stored as if it were exact.
-        if !self.truncated && probe.fifty_move_safe {
+        // A cut search has partial values, so it must not be stored as if it were exact; nor
+        // does a restricted root, whose value is that of a subset of the moves.
+        if !self.truncated && probe.fifty_move_safe && !self.is_restricted_root(ply) {
             self.store_result(
                 key,
                 result,

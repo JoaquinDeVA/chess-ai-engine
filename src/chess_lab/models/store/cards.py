@@ -125,16 +125,18 @@ def current_commit() -> str:
             capture_output=True,
             text=True,
             check=True,
+            timeout=10,
         ).stdout.strip()
         dirty = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain", "--", ".", ":!src/chess_lab/models/store/cards"],
             cwd=ROOT,
             capture_output=True,
             text=True,
             check=True,
+            timeout=10,
         ).stdout.strip()
         return commit + ("+dirty" if dirty else "")
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.SubprocessError):
         return "unknown"
 
 

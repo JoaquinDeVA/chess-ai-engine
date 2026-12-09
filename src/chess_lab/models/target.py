@@ -6,6 +6,7 @@ Raw evaluations (``cp`` / ``mate``) are always from **White's point of view**; a
 the score of the player to move.
 """
 
+import math
 import zlib
 from dataclasses import asdict, dataclass
 
@@ -62,6 +63,8 @@ class Representation:
     mate_keep: float = DEFAULT_MATE_KEEP
 
     def __post_init__(self) -> None:
+        if not (math.isfinite(self.k) and self.k > 0):
+            raise ValueError(f"k must be finite and positive, got {self.k}")
         validate_mate_keep(self.mate_keep)
 
     @property
@@ -89,12 +92,15 @@ class Representation:
             ``"filter": "quiet"`` and ``"perspective": "side_to_move"`` entries, written by earlier
             versions (the model cards keep them), are ignored.
         :return: The equivalent representation.
-        :raises ValueError: If one of those entries has another value.
+        :raises ValueError: If one of those entries has another value, or a key is unknown.
         """
         fields = dict(d)
         for key, only in _OLD_FIELDS.items():
             if fields.pop(key, only) != only:
                 raise ValueError(f"only the {only} {key} exists")
+        unknown = set(fields) - {"k", "mate_keep"}
+        if unknown:
+            raise ValueError(f"unknown representation fields: {sorted(unknown)}")
         return cls(**fields)
 
 
@@ -130,16 +136,16 @@ def target(
     return np.where(np.asarray(white_to_move, dtype=bool), score, 1.0 - score)
 
 
-def is_quiet(board: chess.Board, best_move: str | None) -> bool:
+def is_quiet(board: chess.Board, best_move: "str | float | None") -> bool:
     """Whether a position is quiet.
 
     :param board: The position.
-    :param best_move: Best move in UCI notation, or None if unknown.
+    :param best_move: Best move in UCI notation; None, NaN, ``""`` and ``"(none)"`` mean unknown.
     :return: True if not in check and the best move is neither a capture nor a promotion.
     """
     if board.is_check():
         return False
-    if best_move is None:
+    if best_move is None or pd.isna(best_move) or best_move in ("", "(none)"):
         return True
     move = chess.Move.from_uci(best_move)
     return not (board.is_capture(move) or move.promotion is not None)

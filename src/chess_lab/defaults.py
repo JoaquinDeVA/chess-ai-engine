@@ -5,6 +5,7 @@ format. It sits outside the stages (models, datasets, training, measure), so all
 """
 
 import argparse
+import math
 from pathlib import Path
 
 from chess_engine.paths import ROOT
@@ -35,7 +36,10 @@ def add_data_arguments(parser: argparse.ArgumentParser) -> None:
 def format_duration(seconds: float) -> str:
     """Format a duration as ``H:MM:SS``.
 
-    :param seconds: Duration.
-    :return: The text.
+    :param seconds: Duration; negative values count as 0.
+    :return: The text, or ``"?:??:??"`` if ``seconds`` is not finite.
     """
+    if not math.isfinite(seconds):
+        return "?:??:??"
+    seconds = max(seconds, 0)
     return f"{int(seconds) // 3600}:{int(seconds) // 60 % 60:02d}:{int(seconds) % 60:02d}"

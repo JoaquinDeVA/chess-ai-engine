@@ -1,30 +1,34 @@
 //! The transposition table, shared without locks by every thread of a search.
 //!
-//! Each slot is three words: `check = key ^ value ^ data`, the value and a packed word with the
-//! best move, depth, bound, age and a validity bit. A reader accepts the slot only if the check
-//! matches, so a slot torn by two writers at once is simply ignored (the usual XOR trick). The key
-//! is a 64-bit Zobrist hash of the position (placement, side to move, castling rights and legal en
+//! Each slot is two words: `check = key ^ data` and `data`, which packs the value, best move,
+//! depth, bound, age and a validity bit. A reader accepts the slot only if the check matches, so a
+//! slot torn by two writers at once is simply ignored (the usual XOR trick). The key is a 64-bit
+//! Zobrist hash of the position (placement, side to move, castling rights and legal en
 //! passant square; not the move counters, see `board::Key`), so two different positions can collide
 //! with probability 2^-64 per pair.
 
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 
+use super::scores::INFINITE;
 use crate::board::{Key, MoveId};
 
 // The data word: the best move as `id + 1` (0 is "none") in the low 16 bits, the depth, the bound,
-// the age and the validity bit at the shifts below.
+// the age, the value (a signed 16 bits) and the validity bit at the shifts below.
 const _: () = assert!(MoveId::MAX.bits() < u16::MAX);
+// Every score of the search is within `±INFINITE`.
+const _: () = assert!(INFINITE <= i16::MAX as i32);
 const BEST_MASK: u64 = 0xFFFF;
 const DEPTH_SHIFT: u32 = 16;
 const BOUND_SHIFT: u32 = 24;
 const AGE_SHIFT: u32 = 32;
+const VALUE_SHIFT: u32 = 40;
 const BYTE: u64 = 0xFF;
 
-/// Bytes of one slot: three words and one of padding, so that a slot never straddles two cache lines.
-const SLOT_BYTES: usize = 32;
+const SLOT_BYTES: usize = size_of::<Slot>();
+const _: () = assert!(SLOT_BYTES == 16);
 const VALID: u64 = 1 << 63;
 /// Slots (32 MB) from which `clear` uses several threads; below, thread costs more than it saves.
-const PARALLEL_CLEAR_SLOTS: usize = 1 << 20;
+const PARALLEL_CLEAR_SLOTS: usize = 1 << 21;
 
 /// What an entry says about the value of the position.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,9 +72,9 @@ pub struct Entry {
     pub flag: Bound,
 }
 
-/// The three words of a slot and one of padding, aligned to half a cache line.
-#[repr(C, align(32))]
-struct Slot([AtomicU64; 4]);
+/// The check and data words of a slot, aligned so that it never straddles two cache lines.
+#[repr(C, align(16))]
+struct Slot([AtomicU64; 2]);
 
 /// Lock-free transposition table with one slot per index.
 pub struct Table {
@@ -87,14 +91,16 @@ impl Table {
     /// A table with `count` slots (at least 1024).
     pub fn with_slots(count: usize) -> Table {
         let count = count.max(1024);
-        // SAFETY: a slot of zeros is four atomic words holding 0, a valid (empty) slot. With
-        // `align(32)` the allocator cannot hand out zeroed pages through `calloc`, so `std`
-        // allocates and then writes the zeros: the table is touched here, not lazily.
+        // SAFETY: a slot of zeros is two atomic words holding 0, a valid (empty) slot.
         let slots = unsafe { Box::<[Slot]>::new_zeroed_slice(count).assume_init() };
-        Table {
+        let table = Table {
             slots,
             age: AtomicU8::new(0),
-        }
+        };
+        // The allocator may hand out zeroed pages that are not yet in memory: writing them here
+        // keeps the page faults out of the first search.
+        table.clear();
+        table
     }
 
     /// Mark the start of a new search: old entries become easier to replace.
@@ -145,29 +151,25 @@ impl Table {
     /// Whether nothing is stored.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.slots.iter().all(|s| s.0[2].load(Relaxed) & VALID == 0)
+        self.slots.iter().all(|s| s.0[1].load(Relaxed) & VALID == 0)
     }
 
     fn index(&self, key: Key) -> usize {
         ((key as u128 * self.slots.len() as u128) >> 64) as usize
     }
 
-    /// The three words of the slot at `index`: check, value and data.
-    fn load(&self, index: usize) -> (u64, u64, u64) {
+    /// The two words of the slot at `index`: check and data.
+    fn load(&self, index: usize) -> (u64, u64) {
         let slot = &self.slots[index].0;
-        (
-            slot[0].load(Relaxed),
-            slot[1].load(Relaxed),
-            slot[2].load(Relaxed),
-        )
+        (slot[0].load(Relaxed), slot[1].load(Relaxed))
     }
 
     fn read(&self, index: usize, key: Key) -> Option<(Entry, u8)> {
-        let (check, value, data) = self.load(index);
-        if data & VALID == 0 || check ^ value ^ data != key {
+        let (check, data) = self.load(index);
+        if data & VALID == 0 || check ^ data != key {
             return None;
         }
-        Some(decode(value, data))
+        Some(decode(data))
     }
 
     /// Ask the cache for the slot of `key` ahead of its probe, so the memory access overlaps other work.
@@ -211,35 +213,35 @@ impl Table {
             }
         }
         let flag = Bound::classify(value, original_window);
+        debug_assert!(i16::try_from(value).is_ok(), "{value}");
         let data = VALID
             | best.map_or(0, |id| u64::from(id.bits()) + 1)
             | ((depth.clamp(0, BYTE as i32) as u64) << DEPTH_SHIFT)
             | ((flag as u64) << BOUND_SHIFT)
-            | ((age as u64) << AGE_SHIFT);
-        let value = u64::from(value as u32);
+            | ((age as u64) << AGE_SHIFT)
+            | (u64::from(value as u16) << VALUE_SHIFT);
         let slot = &self.slots[index].0;
-        slot[1].store(value, Relaxed);
-        slot[2].store(data, Relaxed);
-        slot[0].store(key ^ value ^ data, Relaxed);
+        slot[1].store(data, Relaxed);
+        slot[0].store(key ^ data, Relaxed);
         evicted
     }
 
     /// The valid slot at `index` whatever its key: `(key, entry)` and its age.
     fn read_any(&self, index: usize) -> Option<((u64, Entry), u8)> {
-        let (check, value, data) = self.load(index);
+        let (check, data) = self.load(index);
         if data & VALID == 0 {
             return None;
         }
-        let (entry, age) = decode(value, data);
-        Some(((check ^ value ^ data, entry), age))
+        let (entry, age) = decode(data);
+        Some(((check ^ data, entry), age))
     }
 }
 
-/// The entry and the age that the value and data words of a valid slot hold.
-fn decode(value: u64, data: u64) -> (Entry, u8) {
+/// The entry and the age that the data word of a valid slot holds.
+fn decode(data: u64) -> (Entry, u8) {
     let best = (data & BEST_MASK) as u16;
     let entry = Entry {
-        value: value as u32 as i32,
+        value: i32::from((data >> VALUE_SHIFT) as u16 as i16),
         best: if best == 0 {
             None
         } else {
@@ -254,6 +256,7 @@ fn decode(value: u64, data: u64) -> (Entry, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::scores::{MATE, TB_WIN};
 
     fn key(n: u64) -> Key {
         n.wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -278,6 +281,20 @@ mod tests {
         let entry = table.probe(&key(2)).unwrap();
         assert_eq!((entry.best, entry.flag), (None, Bound::Lower));
         assert!(table.probe(&key(3)).is_none());
+    }
+
+    #[test]
+    fn the_extreme_values_do_not_spill_into_the_other_fields() {
+        let table = Table::with_slots(4096);
+        for value in [-INFINITE, -MATE, -TB_WIN, -1, 0, TB_WIN, MATE, INFINITE] {
+            let best = Some(MoveId::MAX);
+            table.store(key(1), value, best, 255, (-INFINITE - 1, INFINITE + 1));
+            let entry = table.probe(&key(1)).unwrap();
+            assert_eq!(
+                (entry.value, entry.best, entry.depth, entry.flag),
+                (value, best, 255, Bound::Exact)
+            );
+        }
     }
 
     #[test]

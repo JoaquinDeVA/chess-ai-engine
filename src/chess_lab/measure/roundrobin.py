@@ -37,6 +37,7 @@ import re
 import signal
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -52,7 +53,7 @@ MAX_FAILURES = 3
 # what a match measures: it cannot change under a started one (cola.py on the node keeps the same list)
 DEFINITION = ("uci", "uci_b", "a", "b", "each", "openings", "elo0", "elo1", "srand", "adjudicate")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
-_LLR = re.compile(r"LLR: (-?[\d.]+) .*\[(-?[\d.]+), (-?[\d.]+)\]")
+_LLR = re.compile(r"LLR: (-?[\d.]+|-?inf|nan) .*\[(-?[\d.]+), (-?[\d.]+)\]")
 _ELO = re.compile(r"(?<!n)Elo: (-?[\d.]+|inf|-inf|nan) \+/- ([\d.]+|inf|nan)")
 _GAMES = re.compile(r"Games: (\d+),")
 _VERDICT = re.compile(r"completed - (H[01]) was accepted")
@@ -112,6 +113,11 @@ def sprt_arguments(job: Dict[str, Any]) -> List[str]:
     return ["-sprt", *bounds, "alpha=0.05", "beta=0.05", "model=normalized"]
 
 
+def engine_path(path: str) -> str:
+    """Engine path for ``cmd=``: relative to the root unless it is absolute."""
+    return path if os.path.isabs(path) else f"./{path}"
+
+
 def command(
     job: Dict[str, Any], rounds: int, concurrency: int, config: Path, pgn: Path, resume: bool
 ) -> List[str]:
@@ -129,8 +135,13 @@ def command(
         return ["./fastchess", "-config", f"file={config}", f"outname={config}"]
     return [
         "./fastchess",
-        *["-engine", f"cmd=./{job['uci']}", "name=A", *job.get("a", [])],
-        *["-engine", f"cmd=./{job.get('uci_b', job['uci'])}", "name=B", *job.get("b", [])],
+        *["-engine", f"cmd={engine_path(job['uci'])}", "name=A", *job.get("a", [])],
+        *[
+            "-engine",
+            f"cmd={engine_path(job.get('uci_b', job['uci']))}",
+            "name=B",
+            *job.get("b", []),
+        ],
         *["-each", *job.get("each", DEFAULT_EACH)],
         *(ADJUDICATION if job.get("adjudicate") else []),
         *["-openings", f"file={job.get('openings', 'openings.epd')}", "format=epd", "order=random"],
@@ -149,14 +160,21 @@ def command(
 
 
 def write_atomic(path: Path, text: str) -> None:
-    """Write a file whole or not at all (this script is copied alone, so it keeps its own copy).
+    """Write a file whole or not at all.
+
+    This script runs alone on the worker (stdlib only, no ``PYTHONPATH``), so it cannot import
+    ``chess_lab.atomic`` and keeps its own copy, with a temporary name unique to the process.
 
     :param path: Final file.
     :param text: Its contents.
     """
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text)
-    os.replace(temporary, path)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        temporary.write_text(text)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def saved_config(job: Dict[str, Any], directory: Path) -> Optional[Dict[str, Any]]:
@@ -184,15 +202,24 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)  # noqa: UP017
 
 
-def settle(state: Dict[str, Any], failed: bool, found: Dict[str, Any], capped: bool) -> None:
+def settle(
+    state: Dict[str, Any],
+    failed: bool,
+    found: Dict[str, Any],
+    capped: bool,
+    stopping: bool = False,
+) -> None:
     """Update the failures and the status of a job after a turn.
 
     :param state: Its state, changed in place.
     :param failed: True when fastchess failed without playing a round.
     :param found: Output of :func:`parse_log`.
     :param capped: True when the match reached ``max_rounds``.
+    :param stopping: True when a clean stop was asked: fastchess was interrupted, not broken.
     """
-    if failed:
+    if failed and stopping:
+        pass  # neither a failure nor a recovery
+    elif failed:
         state["failures"] = state.get("failures", 0) + 1
         if state["failures"] >= MAX_FAILURES:
             state["status"] = "error"
@@ -271,6 +298,33 @@ class Queue:
         path.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(path, json.dumps(state, indent=1))
 
+    def mark_error(self, name: str, reason: str) -> None:
+        """Close a job as ``error`` (replacing a state file that cannot be read)."""
+        self.log(f"{name}: {reason}")
+        try:
+            self.save_state(name, {"status": "error", "reason": reason})
+        except OSError as error:
+            self.log(f"{name}: cannot save its state: {error!r}")
+
+    def is_running(self, job: Dict[str, Any]) -> bool:
+        """True when the job has status ``running``; a job whose state fails is closed as ``error``."""
+        name = job.get("name") if isinstance(job, dict) else None
+        if not isinstance(name, str):
+            self.log(f"job without a name: {job!r}")
+            return False
+        try:
+            return self.state(name)["status"] == "running"
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.mark_error(name, f"unreadable state.json: {error!r}")
+            return False
+
+    def guarded_turn(self, job: Dict[str, Any]) -> None:
+        """One turn that cannot take the other jobs down: its failure closes this job as ``error``."""
+        try:
+            self.turn(job)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.mark_error(job["name"], f"turn failed: {error!r}")
+
     def log(self, message: str) -> None:
         """Print a line with the UTC time."""
         line = f"{utcnow():%Y-%m-%d %H:%M:%S} {message}"
@@ -305,7 +359,11 @@ class Queue:
         except ValueError as error:
             played_now = played
             state.update(status="error", reason=f"unreadable config.json: {error}")
-        settle(state, code != 0 and played_now == played, found, played_now >= max_rounds)
+        failed = code != 0 and played_now == played
+        settle(state, failed, found, played_now >= max_rounds, self.stopping)
+        if failed:
+            # no new block was written: the figures in the log are those of an earlier turn
+            found = {**found, "llr": None, "elo": None, "err": None}
         state.update(rounds=played_now, llr=found["llr"], elo=found["elo"], err=found["err"])
         self.save_state(name, state)
         append_llr(directory / "llr.csv", 2 * played_now, found, state["status"])
@@ -341,6 +399,8 @@ class Queue:
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
             )
+            if self.stopping:  # the signal came before ``child`` was set: forward it now
+                self.child.send_signal(signal.SIGINT)
             code = self.child.wait()
         self.child = None
         return code
@@ -349,7 +409,7 @@ class Queue:
         """Turns until no queued job has status ``running`` or a stop is asked."""
         stop_file = self.root / "results" / "STOP"
         while not self.stopping and not stop_file.exists():
-            pending = [job for job in self.jobs() if self.state(job["name"])["status"] == "running"]
+            pending = [job for job in self.jobs() if self.is_running(job)]
             if not pending:
                 self.log("queue finished")
                 return
@@ -358,9 +418,9 @@ class Queue:
                     break
                 # removed or closed since the pass began: no turn
                 name = job["name"]
-                queued = {other["name"] for other in self.jobs()}
-                if name in queued and self.state(name)["status"] == "running":
-                    self.turn(job)
+                queued = {other.get("name") for other in self.jobs()}
+                if name in queued and self.is_running(job):
+                    self.guarded_turn(job)
         self.log("stopped")
 
     def interrupt(self, *_: Any) -> None:

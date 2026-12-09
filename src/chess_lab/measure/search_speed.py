@@ -7,13 +7,15 @@ Run it on an otherwise idle machine; the numbers of a busy one mean nothing.
 
 import argparse
 import statistics
+import sys
 import time
 from pathlib import Path
 
 import chess
 
+from chess_engine import uci
 from chess_engine.paths import ROOT
-from chess_engine.uci import UciEngine
+from chess_engine.uci import ENGINE, UciEngine
 from chess_lab.datasets.book import fen_key
 
 POSITIONS = ROOT / "data" / "openings" / "openings.epd"
@@ -27,6 +29,7 @@ def seconds_to_depth(threads: int, fens: list[str], depth: int, hash_mb: int) ->
     :param depth: Depth of every search.
     :param hash_mb: Value of the ``Hash`` option.
     :return: Mean wall-clock seconds per position.
+    :raises ValueError: If no position has a legal move to search.
     """
     times = []
     with UciEngine(threads, hash_mb=hash_mb) as engine:
@@ -34,9 +37,22 @@ def seconds_to_depth(threads: int, fens: list[str], depth: int, hash_mb: int) ->
             engine.new_game()
             board = chess.Board(fen)
             start = time.perf_counter()
-            engine.bestmove(board, f"depth {depth}")
-            times.append(time.perf_counter() - start)
+            move = engine.bestmove(board, f"depth {depth}")
+            elapsed = time.perf_counter() - start
+            if move is None:
+                print(f"skipped (no legal move): {fen}", file=sys.stderr)
+                continue
+            times.append(elapsed)
+    if not times:
+        raise ValueError("no position had a legal move to search")
     return statistics.fmean(times)
+
+
+def read_fens(path: Path, limit: int) -> list[str]:
+    """First ``limit`` positions of an EPD file, skipping blank lines and ``#`` comments."""
+    lines = [line.strip() for line in Path(path).read_text().splitlines()]
+    lines = [line for line in lines if line and not line.startswith("#")]
+    return [fen_key(line) + " 0 1" for line in lines[:limit]]
 
 
 def main() -> None:
@@ -46,9 +62,10 @@ def main() -> None:
     parser.add_argument("--positions", type=int, default=60)
     parser.add_argument("--depth", type=int, default=8)
     parser.add_argument("--hash", type=int, default=256, help="megabytes of the shared table")
+    parser.add_argument("--engine", type=Path, default=ENGINE, help="UCI binary to time")
     args = parser.parse_args()
-    lines = Path(POSITIONS).read_text().splitlines()[: args.positions]
-    fens = [fen_key(line) + " 0 1" for line in lines]
+    uci.ENGINE = args.engine  # UciEngine launches the module-level path
+    fens = read_fens(POSITIONS, args.positions)
     print("| threads | seconds to depth", args.depth, "|")
     print("|---|---|")
     for threads in (int(t) for t in args.threads.split(",")):

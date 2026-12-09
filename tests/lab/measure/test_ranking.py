@@ -58,3 +58,14 @@ def test_judge_ranking_penalises_a_reversed_truth():
     assert report["all"]["top1"] == 0.0
     assert report["all"]["tau"] < 0.0
     assert report["non_quiet"]["positions"] == 1
+
+
+def test_stockfish_scorer_ranks_an_unscored_move_last(monkeypatch):
+    from chess_lab.measure import ranking
+
+    monkeypatch.setattr(
+        ranking, "label_position", lambda engine, fen, depth: [("e2e4", 50.0, float("nan"))]
+    )
+    scorer = ranking.stockfish_scorer(None, 1)
+    scores = scorer(chess.Board().fen(), [chess.Move.from_uci("d2d4"), chess.Move.from_uci("e2e4")])
+    assert scores[0] == 0.0 and scores[1] > 0.5

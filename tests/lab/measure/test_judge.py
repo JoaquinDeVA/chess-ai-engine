@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from chess_lab.measure.judge import judge, one_ply_choice, static_metrics
+from chess_lab.measure.judge import judge, one_ply_choice, predictions, static_metrics
 from tests.conftest import MATE_IN_ONE, MaterialStubModel, material_cp, random_positions
 
 
@@ -54,3 +54,34 @@ def test_judge_reports_slices():
     assert report["all"]["n"] == len(boards)
     assert report["quiet"]["n"] + report["non_quiet"]["n"] == report["all"]["n"]
     assert "spearman" in report["quiet"] and "best_move_agreement" in report["non_quiet"]
+
+
+class _RejectingEvaluator:
+    """Evaluator whose core rejects every position."""
+
+    def evaluate(self, fen, white):
+        raise ValueError("bad position")
+
+
+def test_a_core_error_names_the_row_and_the_fen():
+    fen = chess.Board().fen()
+    table = pd.DataFrame({"fen": [fen], "cp": [0.0], "mate": [np.nan]})
+    with pytest.raises(ValueError, match=r"row 0: cannot evaluate .*bad position"):
+        predictions(_RejectingEvaluator(), table)
+
+
+def test_pd_na_best_move_is_skipped_and_an_empty_sample_does_not_fail():
+    board = chess.Board()
+    test = pd.DataFrame(
+        {
+            "fen": [board.fen()],
+            "cp": [0.0],
+            "mate": [np.nan],
+            "best_move": pd.array([pd.NA], dtype="string"),
+            "quiet": [True],
+        }
+    )
+    report = judge(MaterialStubModel(), test, agreement_n=5)
+    assert report["all"]["agreement_n"] == 0 and np.isnan(report["all"]["best_move_agreement"])
+    empty = judge(MaterialStubModel(), test.iloc[:0], agreement_n=5)
+    assert empty["all"]["n"] == 0

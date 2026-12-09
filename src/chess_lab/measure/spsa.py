@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional
 
@@ -49,14 +50,37 @@ class Param(NamedTuple):
     r_end: float
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """Write a file whole or not at all.
+
+    This script runs alone on the worker (stdlib only, no ``PYTHONPATH``), so it cannot import
+    ``chess_lab.atomic`` and keeps its own copy, with a temporary name unique to the process.
+    """
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        temporary.write_text(text)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def parse_params(text: str) -> List[Param]:
-    """Parameters in the output of ``uci spsa`` (``name, int, value, min, max, c_end, r_end``)."""
+    """Parameters in the output of ``uci spsa`` (``name, int, value, min, max, c_end, r_end``).
+
+    :raises ValueError: With the offending line if one cannot be parsed.
+    """
     params = []
     for line in text.splitlines():
         if not line.strip():
             continue
-        name, _, start, low, high, c_end, r_end = (field.strip() for field in line.split(","))
-        params.append(Param(name, float(start), int(low), int(high), float(c_end), float(r_end)))
+        try:
+            name, _, start, low, high, c_end, r_end = (field.strip() for field in line.split(","))
+            params.append(
+                Param(name, float(start), int(low), int(high), float(c_end), float(r_end))
+            )
+        except ValueError as error:
+            raise ValueError(f"cannot parse the `uci spsa` line {line!r}: {error}") from error
     return params
 
 
@@ -185,16 +209,13 @@ class Tuner:
 
     def save(self) -> None:
         """Write ``state.json`` whole or not at all."""
-        path = self.directory / "state.json"
-        temporary = path.with_name(path.name + ".tmp")
         state = {
             "definition": self.definition,
             "done": self.done,
             "launched": self.launched,
             "values": self.values,
         }
-        temporary.write_text(json.dumps(state, indent=1))
-        os.replace(temporary, path)
+        write_atomic(self.directory / "state.json", json.dumps(state, indent=1))
 
     def report(self, rate: float) -> str:
         """Progress line; also appended to ``history.csv``.
@@ -235,7 +256,9 @@ class Tuner:
             for thread in threads:
                 thread.join(max(0.0, deadline - time.monotonic()))
             elapsed = max(time.monotonic() - started, 1e-9)
-            print(self.report((self.done - first) / elapsed), flush=True)
+            with self.lock:
+                done = self.done
+            print(self.report((done - first) / elapsed), flush=True)
 
 
 class Fastchess:
@@ -248,6 +271,7 @@ class Fastchess:
         self.directory, self.nodes = directory, nodes
         self.children: Dict[int, subprocess.Popen] = {}
         self.stopped = False
+        self.lock = threading.Lock()
 
     def command(self, plus: Dict[str, int], minus: Dict[str, int], seed: int) -> List[str]:
         """Command line of the pair."""
@@ -272,21 +296,24 @@ class Fastchess:
         """Play the pair; see :data:`Play`."""
         folder = self.directory / f"worker{worker}"
         folder.mkdir(exist_ok=True)
-        if self.stopped:
-            return None
-        child = subprocess.Popen(
-            self.command(plus, minus, seed),
-            cwd=folder,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
-            start_new_session=True,
-        )
-        self.children[worker] = child
+        # the check and the registration are one step: ``stop`` cannot slip between them
+        with self.lock:
+            if self.stopped:
+                return None
+            child = subprocess.Popen(
+                self.command(plus, minus, seed),
+                cwd=folder,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+                start_new_session=True,
+            )
+            self.children[worker] = child
         output, _ = child.communicate()
-        del self.children[worker]
+        with self.lock:
+            del self.children[worker]
         score = pair_score(output)
         if score is None and not self.stopped:
             (folder / "failed.log").write_text(output)
@@ -295,8 +322,10 @@ class Fastchess:
 
     def stop(self) -> None:
         """SIGINT to the games running (never SIGKILL)."""
-        self.stopped = True
-        for child in list(self.children.values()):
+        with self.lock:
+            self.stopped = True
+            children = list(self.children.values())
+        for child in children:
             child.send_signal(signal.SIGINT)
 
 
@@ -317,9 +346,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--openings", type=Path, default=Path("openings.epd"))
     parser.add_argument("--report-seconds", type=float, default=60.0)
     args = parser.parse_args(argv)
+    if args.pairs <= 0:
+        parser.error("--pairs must be greater than 0")
     engine = args.engine.resolve()
-    listed = subprocess.run([str(engine), "spsa"], capture_output=True, text=True, check=True)
-    params = parse_params(listed.stdout)
+    hint = "is it a `cargo build --profile tune --features tune` binary?"
+    try:
+        listed = subprocess.run([str(engine), "spsa"], capture_output=True, text=True, check=True)
+    except OSError as error:
+        parser.error(f"cannot run {engine}: {error}")
+    except subprocess.CalledProcessError as error:
+        parser.error(f"`{engine} spsa` failed ({error.returncode}); {hint}\n{error.stderr}")
+    try:
+        params = parse_params(listed.stdout)
+    except ValueError as error:
+        parser.error(f"{error}; {hint}")
+    if not params:
+        parser.error(f"`{engine} spsa` listed no parameters; {hint}")
     if args.only:
         wanted = args.only.split(",")
         unknown = sorted(set(wanted) - {p.name for p in params})

@@ -95,3 +95,25 @@ def test_the_sample_section_records_the_hash_of_the_sample(stub_model, monkeypat
     recorded = result["accuracy"]["sample"]
     assert recorded["hash"] == evaluate_cli.sample_hash(sample["fen"])
     assert recorded["rows"] == 6
+
+
+def test_an_empty_sample_gives_no_cost_instead_of_failing(stub_model, monkeypatch):
+    sample = pd.DataFrame({"fen": []})
+    monkeypatch.setattr(evaluate_cli, "load_test_sample", lambda *a: sample)
+    monkeypatch.setattr(evaluate_cli, "judge", lambda *a: {})
+    result = evaluate_cli.sample_benchmark(stub_model, None, None, 3)
+    assert result["cost"]["us_per_eval"] is None and result["cost"]["samples"] == 0
+
+
+def test_a_core_error_in_the_cost_names_the_position():
+    class Rejecting:
+        def evaluate(self, fen, white):
+            raise ValueError("bad")
+
+    with pytest.raises(ValueError, match=r"warm-up 0: cannot evaluate 'zz'"):
+        evaluate_cli._median_us(Rejecting(), ["zz"], 1)
+
+
+def test_games_benchmark_without_shards_says_so(stub_model, tmp_path):
+    with pytest.raises(ValueError, match="no game-position shards"):
+        games_benchmark(stub_model, tmp_path)

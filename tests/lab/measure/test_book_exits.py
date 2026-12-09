@@ -48,3 +48,37 @@ def test_summary_counts_reasons_and_median():
     assert result["games"] == 2
     assert result["reasons"] == {"opponent": 1, "line": 1}
     assert result["median"] == 3
+
+
+def test_read_games_keeps_an_empty_position_and_identical_consecutive_games():
+    # a bare ``position startpos`` followed by ``moves e2e4`` is the same game, not an empty one
+    log = [
+        "x << position startpos",
+        "x << position startpos",
+        "x << position startpos moves e2e4",
+        "x << position startpos moves e2e4",
+        "x << position startpos",
+    ]
+    assert book_exits.read_games(log) == [[], ["e2e4"], ["e2e4"], []]
+
+
+def test_summary_discards_games_with_an_illegal_move():
+    book = book_of(["e2e4", "e7e5"])
+    result = book_exits.summary(book, [["e2e4", "e2e4"], ["zzzz"], ["e2e4", "c7c5"]])
+    assert (result["games"], result["discarded"]) == (1, 2)
+
+
+def test_rotated_logs_are_read_by_modification_time(tmp_path, monkeypatch):
+    import os
+
+    book_path = tmp_path / "book.json"
+    book_path.write_text("{}", encoding="utf-8")
+    old, new = tmp_path / "bot.log.1", tmp_path / "bot.log"
+    old.write_text("<< position startpos moves e2e4\n", encoding="utf-8")
+    new.write_text("<< position startpos moves e2e4 e7e5\n", encoding="utf-8")
+    os.utime(old, (1, 1))
+    seen = []
+    monkeypatch.setattr(book_exits, "read_games", lambda lines: seen.extend(lines) or [])
+    # Alfabéticamente ``bot.log`` iría primero; por mtime va antes el rotado.
+    book_exits.main(["--book", str(book_path), "--log", str(new), str(old)])
+    assert [line.split("moves ")[1] for line in seen] == ["e2e4", "e2e4 e7e5"]

@@ -69,6 +69,9 @@ def judge_scorer(scorer, table: pd.DataFrame) -> dict:
         moves = [chess.Move.from_uci(m) for m in group["move"]]
         truth = group["truth"].to_numpy()
         pred = scorer(fen, moves)
+        # ``top1``/``top3`` count a hit when the model's move is *tied* for the best Stockfish
+        # score, whereas ``tau`` compares the whole order. Kept as is so that the cards already
+        # written stay comparable.
         best = truth == truth.max()
         order = np.argsort(-pred, kind="stable")
         taus.append(kendall_tau(pred, truth))
@@ -90,6 +93,26 @@ def judge_scorer(scorer, table: pd.DataFrame) -> dict:
     return by_quiet(report, quiet)
 
 
+def stockfish_scorer(engine, depth: int):
+    """Move scorer of Stockfish at a fixed depth, for :func:`judge_scorer`.
+
+    :param engine: Open UCI engine.
+    :param depth: Search depth.
+    :return: Function ``(fen, moves) -> scores``; a move Stockfish did not score ranks last.
+    """
+
+    def scorer(fen: str, moves: list[chess.Move]) -> np.ndarray:
+        rows = {m: (cp, mate) for m, cp, mate in label_position(engine, fen, depth)}
+        # A move Stockfish did not score (``rows.get`` is None) ranks last, with score 0.
+        found = [rows.get(m.uci()) for m in moves]
+        cp = np.array([0.0 if row is None else row[0] for row in found])
+        mate = np.array([np.nan if row is None else row[1] for row in found])
+        missing = np.array([row is None for row in found])
+        return np.where(missing, 0.0, white_score(cp, mate, Representation()))
+
+    return scorer
+
+
 def main() -> int:
     """Judge Stockfish at a low depth as a reference on the move-ranking test set."""
     parser = argparse.ArgumentParser(description=main.__doc__)
@@ -101,13 +124,7 @@ def main() -> int:
     args = parser.parse_args()
     table = pd.read_parquet(args.ranking)
     with open_engine(args.engine) as engine:
-
-        def scorer(fen: str, moves: list[chess.Move]) -> np.ndarray:
-            rows = {m: (cp, mate) for m, cp, mate in label_position(engine, fen, args.depth)}
-            cp = np.array([rows[m.uci()][0] for m in moves])
-            mate = np.array([rows[m.uci()][1] for m in moves])
-            return white_score(cp, mate, Representation())
-
+        scorer = stockfish_scorer(engine, args.depth)
         report = judge_scorer(scorer, table)
     for name, part in report.items():
         print(

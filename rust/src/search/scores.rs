@@ -9,6 +9,11 @@ pub const MATE: i32 = 31_000;
 /// evaluation is within `EVAL_LIMIT`, far below.
 pub const MATE_BOUND: i32 = MATE - 1_000;
 
+/// Value of a position the endgame tables win for the side to move: far above every evaluation
+/// (`EVAL_LIMIT`) and below every mate, so a tablebase win is worth more than any position the
+/// search judges and less than a mate it found.
+pub const TB_WIN: i32 = 20_000;
+
 /// A value as the table keeps it: the distance to a mate counts from the node, not from the root.
 /// The map is increasing, so the bounds of the window can go through it as well.
 pub(super) fn for_table(value: i32, ply: i32) -> i32 {

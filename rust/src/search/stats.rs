@@ -36,6 +36,8 @@ pub struct Progress {
     pub value: i32,
     /// Nodes of the main thread so far, all iterations together.
     pub nodes: u64,
+    /// Nodes of the main thread that the endgame tables answered.
+    pub tablebase_hits: u64,
     /// Seconds on the clock of the search.
     pub seconds: f64,
     /// Permille of the table in use.

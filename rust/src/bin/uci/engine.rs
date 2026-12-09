@@ -55,7 +55,7 @@ struct EngineSettings {
     embedded: Arc<Net>,
     book: Option<OpeningBook>,
     in_book: bool,
-    tablebase: Option<EndgameTablebase>,
+    tablebase: Option<Arc<EndgameTablebase>>,
 }
 
 pub fn load_embedded_model() -> Result<Net, String> {
@@ -206,7 +206,7 @@ impl UciEngine {
             "tablebase" => {
                 self.settings.tablebase = match value {
                     "" => None,
-                    path => Some(EndgameTablebase::open(Path::new(path))?),
+                    path => Some(Arc::new(EndgameTablebase::open(Path::new(path))?)),
                 };
             }
             #[cfg(feature = "tune")]
@@ -299,7 +299,8 @@ impl UciEngine {
                 None => asked,
             }),
         };
-        let memory = self.memory.take().expect("memory is back after abandon");
+        let mut memory = self.memory.take().expect("memory is back after abandon");
+        memory.set_tablebase(self.settings.tablebase.clone());
         self.running = Some(RunningSearch::start(
             memory,
             self.settings.net.clone(),

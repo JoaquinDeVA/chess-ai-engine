@@ -155,17 +155,18 @@ fn uci_score(value: i32) -> String {
     }
 }
 
-/// The `info` line of a completed iteration: depth, score, nodes, speed, table use, time and the line.
+/// The `info` line of a completed iteration: depth, score, nodes, speed, table use, tablebase hits, time and the line.
 fn info_line(progress: &Progress) -> String {
     let milliseconds = (progress.seconds * 1000.0) as u64;
     let nps = (progress.nodes as f64 / progress.seconds.max(0.001)) as u64;
     let line: Vec<String> = progress.pv.iter().map(uci_string).collect();
     format!(
-        "info depth {}{} nodes {} nps {nps} hashfull {} time {milliseconds} pv {}",
+        "info depth {}{} nodes {} nps {nps} hashfull {} tbhits {} time {milliseconds} pv {}",
         progress.depth,
         uci_score(progress.value),
         progress.nodes,
         progress.hashfull,
+        progress.tablebase_hits,
         line.join(" ")
     )
 }

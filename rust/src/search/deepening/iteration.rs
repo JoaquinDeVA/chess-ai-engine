@@ -26,6 +26,7 @@ pub(super) fn deepen(
     let clock = control.clock;
     let mut best_move: Option<Move> = None;
     let mut total_nodes = 0u64;
+    let mut total_tablebase_hits = 0u64;
     let mut completed_depth = 0usize;
     let mut iterations: Vec<IterationInfo> = Vec::new();
     let mut stop_reason = StopReason::MaxDepth;
@@ -56,6 +57,7 @@ pub(super) fn deepen(
             truncated: result.truncated,
         });
         total_nodes += result.nodes;
+        total_tablebase_hits += result.tablebase_hits;
 
         // A cut iteration is discarded: its value comes from a search that stopped half way.
         if result.truncated {
@@ -77,6 +79,7 @@ pub(super) fn deepen(
                 depth,
                 value: result.value,
                 nodes: total_nodes,
+                tablebase_hits: total_tablebase_hits,
                 seconds: clock(),
                 hashfull: memory.table.hashfull(),
                 pv: result.pv,

@@ -1,7 +1,7 @@
 //! Tests of the search, by theme.
 
 mod budget;
-mod helpers;
+pub(in crate::search) mod helpers;
 mod repetition;
 mod root_moves;
 mod tablebase;

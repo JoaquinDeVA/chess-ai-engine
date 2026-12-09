@@ -9,7 +9,7 @@ use crate::search::*;
 
 /// A network that sees only material: the side to move's expected score is
 /// `sigmoid((own - opponent) / 20)`, with pawn 1, knight and bishop 3, rook 5 and queen 9.
-pub(super) fn material() -> Net {
+pub(in crate::search) fn material() -> Net {
     let value = |role: usize| [1.0, 3.0, 3.0, 5.0, 9.0, 0.0][role];
     // First layer INPUTS -> 8 (the width is a multiple of 8): unit 0 adds the material of the side
     // to move, unit 1 the opponent's (the two halves of the piece inputs, 64 squares per piece type),
@@ -44,16 +44,16 @@ impl FakeClock {
     }
 }
 
-pub(super) fn no_time() -> f64 {
+pub(in crate::search) fn no_time() -> f64 {
     0.0
 }
 
 /// A hard limit and no soft one.
-pub(super) fn limits(hard: f64) -> TimeLimits {
+pub(in crate::search) fn limits(hard: f64) -> TimeLimits {
     TimeLimits::new(f64::INFINITY, hard)
 }
 
-pub(super) fn state(fen: &str) -> GameState {
+pub(in crate::search) fn state(fen: &str) -> GameState {
     GameState::new(position_from_fen(fen).unwrap())
 }
 

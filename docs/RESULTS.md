@@ -173,6 +173,13 @@ From 2026-12-09, four more SPRTs [0, 5] ran on the compute node, 10 s + 0.2 s, `
 | `sprt_tablas_arbol_vs_spsa` | tablebases inside the search tree (`66c4cfb`) against the SPSA base | 5,200 (2,600 rounds) | +5.08 ± 6.89 | +0.96 | no verdict (stopped 2026-12-09); kept |
 | `sprt_cont_gravedad_vs_spsa` | continuation-history gravity change against the SPSA base | 5,600 (2,800 rounds) | −2.23 ± 6.28 | −1.33 | no verdict (stopped 2026-12-09); discarded |
 
+Two more SPRTs, both [−5, 0] against `6f55e63` at the same time control, `Hash` and thread count, were also stopped by hand on 2026-12-09 without a verdict. Figures are the last `state.json` and `llr.csv` of each job in `data/results/roundrobin/`.
+
+| job | A against B | games | Elo (95 %) | LLR | state |
+|---|---|---|---|---|---|
+| `sprt_carril_c_ordenacion_vs_base` | quiet-only killers and quiet promotions ordered with the noisy moves (`3b58758`) against `6f55e63` | 2,390 (1,195 rounds) | +13.7 ± 9.8 | +2.16 | no verdict (stopped 2026-12-09); kept |
+| `sprt_carril_c_tt_exact_vs_base` | transposition-table bounds classified against the window narrowed by the table, against `6f55e63` | 2,200 (1,100 rounds) | −12.6 ± 10.3 | −1.39 | no verdict (stopped 2026-12-09); discarded |
+
 `legal_after_prune` (2026-11-22 on) keeps its `llr.csv` in `data/results/roundrobin/legal_after_prune/`.
 
 The binaries of `cont_history`, `history_gravity` and `futility_margin_90` were built on top of countermove ordering and

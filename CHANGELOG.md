@@ -21,6 +21,7 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-09 | `3b58758` | perf | Killer moves are quiet moves only, and quiet promotions are ordered with the noisy moves | `uci bench 1` nodes<br>Elo SPRT [−5, 0] against `6f55e63`, stopped at 1,195 rounds / 2,390 games | 53,349 → 58,087<br>+13.7 ± 9.8 (LLR +2.16, no verdict) | +8.9 %<br>— |
 | 2026-12-09 | — | fix | Laboratory writes are atomic with unique temporary names (`atomic.py`, raw shards, dataset builders, `roundrobin.py`, `spsa.py`): two writers or an interrupted run no longer leave a half-written or clobbered file | not measured | — | — |
 | 2026-12-09 | — | fix | Model, card and loader hardening: `save()` in `definitions.py` rejects `NaN` weights and validates before it overwrites a model, `target.py` and `defaults.py` checks, the card directory no longer counts as a dirty tree in `cards.py`, and `loader.py` rejects path traversal in model names | not measured | — | — |
 | 2026-12-09 | — | fix | Dataset and sidecar fixes: `sidecar.iter_batches` keeps the native pandas 3.0 dtypes, `knodes` is clamped to int32, `build_raw_shards` records `min_depth` in the shard metadata and detects a truncated stream, `fen_key` is normalised in `split_index`, `check_opening_book --prune`, `build_openings` and `build_book_suite`, Stockfish labelling isolates each `game=fen`, and one `mate_score` helper is shared | not measured | — | — |

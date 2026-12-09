@@ -21,6 +21,8 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-10 | `65d72cf` | perf | The moves of a node are passed by reference; the search tree is identical | `uci bench 1` nodes<br>`uci ttd 12 rust/bench/middlegame.epd 30` nodes per second, measured together with `817f830` | 58,087 → 58,087<br>within layout noise | 0 %<br>−0.69 % |
+| 2026-12-10 | `817f830` | fix | Positions with more material than a game allows no longer panic the engine, neither in the null move nor in move ordering (up to 270 legal moves) | `uci bench 1` nodes<br>`uci ttd 12 rust/bench/middlegame.epd 30` nodes per second, measured together with `65d72cf` | 58,087 → 58,087<br>within layout noise | 0 %<br>−0.69 % |
 | 2026-12-09 | `3b58758` | perf | Killer moves are quiet moves only, and quiet promotions are ordered with the noisy moves | `uci bench 1` nodes<br>Elo SPRT [−5, 0] against `6f55e63`, stopped at 1,195 rounds / 2,390 games | 53,349 → 58,087<br>+13.7 ± 9.8 (LLR +2.16, no verdict) | +8.9 %<br>— |
 | 2026-12-09 | — | fix | Laboratory writes are atomic with unique temporary names (`atomic.py`, raw shards, dataset builders, `roundrobin.py`, `spsa.py`): two writers or an interrupted run no longer leave a half-written or clobbered file | not measured | — | — |
 | 2026-12-09 | — | fix | Model, card and loader hardening: `save()` in `definitions.py` rejects `NaN` weights and validates before it overwrites a model, `target.py` and `defaults.py` checks, the card directory no longer counts as a dirty tree in `cards.py`, and `loader.py` rejects path traversal in model names | not measured | — | — |

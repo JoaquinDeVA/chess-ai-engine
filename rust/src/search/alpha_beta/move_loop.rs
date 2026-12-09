@@ -6,6 +6,7 @@ use super::child_search::Reducible;
 use super::move_list::NodeMoves;
 use super::{NodeContext, NodeResult, Search, Window};
 use crate::board::{gives_check, is_noisy, move_id};
+use crate::eval::EVAL_LIMIT;
 use crate::search::ordering::piece_to;
 use crate::search::params;
 use crate::search::scores::INFINITE;
@@ -54,7 +55,9 @@ impl Search<'_> {
             } else {
                 Reducible::No
             };
-            if index > 0 && ordinary {
+            // Never while every move searched so far is mated (or lost in the tables): skipping
+            // the rest would return that loss as the value of the node.
+            if index > 0 && ordinary && best_value >= -EVAL_LIMIT {
                 if let Some(value) = futility_value {
                     if self.is_futile(&m, value, depth_remaining, window.alpha) {
                         // Alpha only rises, so the quiet moves left are futile too unless they
@@ -127,5 +130,68 @@ impl Search<'_> {
                     .reward(mover, previous, m, depth_remaining);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::principal_variation::PrincipalVariation;
+    use super::super::{Budget, EvaluatedPosition};
+    use super::*;
+    use crate::board::{legal_moves, uci_string, GameState};
+    use crate::search::scores::MATE_BOUND;
+    use crate::search::tests::helpers::{limits, material, no_time, state};
+    use crate::search::{Control, Memory, Options};
+
+    #[test]
+    fn futility_does_not_skip_quiet_moves_while_every_searched_move_is_mated() {
+        // Rxa2 allows Re1 mate; the quiet moves that avoid it must still be searched.
+        let mut state = state("4r1k1/8/8/8/8/8/p4PPP/R5K1 w - - 0 1");
+        let net = material();
+        let mut memory = Memory::default();
+        let options = Options {
+            quiescence_plies: 0,
+            ..Options::default()
+        };
+        let time = limits(f64::INFINITY);
+        let control = Control::new(&time, &no_time);
+        // The table suggests the mating reply, so it is the first one tried after Rxa2.
+        let find = |state: &GameState, name: &str| {
+            let moves = legal_moves(state.pos());
+            *moves.iter().find(|m| uci_string(m) == name).unwrap()
+        };
+        state.apply(find(&state, "a1a2"));
+        let mate = move_id(&find(&state, "e8e1"));
+        memory
+            .table
+            .store(state.key(), 0, Some(mate), 0, (-INFINITE, INFINITE));
+        state.undo();
+
+        let mut search = Search {
+            position: EvaluatedPosition::new(&mut state, &net),
+            memory: &mut memory,
+            options: &options,
+            budget: Budget {
+                control: &control,
+                nodes: 0,
+                truncated: false,
+                next_clock_check: 0,
+            },
+            root_rotation: 0,
+            tablebase_hits: 0,
+            root_nodes: Vec::new(),
+            pv: PrincipalVariation::new(),
+        };
+        // A window far above any material value: every quiet move looks futile.
+        let window = Window {
+            alpha: 500,
+            beta: 600,
+        };
+        let context = NodeContext {
+            allow_null: false,
+            ..NodeContext::new(&search.position, 1, false)
+        };
+        let (value, _) = search.node(window, 2, context);
+        assert!(value > -MATE_BOUND, "false mate: {value}");
     }
 }

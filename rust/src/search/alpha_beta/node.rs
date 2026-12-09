@@ -60,12 +60,12 @@ impl Search<'_> {
                 return (self.terminal_value(Outcome::Drawn, ply), None);
             }
         }
-        let node_moves = self.node_moves(&context, &moves, probe.table_move);
+        let mut node_moves = self.node_moves(&context, &moves, probe.table_move);
         let depth_remaining = internal_iterative_reduction(depth_remaining, ply, probe.table_move);
         let futility_value = self.futility_value(&mut context, depth_remaining, window);
         let result = self.search_moves(
             &context,
-            node_moves,
+            &mut node_moves,
             window,
             depth_remaining,
             probe.table_move,

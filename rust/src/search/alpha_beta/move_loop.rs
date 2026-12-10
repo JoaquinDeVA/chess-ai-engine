@@ -5,7 +5,7 @@ use shakmaty::{Move, MoveList};
 use super::child_search::Reducible;
 use super::move_list::NodeMoves;
 use super::{NodeContext, NodeResult, Search, Window};
-use crate::board::{is_noisy, move_id, MoveId};
+use crate::board::{gives_check, is_noisy, move_id, MoveId};
 use crate::search::ordering::piece_to;
 use crate::search::params;
 use crate::search::scores::INFINITE;
@@ -49,6 +49,12 @@ impl Search<'_> {
             if index > 0 && ordinary {
                 if let Some(value) = futility_value {
                     if self.is_futile(&m, value, depth_remaining, window.alpha) {
+                        // Alpha only rises, so the quiet moves left are futile too unless they
+                        // check: the others need no ordering. This lowers the `index` of the
+                        // moves that follow, which changes nothing: a check is never reduced,
+                        // nor is a capture.
+                        let pos = self.state.pos();
+                        picker.retain_quiets(|m| gives_check(pos, m));
                         continue;
                     }
                 }

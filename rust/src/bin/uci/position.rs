@@ -61,22 +61,19 @@ pub fn parse(fen: String, rest: &[&str], previous: Option<&UciPosition>) -> UciP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use _core::board::START_FEN;
+    use _core::board::{legal_moves, Outcome, START_FEN};
 
     #[test]
-    fn an_extended_position_is_the_game_built_from_scratch() {
-        // A repetition, so the history matters and not only the last position.
-        let words = "moves g1f3 g8f6 f3g1 f6g8 g1f3 g8f6";
+    fn an_extended_position_keeps_the_history_of_the_game() {
+        // The last move reaches the start a third time: a draw only if the history is kept.
+        let words = "moves g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8";
         let words: Vec<&str> = words.split(' ').collect();
         let short = parse(START_FEN.into(), &words[..4], None);
         let long = parse(START_FEN.into(), &words, Some(&short));
-        let (long, scratch) = (long.state().unwrap(), parse(START_FEN.into(), &words, None));
-        let scratch = scratch.state().unwrap();
-        assert_eq!(long.key(), scratch.key());
+        let state = long.state().unwrap();
         assert_eq!(
-            long.is_drawn_out_of_check(),
-            scratch.is_drawn_out_of_check()
+            state.outcome(&legal_moves(state.pos())),
+            Some(Outcome::Drawn)
         );
-        assert_eq!(long.has_repeated(), scratch.has_repeated());
     }
 }

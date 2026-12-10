@@ -48,8 +48,8 @@ pub struct MovePicker {
     table_move: Option<Move>,
 }
 
-/// Key of the move that was `incoming`-th of its group: the higher `score`, the earlier; at equal
-/// scores the lower `incoming`.
+/// Key of a move that came `incoming`-th: the higher `score`, the earlier; at equal scores the
+/// lower `incoming`.
 fn key(score: i32, incoming: usize) -> i64 {
     (i64::from(score) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i64
 }
@@ -63,64 +63,48 @@ impl MovePicker {
         (history, color): (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) -> MovePicker {
-        let has_killers = !killers.is_empty();
-        let need_id = has_killers || table_id.is_some();
-        let mut table_move = None;
-        // Group of a move: 0 captures and promotions (killers only hold quiet moves), 1 quiet
-        // killers, 2 other quiet moves; the moves go to their group in incoming order. Each move is looked at once: its
-        // group and whether it is the (first) table move.
-        let mut groups: ArrayVec<u8, MAX_MOVES> = ArrayVec::new();
-        let mut starts = [0usize; 4];
-        for m in moves {
-            let mut is_killer = false;
-            if need_id {
-                let id = move_id(m);
-                is_killer = has_killers && killers.contains(&id);
-                if table_move.is_none() && table_id.as_ref() == Some(&id) {
-                    table_move = Some(*m);
-                }
-            }
-            let group = if is_noisy(m) {
-                0
-            } else {
-                1 + u8::from(!is_killer)
-            };
-            groups.push(group);
-            starts[usize::from(group) + 1] += 1;
-        }
-        for g in 0..3 {
-            starts[g + 1] += starts[g];
-        }
         let mut picker = MovePicker {
-            moves: moves.iter().copied().collect(),
+            moves: MoveList::new(),
             keys: ArrayVec::new(),
-            captures_end: starts[1],
-            killers_end: starts[2],
+            captures_end: 0,
+            killers_end: 0,
             cursor: 0,
             stage: Stage::TableMove,
-            table_move,
+            table_move: None,
         };
-        let mut next = starts;
-        for (m, &group) in moves.iter().zip(&groups) {
-            let g = usize::from(group);
-            picker.moves[next[g]] = *m;
-            next[g] += 1;
+        // Captures and promotions (killers only hold quiet moves), in incoming order.
+        for m in moves.iter().filter(|m| is_noisy(m)) {
+            if table_id.is_some_and(|id| id == move_id(m)) {
+                picker.table_move = Some(*m);
+            }
+            picker.push(*m, mvv_lva_score(m));
         }
-        picker.push_keys(0..picker.captures_end, mvv_lva_score);
-        let killers = picker.killers_end - picker.captures_end;
-        picker.keys.extend(std::iter::repeat_n(0, killers));
-        picker.push_keys(picker.killers_end..picker.moves.len(), |m| {
-            history.score(color, m)
-                + continuation_history.map_or(0, |(cont, previous)| cont.score(color, previous, m))
-        });
+        picker.captures_end = picker.moves.len();
+        picker.killers_end = picker.captures_end;
+        // Then the quiet moves in one pass: the few killers are slid in front of the others.
+        for m in moves.iter().filter(|m| !is_noisy(m)) {
+            let id = move_id(m);
+            if table_id == Some(id) {
+                picker.table_move = Some(*m);
+            }
+            if killers.contains(&id) {
+                picker.moves.insert(picker.killers_end, *m);
+                picker.keys.insert(picker.killers_end, 0);
+                picker.killers_end += 1;
+            } else {
+                let continuation = continuation_history
+                    .map_or(0, |(cont, previous)| cont.score(color, previous, m));
+                picker.push(*m, history.score(color, id) + continuation);
+            }
+        }
         picker
     }
 
-    /// Add the keys of the moves in `range`, by `score` and position in the range.
-    fn push_keys(&mut self, range: std::ops::Range<usize>, score: impl Fn(&Move) -> i32) {
-        let moves = self.moves[range].iter().enumerate();
-        self.keys
-            .extend(moves.map(|(incoming, m)| key(score(m), incoming)));
+    /// Append `m` with the key of `score`. Its position in the list breaks ties: moves arrive in
+    /// incoming order, and the killers slid in between do not change which came first.
+    fn push(&mut self, m: Move, score: i32) {
+        self.keys.push(key(score, self.moves.len()));
+        self.moves.push(m);
     }
 
     /// The moves in exactly `list`, in that order (the root, which filters and rotates them).

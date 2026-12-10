@@ -25,7 +25,7 @@ use super::{
 };
 
 /// Name of these inputs, the `features` of a model file.
-pub const KPZ_FEATURES: &str = "pst_threats_kpz";
+pub(crate) const KPZ_FEATURES: &str = "pst_threats_kpz";
 /// Blocks of the piece rows, by the king of the view.
 pub const BUCKETS: usize = 4;
 /// Kinds of pawn structure.
@@ -163,7 +163,10 @@ fn zones(pos: &Chess, mover_attacks: &Attacks, rival_attacks: &Attacks) -> [f32;
 /// mover's pawns before the rival's and from the highest square down, then the dense inputs; and
 /// the block of the king of the rival, from which the laboratory builds the rival's rows.
 /// A position with more entries than the family has room for (more than 32 pieces) is an error.
-pub fn encode_kpz(pos: &Chess) -> Result<(ArrayVec<(usize, f32), KPZ_MAX_ENTRIES>, u8), String> {
+#[cfg_attr(not(feature = "python"), allow(dead_code))]
+pub(crate) fn encode_kpz(
+    pos: &Chess,
+) -> Result<(ArrayVec<(usize, f32), KPZ_MAX_ENTRIES>, u8), String> {
     let mover = pos.turn();
     let board = pos.board();
     // KPZ_MAX_ENTRIES has room for the pawn structure, so the capacity alone would let through

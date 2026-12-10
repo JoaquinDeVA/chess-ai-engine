@@ -21,7 +21,7 @@ const SCORE_PER_LOGIT: f32 = 173.717_8;
 
 /// Highest score of an evaluation, so that a mate is always beyond it. It is its own bound of the
 /// search, not derived from `PROBABILITY_CLIP`: it only has to stay below `MATE_BOUND`.
-pub const EVAL_LIMIT: i32 = 798;
+pub(crate) const EVAL_LIMIT: i32 = 798;
 
 /// The logit in centipawns, clipped to `±EVAL_LIMIT`.
 fn centipawns(logit: f32) -> i32 {
@@ -36,7 +36,7 @@ fn sigmoid(z: f64) -> f64 {
 impl NetState<'_> {
     /// Score of the side to move in `pos`, the position the state is following: its logit in
     /// centipawns, clipped to `±EVAL_LIMIT`.
-    pub fn score(&mut self, pos: &Chess) -> i32 {
+    pub(crate) fn score(&mut self, pos: &Chess) -> i32 {
         centipawns(self.logit(pos))
     }
 

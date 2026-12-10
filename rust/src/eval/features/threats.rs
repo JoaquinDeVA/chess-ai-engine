@@ -10,7 +10,7 @@ use shakmaty::attacks::{
 use shakmaty::{Bitboard, Board, Chess, Color, File, Position};
 
 /// Dense threat inputs: two best capture gains, two en-prise counts and the check flag.
-pub const THREAT_INPUTS: usize = 5;
+pub(crate) const THREAT_INPUTS: usize = 5;
 const GAIN_SCALE: f64 = 9.0;
 const EN_PRISE_SCALE: f64 = 4.0;
 

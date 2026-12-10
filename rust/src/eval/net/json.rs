@@ -10,7 +10,7 @@ use crate::eval::{Family, FEATURES, KPZ_FEATURES};
 /// activation) and would load and play badly. Raise it with every change of meaning; the
 /// laboratory writes this number. Version 2 adds the `rep` of the laboratory and keeps the
 /// meaning of the layers of version 1, which still loads.
-pub const SCHEMA: u64 = 2;
+pub(crate) const SCHEMA: u64 = 2;
 
 impl Net {
     /// A network from its JSON file: its `schema` and `features` and its `layers`, each with

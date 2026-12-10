@@ -10,39 +10,39 @@ mod encode;
 mod kpz;
 mod threats;
 
-pub use encode::encode;
+pub(crate) use encode::encode;
 pub(in crate::eval) use kpz::{
     dense_inputs as kpz_dense_inputs, king_bucket, pawn_kinds, pawn_row, piece_row, PawnKinds,
 };
-pub use kpz::{encode_kpz, KPZ_FEATURES};
+pub(crate) use kpz::{encode_kpz, KPZ_FEATURES};
 
 use shakmaty::{Chess, Color, Role, Square};
-use threats::threats;
-pub use threats::THREAT_INPUTS;
+use threats::{threats, THREAT_INPUTS};
 
 /// Name of the inputs of the network that plays, the `features` of its model file.
-pub const FEATURES: &str = "pst_threats";
+pub(crate) const FEATURES: &str = "pst_threats";
 
 /// The sizes of a family of inputs, which the laboratory reads.
+#[cfg_attr(not(feature = "python"), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
-pub struct FeatureSet {
+pub(crate) struct FeatureSet {
     /// Rows of the first layer.
-    pub inputs: usize,
+    pub(crate) inputs: usize,
     /// Rows of the pieces, all the blocks.
-    pub piece_inputs: usize,
+    pub(crate) piece_inputs: usize,
     /// Rows of the pawn structure (they come right after the pieces).
-    pub pawn_inputs: usize,
+    pub(crate) pawn_inputs: usize,
     /// Dense inputs (the last rows).
-    pub dense_inputs: usize,
+    pub(crate) dense_inputs: usize,
     /// Most active entries of a position.
-    pub max_entries: usize,
+    pub(crate) max_entries: usize,
     /// Blocks of the piece rows by the king of the view.
-    pub buckets: usize,
+    pub(crate) buckets: usize,
 }
 
 /// A family of inputs: the one a model file names with its `features`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Family {
+pub(crate) enum Family {
     /// [`FEATURES`]: the network that plays.
     PstThreats,
     /// [`KPZ_FEATURES`].
@@ -50,8 +50,12 @@ pub enum Family {
 }
 
 impl Family {
+    /// Every family.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub(crate) const ALL: &'static [Family] = &[Family::PstThreats, Family::PstThreatsKpz];
+
     /// The family called `name`, if there is one.
-    pub fn from_name(name: &str) -> Option<Family> {
+    pub(crate) fn from_name(name: &str) -> Option<Family> {
         match name {
             FEATURES => Some(Family::PstThreats),
             KPZ_FEATURES => Some(Family::PstThreatsKpz),
@@ -60,7 +64,8 @@ impl Family {
     }
 
     /// The `features` name of the family.
-    pub const fn name(self) -> &'static str {
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Family::PstThreats => FEATURES,
             Family::PstThreatsKpz => KPZ_FEATURES,
@@ -68,7 +73,7 @@ impl Family {
     }
 
     /// The sizes of the family.
-    pub const fn set(self) -> FeatureSet {
+    pub(crate) const fn set(self) -> FeatureSet {
         match self {
             Family::PstThreats => PST_SET,
             Family::PstThreatsKpz => kpz::KPZ_SET,
@@ -96,13 +101,13 @@ pub(in crate::eval) fn slot(color: Color) -> usize {
 }
 const OPPONENT_PIECE_BLOCK: usize = 6 * 64;
 /// Piece inputs: one per piece, color and square.
-pub const PIECE_INPUTS: usize = 2 * OPPONENT_PIECE_BLOCK;
+pub(crate) const PIECE_INPUTS: usize = 2 * OPPONENT_PIECE_BLOCK;
 /// Number of inputs (rows of the first layer).
-pub const INPUTS: usize = PIECE_INPUTS + THREAT_INPUTS;
+pub(crate) const INPUTS: usize = PIECE_INPUTS + THREAT_INPUTS;
 /// Most pieces on a board.
 pub(super) const MAX_PIECES: usize = 32;
 /// Most active inputs of a position: every piece and every threat input.
-pub const MAX_ENTRIES: usize = MAX_PIECES + THREAT_INPUTS;
+pub(crate) const MAX_ENTRIES: usize = MAX_PIECES + THREAT_INPUTS;
 // The laboratory stores an input as `index + 1` in a `u16` (0 pads).
 const _: () = assert!(INPUTS < u16::MAX as usize);
 

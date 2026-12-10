@@ -8,8 +8,9 @@ use shakmaty::{Bitboard, Chess, Color, File, Move, MoveList, Position, Role, Squ
 
 /// The legal captures and promotions of a position whose side to move is not in check, in the
 /// order of [`super::legal_moves`] (en passant, pawns, knights, bishops, rooks, queens, king), so
-/// that a stable sort by value breaks ties the same way.
-pub fn noisy_moves(pos: &Chess) -> MoveList {
+/// that a stable sort by value breaks ties the same way. They are added to `moves`, an empty list
+/// of the caller, because returning it would copy it.
+pub fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
     debug_assert!(!pos.is_check());
     let board = pos.board();
     let us = pos.turn();
@@ -21,7 +22,6 @@ pub fn noisy_moves(pos: &Chess) -> MoveList {
     let blockers = pinned(pos, king);
     // A pinned piece may not leave the line of its king.
     let safe = |from: Square, to: Square| !blockers.contains(from) || aligned(from, to, king);
-    let mut moves = MoveList::new();
 
     if let Some(to) = pos.maybe_ep_square() {
         (board.pawns() & pos.us() & pawn_attacks(!us, to)).for_each(|from| {
@@ -56,14 +56,14 @@ pub fn noisy_moves(pos: &Chess) -> MoveList {
         (captures & promotion_rank).for_each(|to| {
             let from = to.offset(-step).expect("a pawn came from there");
             if safe(from, to) {
-                push_promotions(&mut moves, from, to, board.role_at(to));
+                push_promotions(moves, from, to, board.role_at(to));
             }
         });
     }
     (pawns.shift(forward) & !occupied & promotion_rank).for_each(|to| {
         let from = to.offset(-forward).expect("a pawn came from there");
         if safe(from, to) {
-            push_promotions(&mut moves, from, to, None);
+            push_promotions(moves, from, to, None);
         }
     });
 
@@ -98,7 +98,6 @@ pub fn noisy_moves(pos: &Chess) -> MoveList {
             });
         }
     });
-    moves
 }
 
 fn pawn_move(from: Square, to: Square, capture: Option<Role>, promotion: Option<Role>) -> Move {
@@ -144,7 +143,9 @@ mod tests {
             let all = legal_moves(pos);
             if !pos.is_check() {
                 let expected: Vec<Move> = all.iter().copied().filter(is_noisy).collect();
-                assert_eq!(noisy_moves(pos).to_vec(), expected, "{pos:?}");
+                let mut noisy = MoveList::new();
+                noisy_moves(pos, &mut noisy);
+                assert_eq!(noisy.to_vec(), expected, "{pos:?}");
                 *seen += 1;
             }
             if depth > 0 {

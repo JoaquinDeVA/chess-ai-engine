@@ -42,14 +42,14 @@ fn noisy_score(m: &Move) -> i32 {
 /// when asked so a node that cuts early never orders the rest. Equal scores keep the incoming
 /// order: the key carries the position before selecting, so keys never tie and the selection
 /// gives the order of a stable sort.
-pub struct NoisyPicker {
-    moves: MoveList,
+pub struct NoisyPicker<'a> {
+    moves: &'a mut MoveList,
     keys: ArrayVec<i32, MAX_MOVES>,
     cursor: usize,
 }
 
-impl NoisyPicker {
-    pub fn new(moves: MoveList) -> NoisyPicker {
+impl<'a> NoisyPicker<'a> {
+    pub fn new(moves: &'a mut MoveList) -> NoisyPicker<'a> {
         let keys = moves
             .iter()
             .enumerate()
@@ -63,7 +63,7 @@ impl NoisyPicker {
     }
 }
 
-impl Iterator for NoisyPicker {
+impl Iterator for NoisyPicker<'_> {
     type Item = Move;
 
     fn next(&mut self) -> Option<Move> {
@@ -110,7 +110,9 @@ mod tests {
     fn the_quiescence_tries_the_biggest_gain_first() {
         // Capturing and queening (79), pawn takes queen (49) and queening alone (39), among others.
         let pos = position("1r2k3/P7/8/3q4/2P1N3/8/8/4K3 w - - 0 1");
-        let ordered: Vec<Move> = NoisyPicker::new(noisy_moves(&pos)).collect();
+        let mut moves = MoveList::new();
+        noisy_moves(&pos, &mut moves);
+        let ordered: Vec<Move> = NoisyPicker::new(&mut moves).collect();
         let names: Vec<String> = ordered
             .iter()
             .map(|m| m.to_uci(CastlingMode::Standard).to_string())

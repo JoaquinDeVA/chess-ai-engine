@@ -1,6 +1,6 @@
 //! The quiescence search: at the horizon, only captures and promotions that do not lose material.
 
-use shakmaty::{Move, Position};
+use shakmaty::{Move, MoveList, Position};
 
 use super::{Search, Window};
 use crate::board::{has_legal_move, legal_moves, noisy_moves};
@@ -43,7 +43,9 @@ impl Search<'_> {
         if plies_left == 0 || window.raise(value) {
             return value;
         }
-        let mut noisy = NoisyPicker::new(noisy_moves(self.state.pos()));
+        let mut moves = MoveList::new();
+        noisy_moves(self.state.pos(), &mut moves);
+        let mut noisy = NoisyPicker::new(&mut moves);
         self.search_horizon(window, plies_left, ply, &mut noisy, false, value)
     }
 

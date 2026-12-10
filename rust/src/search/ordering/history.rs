@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use shakmaty::{Color, Move};
 
-use crate::board::move_id;
+use crate::board::{move_id, MoveId};
 use crate::search::params;
 
 /// Origin and target squares: 64 by 64.
@@ -52,17 +52,17 @@ impl Default for History {
 }
 
 impl History {
-    fn slot(color: Color, m: &Move) -> usize {
+    fn slot(color: Color, id: MoveId) -> usize {
         // The pair of squares, without the promotion: promotions are noisy, so history never sees them.
-        usize::from(color == Color::Black) * SQUARE_PAIRS + move_id(m).square_pair()
+        usize::from(color == Color::Black) * SQUARE_PAIRS + id.square_pair()
     }
 
     pub fn clear(&self) {
         self.scores.clear();
     }
 
-    pub fn score(&self, color: Color, m: &Move) -> i32 {
-        self.scores[History::slot(color, m)].load(Relaxed)
+    pub fn score(&self, color: Color, id: MoveId) -> i32 {
+        self.scores[History::slot(color, id)].load(Relaxed)
     }
 
     /// A quiet move caused a cut-off with `depth` plies left.
@@ -78,7 +78,7 @@ impl History {
     /// Move the score towards the bonus, the more slowly the closer it is to `history_bound`
     /// (history gravity): the scores stay inside `±history_bound` with no halving of the table.
     fn add(&self, color: Color, m: &Move, amount: i32) {
-        let score = &self.scores[History::slot(color, m)];
+        let score = &self.scores[History::slot(color, move_id(m))];
         let old = score.load(Relaxed);
         score.store(
             old + amount - old * amount.abs() / params::history_bound(),
@@ -148,13 +148,13 @@ mod tests {
         let c = quiet(Square::A2, Square::A3);
         let history = History::default();
         history.reward(Color::White, &c, 4);
-        assert!(history.score(Color::White, &c) > 0);
+        assert!(history.score(Color::White, move_id(&c)) > 0);
         assert_eq!(
-            history.score(Color::Black, &c),
+            history.score(Color::Black, move_id(&c)),
             0,
             "the colors have their own scores"
         );
         history.clear();
-        assert_eq!(history.score(Color::White, &c), 0);
+        assert_eq!(history.score(Color::White, move_id(&c)), 0);
     }
 }

@@ -40,7 +40,7 @@ impl Search<'_> {
             // whether the history says the move has cut before.
             let reducible = if !context.in_check && ordinary {
                 Reducible::Yes {
-                    favorable_history: self.memory.history.score(mover, &m)
+                    favorable_history: self.memory.history.score(mover, id)
                         > params::lmr_history_threshold(),
                 }
             } else {

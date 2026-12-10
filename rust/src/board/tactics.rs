@@ -8,7 +8,7 @@ use shakmaty::attacks::{
 use shakmaty::{Bitboard, Board, Chess, Color, Move, Position, Role, Square};
 
 /// Material value of a role in pawns; the king is worth more than any gain.
-pub fn piece_value(role: Role) -> i32 {
+pub(crate) fn piece_value(role: Role) -> i32 {
     match role {
         Role::Pawn => 1,
         Role::Knight | Role::Bishop => 3,
@@ -21,7 +21,7 @@ pub fn piece_value(role: Role) -> i32 {
 /// The least valuable piece of `side` that attacks `square`, and where it stands, among the pieces
 /// in `occupied` (the exchanges of the search lift the pieces that have already traded). Attacks
 /// are those of the board as it stands: no pins or en passant.
-pub fn least_valuable_attacker(
+pub(crate) fn least_valuable_attacker(
     board: &Board,
     square: Square,
     side: Color,
@@ -44,12 +44,12 @@ pub fn least_valuable_attacker(
 }
 
 /// Whether the move is a capture or a promotion, the moves of the quiescence search.
-pub fn is_noisy(m: &Move) -> bool {
+pub(crate) fn is_noisy(m: &Move) -> bool {
     m.is_capture() || m.is_promotion()
 }
 
 /// Whether the legal move `m` of `pos` gives check, without playing it where that is simple.
-pub fn gives_check(pos: &Chess, m: &Move) -> bool {
+pub(crate) fn gives_check(pos: &Chess, m: &Move) -> bool {
     let Move::Normal {
         role,
         from,

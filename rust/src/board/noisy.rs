@@ -10,7 +10,7 @@ use shakmaty::{Bitboard, Chess, Color, File, Move, MoveList, Position, Role, Squ
 /// order of [`super::legal_moves`] (en passant, pawns, knights, bishops, rooks, queens, king), so
 /// that a stable sort by value breaks ties the same way. They are added to `moves`, an empty list
 /// of the caller, because returning it would copy it.
-pub fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
+pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
     debug_assert!(!pos.is_check());
     let board = pos.board();
     let us = pos.turn();

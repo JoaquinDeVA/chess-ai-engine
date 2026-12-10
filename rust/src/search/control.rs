@@ -50,7 +50,7 @@ impl TimeLimits {
     }
 
     /// The soft limit with its budget (what comes after its start) scaled by `scale`.
-    pub fn scaled_soft(&self, scale: f64) -> f64 {
+    pub(crate) fn scaled_soft(&self, scale: f64) -> f64 {
         let soft = self.soft();
         let start = load(&self.budget_start);
         start + (soft - start) * scale
@@ -59,7 +59,7 @@ impl TimeLimits {
 
 /// Iterations that are always completed before the soft time limit may stop the deepening: the first,
 /// so that there is always an answer; after it the clock decides.
-const DEFAULT_MIN_DEPTH: usize = 1;
+pub(super) const MIN_DEPTH: usize = 1;
 /// Technical cap of the iterations; the clock stops the deepening long before in a real game.
 pub const MAX_DEPTH: usize = 30;
 
@@ -68,23 +68,21 @@ pub const MAX_DEPTH: usize = 30;
 #[derive(Clone, Copy)]
 pub struct Control<'a> {
     /// Time limits.
-    pub limits: &'a TimeLimits,
-    pub clock: Clock<'a>,
-    pub stop: Option<&'a AtomicBool>,
+    pub(crate) limits: &'a TimeLimits,
+    pub(crate) clock: Clock<'a>,
+    pub(crate) stop: Option<&'a AtomicBool>,
     /// Deepest iteration of the deepening.
-    pub max_depth: usize,
-    /// Iterations completed before the soft time limit may stop the deepening.
-    pub min_depth: usize,
+    pub(crate) max_depth: usize,
     /// Nodes the move may visit, all iterations together (`None`: no limit): the iteration that
     /// reaches it is cut. With one thread a fixed-node search is deterministic whatever the
     /// machine. With more, the limit counts the main thread's nodes: each helper stops at the first
     /// of its iterations that reaches the limit on its own, and its nodes come on top. A direct
     /// `alpha_beta` call counts only its own nodes.
-    pub node_limit: Option<u64>,
+    pub(crate) node_limit: Option<u64>,
     /// Threads that search, the main one included (at least 1).
-    pub threads: usize,
+    pub(crate) threads: usize,
     /// Called by the main thread after each completed iteration (`None`: nobody listens).
-    pub report: Option<&'a (dyn Fn(&Progress) + Sync)>,
+    pub(crate) report: Option<&'a (dyn Fn(&Progress) + Sync)>,
 }
 
 impl<'a> Control<'a> {
@@ -95,10 +93,35 @@ impl<'a> Control<'a> {
             clock,
             stop: None,
             max_depth: MAX_DEPTH,
-            min_depth: DEFAULT_MIN_DEPTH,
             node_limit: None,
             threads: 1,
             report: None,
         }
+    }
+
+    /// The switch that cuts the search when set.
+    pub fn with_stop(mut self, stop: &'a AtomicBool) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    pub fn with_max_depth(mut self, max_depth: usize) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    pub fn with_node_limit(mut self, limit: Option<u64>) -> Self {
+        self.node_limit = limit;
+        self
+    }
+
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads.max(1);
+        self
+    }
+
+    pub fn with_report(mut self, report: &'a (dyn Fn(&Progress) + Sync)) -> Self {
+        self.report = Some(report);
+        self
     }
 }

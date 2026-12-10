@@ -48,7 +48,6 @@ fn the_deepening_reports_the_depth_limit() {
         (4, StopReason::MaxDepth)
     );
     assert_eq!(stats.iterations.len(), 4);
-    assert!(stats.iterations.iter().all(|it| !it.truncated));
 }
 
 #[test]
@@ -69,14 +68,14 @@ fn an_iteration_the_hard_limit_would_cut_is_not_started() {
     let (best, stats) = run(START, 6, 1e9, 2.2, 0.1);
     assert_eq!(stats.stop_reason, StopReason::Budget);
     assert!(stats.completed_depth >= 1, "{stats:?}");
-    assert!(stats.iterations.iter().all(|it| !it.truncated));
-    assert!(best.is_some() && !stats.truncated);
+    assert!(best.is_some());
 }
 
 #[test]
 fn the_first_iteration_may_be_partial_when_nothing_else_exists() {
     let (best, stats) = run(START, 6, 1e9, -1.0, 0.0);
-    assert!(best.is_none() && stats.truncated && stats.completed_depth == 0);
+    assert!(best.is_none() && stats.completed_depth == 0);
+    assert_eq!(stats.stop_reason, StopReason::Truncated);
 }
 
 #[test]
@@ -85,7 +84,6 @@ fn an_iteration_that_would_end_far_past_the_soft_limit_is_not_started() {
     // is passed, so the search stops there, and no iteration is cut.
     let (best, stats) = run(START, 8, 0.2, 1e9, 0.1);
     assert_eq!(stats.stop_reason, StopReason::Budget);
-    assert!(stats.iterations.iter().all(|it| !it.truncated));
     assert!(best.is_some());
 }
 
@@ -108,7 +106,7 @@ fn a_zero_node_limit_still_gives_a_move_from_depth_1() {
         control.max_depth = 6;
         control.node_limit = Some(0);
     });
-    assert!(best.is_some() && !stats.truncated, "{stats:?}");
+    assert!(best.is_some(), "{stats:?}");
     assert_eq!(
         (stats.completed_depth, stats.stop_reason),
         (1, StopReason::Budget)

@@ -8,7 +8,7 @@ use super::clock_policy::budget_spent;
 use crate::board::GameState;
 use crate::eval::Net;
 use crate::search::alpha_beta::alpha_beta;
-use crate::search::control::Control;
+use crate::search::control::{Control, MIN_DEPTH};
 use crate::search::memory::Memory;
 use crate::search::options::*;
 use crate::search::stats::*;
@@ -57,7 +57,6 @@ pub(super) fn deepen(
         iterations.push(IterationInfo {
             depth,
             nodes: result.nodes,
-            truncated: result.truncated,
         });
         total_nodes += result.nodes;
         total_tablebase_hits += result.tablebase_hits;
@@ -88,7 +87,7 @@ pub(super) fn deepen(
                 pv: result.pv,
             });
         }
-        if depth >= control.min_depth
+        if depth >= MIN_DEPTH
             && budget_spent(
                 control,
                 depth,
@@ -104,7 +103,6 @@ pub(super) fn deepen(
 
     let stats = Stats {
         nodes_visited: total_nodes,
-        truncated: stop_reason == StopReason::Truncated && best_move.is_none(),
         completed_depth,
         value: last_value,
         iterations,

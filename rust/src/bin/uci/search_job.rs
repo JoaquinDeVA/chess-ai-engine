@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use _core::board::{legal_moves, uci_string, MoveId};
+use _core::board::{legal_moves, move_id, uci_string, MoveId};
 use _core::eval::Net;
 use _core::search::{self, Control, Memory, Options, Progress, TimeLimits, MATE, MATE_BOUND};
 
@@ -184,24 +184,23 @@ fn info_line(progress: &Progress) -> String {
 fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove, String> {
     let mut state = job.position.state()?.clone();
     let signals = &job.signals;
-    let options = Options {
-        root_moves: job.root_moves,
-        ..Options::default()
-    };
+    let first_allowed = job.root_moves.as_ref().and_then(|ids| ids.first().copied());
+    let options = Options::default().with_root_moves(job.root_moves);
     let clock = || signals.origin.elapsed().as_secs_f64();
     let report = |progress: &Progress| emit(&info_line(progress));
-    let control = Control {
-        stop: Some(&signals.stop),
-        max_depth: job.limits.max_depth,
-        node_limit: job.limits.node_limit,
-        threads: job.threads,
-        report: Some(&report),
-        ..Control::new(&signals.limits, &clock)
-    };
+    let control = Control::new(&signals.limits, &clock)
+        .with_stop(&signals.stop)
+        .with_max_depth(job.limits.max_depth)
+        .with_node_limit(job.limits.node_limit)
+        .with_threads(job.threads)
+        .with_report(&report);
     let (best, _) = search::iterative_deepening(&mut state, net, memory, &options, &control);
+    // A root that is already drawn gives no move: the first one allowed, else the first legal.
     let best_name = best.as_ref().map(uci_string).unwrap_or_else(|| {
-        legal_moves(state.pos())
-            .first()
+        let moves = legal_moves(state.pos());
+        first_allowed
+            .and_then(|id| moves.iter().find(|m| move_id(m) == id))
+            .or_else(|| moves.first())
             .map_or("0000".to_string(), uci_string)
     });
     // The ponder move is the reply the table keeps for the position after the best one.

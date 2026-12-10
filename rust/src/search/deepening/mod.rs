@@ -25,7 +25,7 @@ use voting::vote;
 /// After each completed iteration the loop stops if the elapsed time passes the soft limit of
 /// `control` scaled by [`soft_scale`]: more time when the best move has just changed or shares the
 /// nodes with others, less when it holds and takes most of them. The soft limit is ignored until
-/// `control.min_depth` iterations are complete; the hard limit cuts the tree at any time. An
+/// the first iteration is complete; the hard limit cuts the tree at any time. An
 /// iteration cut by the hard limit is discarded unless it is the very first.
 ///
 /// With `control.threads > 1` the other threads search the same position and share the table (Lazy

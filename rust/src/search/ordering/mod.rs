@@ -2,17 +2,20 @@
 //! moves, the history of cuts and the continuation history, served lazily by the move picker.
 
 mod history;
+mod keys;
 mod killers;
+mod noisy_picker;
 mod picker;
 mod scoring;
 mod see;
 
 pub use history::{piece_to, ContinuationHistory, History};
 pub use killers::{Killers, MAX_KILLERS_PER_PLY};
+pub use noisy_picker::NoisyPicker;
 pub use picker::MovePicker;
-pub use scoring::{mvv_lva_score, NoisyPicker};
 pub use see::see_ge;
 
+use scoring::mvv_lva_score;
 use shakmaty::Move;
 
 use crate::board::{move_id, MoveId};

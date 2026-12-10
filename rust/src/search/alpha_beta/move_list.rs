@@ -34,9 +34,9 @@ impl Search<'_> {
         &self,
         context: &NodeContext,
         moves: &MoveList,
-        table_move: Option<MoveId>,
         node_moves: &mut NodeMoves,
     ) {
+        let table_move = context.table_move;
         let NodeMoves { picker, killers } = node_moves;
         killers
             .try_extend_from_slice(self.memory.killers.get(context.ply))
@@ -54,7 +54,7 @@ impl Search<'_> {
                 .map(|previous| (&self.memory.continuation_history, previous)),
         );
         if listed {
-            let pos = self.state.pos();
+            let pos = self.position.pos();
             let mut ordered: MoveList = std::iter::from_fn(|| picker.next(pos)).collect();
             if let Some(allowed) = self.options.root_moves.as_ref().filter(|_| restricted) {
                 let kept: MoveList = ordered
@@ -82,7 +82,7 @@ impl Search<'_> {
     /// Complete the moves of a node that listed its captures alone.
     pub(super) fn add_quiet_moves(&self, context: &NodeContext, node_moves: &mut NodeMoves) {
         node_moves.picker.add_quiets(
-            &legal_moves(self.state.pos()),
+            &legal_moves(self.position.pos()),
             &node_moves.killers,
             (&self.memory.history, context.mover),
             context

@@ -5,7 +5,7 @@ use shakmaty::{Move, MoveList};
 use super::child_search::Reducible;
 use super::move_list::NodeMoves;
 use super::{NodeContext, NodeResult, Search, Window};
-use crate::board::{gives_check, is_noisy, move_id, MoveId};
+use crate::board::{gives_check, is_noisy, move_id};
 use crate::search::ordering::piece_to;
 use crate::search::params;
 use crate::search::scores::INFINITE;
@@ -19,7 +19,6 @@ impl Search<'_> {
         node_moves: &mut NodeMoves,
         mut window: Window,
         depth_remaining: i32,
-        table_move: Option<MoveId>,
         futility_value: Option<i32>,
     ) -> NodeResult {
         let (ply, mover) = (context.ply, context.mover);
@@ -29,7 +28,7 @@ impl Search<'_> {
         let mut failed = MoveList::new();
         let mut tried = 0;
         loop {
-            let Some(m) = node_moves.picker.next(self.state.pos()) else {
+            let Some(m) = node_moves.picker.next(self.position.pos()) else {
                 if !node_moves.picker.awaits_quiets() {
                     break;
                 }
@@ -44,7 +43,9 @@ impl Search<'_> {
             let quiet = !is_noisy(&m);
             let ordinary = quiet && !killers.contains(&id);
             // Reducible: a quiet move, not a killer, in a node that is not in check; it carries
-            // whether the history says the move has cut before.
+            // whether the history says the move has cut before. The late move reduction reads
+            // the shared history live: it sees what the subtrees of the earlier siblings (and
+            // the other threads) have written since the moves of this node were ordered.
             let reducible = if !context.in_check && ordinary {
                 Reducible::Yes {
                     favorable_history: self.memory.history.score(mover, id)
@@ -60,25 +61,25 @@ impl Search<'_> {
                         // check: the others need no ordering. This lowers the `index` of the
                         // moves that follow, which changes nothing: a check is never reduced,
                         // nor is a capture.
-                        let pos = self.state.pos();
+                        let pos = self.position.pos();
                         picker.retain_quiets(|m| gives_check(pos, m));
                         continue;
                     }
                 }
             }
-            let nodes_before = self.nodes;
+            let nodes_before = self.budget.nodes;
             let piece_to = piece_to(&m);
-            self.apply(m);
-            let child =
-                self.search_child(context, index, window, depth_remaining, reducible, piece_to);
-            self.undo();
+            let undo = self.position.apply(m, &self.memory.table);
+            let next = context.child(&self.position, piece_to);
+            let child = self.search_child(next, index, window, depth_remaining, reducible);
+            self.position.undo(undo);
             // A cut child returns a static value, not a search: it neither improves the best nor
             // rewards a cut (killers, history and continuation stay clean), nor are the siblings tried.
-            if self.truncated {
+            if self.budget.truncated {
                 return (best_value, best_move);
             }
             if ply == 0 {
-                self.root_nodes.push((id, self.nodes - nodes_before));
+                self.root_nodes.push((id, self.budget.nodes - nodes_before));
             }
             if child > best_value {
                 best_value = child;
@@ -92,7 +93,7 @@ impl Search<'_> {
             if window.raise(best_value) {
                 self.memory
                     .diagnostics
-                    .cutoff(index == 0, &m, table_move, killers);
+                    .cutoff(index == 0, &m, context.table_move, killers);
                 self.reward_cutoff(context, &m, depth_remaining, &failed);
                 break;
             }

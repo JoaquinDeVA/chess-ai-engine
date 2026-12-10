@@ -21,6 +21,7 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-10 | `93e4ac3` | perf | At depth one only the captures are listed, and the move picker is filled in place; the search tree is identical | `uci bench 1` nodes<br>`uci ttd 12 rust/bench/middlegame.epd 30` nodes<br>nodes per second, gain over the previous commit | 58,087 → 58,087<br>11,258,294 → 11,258,294<br>2.20 M → 2.39 M | 0 %<br>0 %<br>+8.6 % |
 | 2026-12-10 | `ef5a58d` | perf | The quiescence move list is filled in place instead of copied; the search tree is identical | `uci bench 1` nodes<br>`uci ttd 12 rust/bench/middlegame.epd 30` nodes<br>nodes per second, gain over the previous commit | 58,087 → 58,087<br>11,258,294 → 11,258,294<br>— | 0 %<br>0 %<br>+1.5 % |
 | 2026-12-10 | `3e9b42e` | perf | Move selection keeps the best key at hand; the search tree is identical | `uci bench 1` nodes<br>`uci ttd 12 rust/bench/middlegame.epd 30` nodes<br>nodes per second, gain over the previous commit | 58,087 → 58,087<br>11,258,294 → 11,258,294<br>— | 0 %<br>0 %<br>+1.5 % |
 | 2026-12-10 | `4ef9e07` | perf | The move picker is built without the intermediate grouping pass; the search tree is identical | `uci bench 1` nodes<br>`uci ttd 12 rust/bench/middlegame.epd 30` nodes<br>nodes per second, gain over the previous commit | 58,087 → 58,087<br>11,258,294 → 11,258,294<br>— | 0 %<br>0 %<br>+3.5 % |

@@ -184,6 +184,60 @@ fn searchmoves_keeps_the_search_to_the_moves_it_names() {
     assert!(["a2a3", "h2h3"].contains(&played), "{reply}");
 }
 
+/// A root drawn by the 50-move rule or by repetition has no best move to search for, and the
+/// answer is still one of the moves asked.
+#[test]
+fn searchmoves_holds_in_a_drawn_root() {
+    let shuffle = "g1f3 g8f6 f3g1 f6g8";
+    for position in [
+        "position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 100 80".to_string(),
+        format!("position startpos moves {shuffle} {shuffle}"),
+    ] {
+        let mut engine = Engine::start();
+        engine.send(&position);
+        engine.send("go searchmoves h2h3 depth 3");
+        let reply = engine.wait_for("bestmove");
+        assert_eq!(reply.split_whitespace().nth(1), Some("h2h3"), "{position}");
+    }
+}
+
+#[test]
+fn an_empty_value_turns_the_tables_and_the_book_off() {
+    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+    let book = TempFile::new(
+        "book_off.json",
+        r#"{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": "a2a3"}"#,
+    );
+    let mut engine = Engine::start();
+    engine.send(&format!(
+        "setoption name Tablebase value {}",
+        tables.display()
+    ));
+    engine.send(&format!("setoption name Book value {}", book.path()));
+    // With and without the space after `value`.
+    engine.send("setoption name Tablebase value ");
+    engine.send("setoption name Book value");
+    engine.send("isready");
+    assert_eq!(engine.wait_for(""), "readyok");
+    for (position, source) in [
+        ("position startpos", "info string book"),
+        (
+            "position fen 7k/8/6K1/8/8/8/Q7/8 w - - 0 1",
+            "info string tablebase",
+        ),
+    ] {
+        engine.send(position);
+        engine.send("go depth 1");
+        loop {
+            let line = engine.wait_for("");
+            assert_ne!(line, source);
+            if line.starts_with("bestmove") {
+                break;
+            }
+        }
+    }
+}
+
 #[test]
 fn a_go_that_cannot_be_read_still_gets_its_bestmove() {
     let mut engine = Engine::start();

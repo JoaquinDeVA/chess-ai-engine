@@ -9,7 +9,7 @@ use crate::board::{fen_of, parse_move};
 
 /// The first four fields of a FEN (placement, side to move, castling, en passant): the key of the
 /// book, which lets transpositions hit the same entry.
-pub fn fen_key(fen: &str) -> String {
+fn fen_key(fen: &str) -> String {
     fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
 }
 
@@ -26,7 +26,7 @@ pub struct OpeningBook {
 
 impl OpeningBook {
     /// A book from `(fen, uci)` pairs.
-    pub fn from_entries<I: IntoIterator<Item = (String, String)>>(entries: I) -> OpeningBook {
+    fn from_entries<I: IntoIterator<Item = (String, String)>>(entries: I) -> OpeningBook {
         let mut moves = HashMap::new();
         for (fen, uci) in entries {
             moves.entry(fen_key(&fen)).or_insert(uci);
@@ -41,7 +41,7 @@ impl OpeningBook {
     }
 
     /// A book from the text of a JSON object `{fen: uci}`.
-    pub fn from_json(text: &str) -> Result<OpeningBook, String> {
+    fn from_json(text: &str) -> Result<OpeningBook, String> {
         let moves: HashMap<String, String> =
             serde_json::from_str(text).map_err(|e| format!("invalid opening book: {e}"))?;
         // The book the project builds already has its keys trimmed to four fields.

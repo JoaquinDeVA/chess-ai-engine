@@ -4,7 +4,7 @@ use arrayvec::ArrayVec;
 use shakmaty::MoveList;
 
 use super::{NodeContext, Search};
-use crate::board::{move_id, MoveId};
+use crate::board::{legal_moves, move_id, MoveId};
 use crate::search::ordering::{move_to_front, MovePicker, MAX_KILLERS_PER_PLY};
 
 /// The moves of a node, handed out in the order they are tried, and the killers of its ply (they
@@ -14,25 +14,39 @@ pub(super) struct NodeMoves {
     pub(super) killers: ArrayVec<MoveId, MAX_KILLERS_PER_PLY>,
 }
 
+impl NodeMoves {
+    /// No moves yet, for [`Search::node_moves`] to fill.
+    #[inline]
+    pub(super) fn empty() -> NodeMoves {
+        NodeMoves {
+            picker: MovePicker::empty(),
+            killers: ArrayVec::new(),
+        }
+    }
+}
+
 impl Search<'_> {
-    /// The legal `moves` in the order they are tried: table move, captures that do not lose
-    /// material, killers, quiet moves by history, and the losing captures. The root
-    /// keeps only the moves it is allowed; helper threads rotate the root instead of putting the
-    /// table move first.
+    /// Put in `node_moves` the legal `moves` in the order they are tried: table move, captures
+    /// that do not lose material, killers, quiet moves by history, and the losing captures. The
+    /// root keeps only the moves it is allowed; helper threads rotate the root instead of putting
+    /// the table move first.
     pub(super) fn node_moves(
         &self,
         context: &NodeContext,
         moves: &MoveList,
         table_move: Option<MoveId>,
-    ) -> NodeMoves {
-        let killers = ArrayVec::try_from(self.memory.killers.get(context.ply))
+        node_moves: &mut NodeMoves,
+    ) {
+        let NodeMoves { picker, killers } = node_moves;
+        killers
+            .try_extend_from_slice(self.memory.killers.get(context.ply))
             .expect("a ply keeps at most MAX_KILLERS_PER_PLY killers");
         let restricted = self.is_restricted_root(context.ply);
         let helper_root = context.ply == 0 && self.root_rotation > 0;
         let listed = restricted || helper_root;
-        let mut picker = MovePicker::new(
+        picker.fill(
             moves,
-            &killers,
+            killers,
             if listed { None } else { table_move },
             (&self.memory.history, context.mover),
             context
@@ -63,6 +77,17 @@ impl Search<'_> {
             }
             picker.replace_with(ordered);
         }
-        NodeMoves { picker, killers }
+    }
+
+    /// Complete the moves of a node that listed its captures alone.
+    pub(super) fn add_quiet_moves(&self, context: &NodeContext, node_moves: &mut NodeMoves) {
+        node_moves.picker.add_quiets(
+            &legal_moves(self.state.pos()),
+            &node_moves.killers,
+            (&self.memory.history, context.mover),
+            context
+                .previous_piece_to
+                .map(|previous| (&self.memory.continuation_history, previous)),
+        );
     }
 }

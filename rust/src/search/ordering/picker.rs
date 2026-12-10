@@ -28,6 +28,8 @@ const LOSING: i64 = i64::MIN;
 enum Stage {
     TableMove,
     GoodCaptures,
+    /// The picker was built with the captures only: it waits for [`MovePicker::add_quiets`].
+    AwaitingQuiets,
     QuietKillers,
     Quiets,
     LosingCaptures,
@@ -46,6 +48,8 @@ pub struct MovePicker {
     cursor: usize,
     stage: Stage,
     table_move: Option<Move>,
+    /// The quiet moves are still to be added.
+    quiets_later: bool,
 }
 
 /// Key of a move that came `incoming`-th: the higher `score`, the earlier; at equal scores the
@@ -55,15 +59,11 @@ fn key(score: i32, incoming: usize) -> i64 {
 }
 
 impl MovePicker {
-    /// The picker of `moves` (the legal moves of the position of `color` to move).
-    pub fn new(
-        moves: &[Move],
-        killers: &[MoveId],
-        table_id: Option<MoveId>,
-        (history, color): (&History, Color),
-        continuation_history: Option<(&ContinuationHistory, usize)>,
-    ) -> MovePicker {
-        let mut picker = MovePicker {
+    /// A picker with no moves yet, to be filled where it stands: returning a filled one would
+    /// copy its few KB.
+    #[inline]
+    pub fn empty() -> MovePicker {
+        MovePicker {
             moves: MoveList::new(),
             keys: ArrayVec::new(),
             captures_end: 0,
@@ -71,33 +71,102 @@ impl MovePicker {
             cursor: 0,
             stage: Stage::TableMove,
             table_move: None,
-        };
+            quiets_later: false,
+        }
+    }
+
+    /// The picker of `moves`, see [`MovePicker::fill`].
+    #[cfg(test)]
+    pub fn new(
+        moves: &[Move],
+        killers: &[MoveId],
+        table_id: Option<MoveId>,
+        history: (&History, Color),
+        continuation_history: Option<(&ContinuationHistory, usize)>,
+    ) -> MovePicker {
+        let mut picker = MovePicker::empty();
+        picker.fill(moves, killers, table_id, history, continuation_history);
+        picker
+    }
+
+    /// Fill an empty picker with `moves` (the legal moves of the position of `color` to move).
+    pub fn fill(
+        &mut self,
+        moves: &[Move],
+        killers: &[MoveId],
+        table_id: Option<MoveId>,
+        (history, color): (&History, Color),
+        continuation_history: Option<(&ContinuationHistory, usize)>,
+    ) {
+        debug_assert!(self.moves.is_empty());
         // Captures and promotions (killers only hold quiet moves), in incoming order.
         for m in moves.iter().filter(|m| is_noisy(m)) {
             if table_id.is_some_and(|id| id == move_id(m)) {
-                picker.table_move = Some(*m);
+                self.table_move = Some(*m);
             }
-            picker.push(*m, mvv_lva_score(m));
+            self.push(*m, mvv_lva_score(m));
         }
-        picker.captures_end = picker.moves.len();
-        picker.killers_end = picker.captures_end;
-        // Then the quiet moves in one pass: the few killers are slid in front of the others.
+        self.captures_end = self.moves.len();
+        self.killers_end = self.captures_end;
+        self.push_quiets(
+            moves,
+            killers,
+            table_id,
+            (history, color),
+            continuation_history,
+        );
+    }
+
+    /// The quiet moves of `moves`, in one pass: the few killers are slid in front of the others.
+    fn push_quiets(
+        &mut self,
+        moves: &[Move],
+        killers: &[MoveId],
+        table_id: Option<MoveId>,
+        (history, color): (&History, Color),
+        continuation_history: Option<(&ContinuationHistory, usize)>,
+    ) {
         for m in moves.iter().filter(|m| !is_noisy(m)) {
             let id = move_id(m);
             if table_id == Some(id) {
-                picker.table_move = Some(*m);
+                self.table_move = Some(*m);
             }
             if killers.contains(&id) {
-                picker.moves.insert(picker.killers_end, *m);
-                picker.keys.insert(picker.killers_end, 0);
-                picker.killers_end += 1;
+                self.moves.insert(self.killers_end, *m);
+                self.keys.insert(self.killers_end, 0);
+                self.killers_end += 1;
             } else {
                 let continuation = continuation_history
                     .map_or(0, |(cont, previous)| cont.score(color, previous, m));
-                picker.push(*m, history.score(color, id) + continuation);
+                self.push(*m, history.score(color, id) + continuation);
             }
         }
-        picker
+    }
+
+    /// Announce that the list the picker was filled with had only captures and promotions: once
+    /// those that do not lose material are handed out, `next` returns `None` until
+    /// [`MovePicker::add_quiets`].
+    pub fn expect_quiets(&mut self) {
+        self.quiets_later = true;
+    }
+
+    /// Whether `next` stopped to ask for the quiet moves.
+    pub fn awaits_quiets(&self) -> bool {
+        matches!(self.stage, Stage::AwaitingQuiets)
+    }
+
+    /// Add the quiet moves among `moves` (all the legal moves) to a picker filled without them and
+    /// without a table move. The order is that of a picker filled with every move only if the
+    /// history has not changed since.
+    pub fn add_quiets(
+        &mut self,
+        moves: &[Move],
+        killers: &[MoveId],
+        history: (&History, Color),
+        continuation_history: Option<(&ContinuationHistory, usize)>,
+    ) {
+        self.push_quiets(moves, killers, None, history, continuation_history);
+        self.stage = Stage::QuietKillers;
     }
 
     /// Append `m` with the key of `score`. Its position in the list breaks ties: moves arrive in
@@ -169,8 +238,13 @@ impl MovePicker {
                         }
                         self.keys[self.cursor - 1] = LOSING;
                     }
-                    self.stage = Stage::QuietKillers;
+                    self.stage = if self.quiets_later {
+                        Stage::AwaitingQuiets
+                    } else {
+                        Stage::QuietKillers
+                    };
                 }
+                Stage::AwaitingQuiets => return None,
                 Stage::QuietKillers => {
                     while self.cursor < self.killers_end {
                         self.cursor += 1;
@@ -389,6 +463,25 @@ mod tests {
             .collect();
         assert!(kept.len() > 1 && kept.len() < whole.len() - 1);
         assert_eq!(all(picker, &pos), kept);
+    }
+
+    #[test]
+    fn captures_first_and_quiet_moves_later_give_the_same_order() {
+        // A good capture, a losing one and promotions among quiet moves, one of them a killer.
+        let pos = position("1r2k3/P1p5/3p4/2n5/8/8/3Q4/4K3 w - - 0 1");
+        let moves: Vec<Move> = pos.legal_moves().into_iter().collect();
+        let noisy: Vec<Move> = moves.iter().filter(|m| is_noisy(m)).copied().collect();
+        let quiet = *moves.iter().rfind(|m| !is_noisy(m)).unwrap();
+        let killers = [move_id(&quiet)];
+        let history = History::default();
+        let whole = all(picker_of(&moves, &killers, &history), &pos);
+        let mut picker = picker_of(&noisy, &killers, &history);
+        picker.expect_quiets();
+        let mut order: Vec<Move> = std::iter::from_fn(|| picker.next(&pos)).collect();
+        assert!(picker.awaits_quiets() && !order.is_empty());
+        picker.add_quiets(&moves, &killers, (&history, Color::White), None);
+        order.extend(all(picker, &pos));
+        assert_eq!(order, whole);
     }
 
     #[test]

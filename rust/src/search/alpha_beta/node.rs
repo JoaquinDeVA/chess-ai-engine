@@ -2,9 +2,10 @@
 
 use shakmaty::{MoveList, Position};
 
+use super::move_list::NodeMoves;
 use super::reductions::internal_iterative_reduction;
 use super::{Arrival, NodeContext, NodeResult, Search, Window};
-use crate::board::{legal_moves, Outcome};
+use crate::board::{legal_moves, noisy_moves, Outcome};
 
 impl Search<'_> {
     /// Value of the node, searching `depth_remaining` more plies inside `window`.
@@ -54,13 +55,24 @@ impl Search<'_> {
         if let Some(cut) = self.pruned_value(&mut context, depth_remaining, window) {
             return cut;
         }
-        if deferred {
+        // One ply from the horizon most nodes cut on a capture, so the captures are listed
+        // alone and the quiet moves only if none cuts. Only there: the children are quiescence
+        // searches, which leave the history as it is, so the quiet moves get the same order.
+        let captures_first = deferred && depth_remaining == 1 && probe.table_move.is_none() && {
+            noisy_moves(self.state.pos(), &mut moves);
+            !moves.is_empty()
+        };
+        if deferred && !captures_first {
             moves = legal_moves(self.state.pos());
             if moves.is_empty() {
                 return (self.terminal_value(Outcome::Drawn, ply), None);
             }
         }
-        let mut node_moves = self.node_moves(&context, &moves, probe.table_move);
+        let mut node_moves = NodeMoves::empty();
+        self.node_moves(&context, &moves, probe.table_move, &mut node_moves);
+        if captures_first {
+            node_moves.picker.expect_quiets();
+        }
         let depth_remaining = internal_iterative_reduction(depth_remaining, ply, probe.table_move);
         let futility_value = self.futility_value(&mut context, depth_remaining, window);
         let result = self.search_moves(

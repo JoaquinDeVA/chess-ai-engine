@@ -22,15 +22,22 @@ impl Search<'_> {
         table_move: Option<MoveId>,
         futility_value: Option<i32>,
     ) -> NodeResult {
-        // Bound by reference: the picker (a few KB) stays in the caller's frame.
-        let NodeMoves { picker, killers } = node_moves;
         let (ply, mover) = (context.ply, context.mover);
         let mut best_value = -INFINITE;
         let mut best_move = None;
         // Quiet moves searched without a cut, to be penalized when a later move cuts.
         let mut failed = MoveList::new();
         let mut tried = 0;
-        while let Some(m) = picker.next(self.state.pos()) {
+        loop {
+            let Some(m) = node_moves.picker.next(self.state.pos()) else {
+                if !node_moves.picker.awaits_quiets() {
+                    break;
+                }
+                self.add_quiet_moves(context, node_moves);
+                continue;
+            };
+            // Bound by reference: the picker (a few KB) stays in the caller's frame.
+            let NodeMoves { picker, killers } = &mut *node_moves;
             let index = tried;
             tried += 1;
             let id = move_id(&m);

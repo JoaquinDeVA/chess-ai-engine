@@ -3,6 +3,10 @@
 use shakmaty::{Color, Move, Piece, Role, Square};
 
 /// The pieces a move takes off and puts on the board.
+///
+/// Inlined: returned through memory, the list is written byte by byte and read back in wide loads,
+/// which stalls the processor on every move.
+#[inline(always)]
 pub(super) fn changes(mover: Color, m: &Move) -> ([(Piece, Square, bool); 4], usize) {
     let own = |role| Piece { color: mover, role };
     let other = |role| Piece {

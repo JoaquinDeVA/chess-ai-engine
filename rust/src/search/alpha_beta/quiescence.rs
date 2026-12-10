@@ -45,7 +45,8 @@ impl Search<'_> {
         }
         let mut moves = MoveList::new();
         noisy_moves(self.state.pos(), &mut moves);
-        let mut noisy = NoisyPicker::new(&mut moves);
+        let mut noisy = NoisyPicker::unscored(&mut moves);
+        noisy.score();
         self.search_horizon(window, plies_left, ply, &mut noisy, false, value)
     }
 

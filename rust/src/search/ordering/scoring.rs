@@ -49,17 +49,23 @@ pub struct NoisyPicker<'a> {
 }
 
 impl<'a> NoisyPicker<'a> {
-    pub fn new(moves: &'a mut MoveList) -> NoisyPicker<'a> {
-        let keys = moves
-            .iter()
-            .enumerate()
-            .map(|(incoming, m)| (noisy_score(m) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i32)
-            .collect();
+    /// A picker of `moves` yet to be scored with [`NoisyPicker::score`], where it stands:
+    /// returning a scored one would copy its 1 KB.
+    #[inline(always)]
+    pub fn unscored(moves: &'a mut MoveList) -> NoisyPicker<'a> {
         NoisyPicker {
             moves,
-            keys,
+            keys: ArrayVec::new(),
             cursor: 0,
         }
+    }
+
+    /// Give every move its key, once, before the first is asked for.
+    pub fn score(&mut self) {
+        let keys = self.moves.iter().enumerate().map(|(incoming, m)| {
+            (noisy_score(m) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i32
+        });
+        self.keys.extend(keys);
     }
 }
 
@@ -112,7 +118,9 @@ mod tests {
         let pos = position("1r2k3/P7/8/3q4/2P1N3/8/8/4K3 w - - 0 1");
         let mut moves = MoveList::new();
         noisy_moves(&pos, &mut moves);
-        let ordered: Vec<Move> = NoisyPicker::new(&mut moves).collect();
+        let mut picker = NoisyPicker::unscored(&mut moves);
+        picker.score();
+        let ordered: Vec<Move> = picker.collect();
         let names: Vec<String> = ordered
             .iter()
             .map(|m| m.to_uci(CastlingMode::Standard).to_string())

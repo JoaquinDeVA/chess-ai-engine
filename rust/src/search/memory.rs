@@ -19,7 +19,7 @@ pub struct Memory {
     pub(super) killers: Killers,
     pub(super) history: History,
     pub(super) continuation_history: ContinuationHistory,
-    pub diagnostics: SearchDiagnostics,
+    pub(super) diagnostics: SearchDiagnostics,
     /// The endgame tables the search probes inside the tree, if any.
     pub(super) tablebase: Option<Arc<EndgameTablebase>>,
 }
@@ -37,9 +37,23 @@ impl Memory {
         }
     }
 
-    /// The endgame tables to probe in the next searches (`None`: none).
+    /// The endgame tables to probe in the next searches (`None`: none). A change empties the
+    /// transposition table, whose values were found with the tables before.
     pub fn set_tablebase(&mut self, tablebase: Option<Arc<EndgameTablebase>>) {
+        let same = match (&self.tablebase, &tablebase) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.table.clear();
+        }
         self.tablebase = tablebase;
+    }
+
+    /// The counters of the searches (zero without `search-diagnostics`).
+    pub fn diagnostics(&self) -> SearchDiagnostics {
+        self.diagnostics
     }
 
     pub fn clear(&mut self) {
@@ -81,5 +95,29 @@ impl Memory {
 impl Default for Memory {
     fn default() -> Memory {
         Memory::new(DEFAULT_HASH_MB)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn only_a_change_of_tablebase_empties_the_table() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+        let open = || Arc::new(EndgameTablebase::open(&folder).unwrap());
+        let (first, second) = (open(), open());
+        let mut memory = Memory::new(1);
+        // From none to some, to other tables and back to none; each time then the same again.
+        for tablebase in [Some(first), Some(second), None] {
+            memory.table.store(1, 0, None, 1, (-1, 1));
+            memory.set_tablebase(tablebase.clone());
+            assert!(memory.table.is_empty());
+            memory.table.store(1, 0, None, 1, (-1, 1));
+            memory.set_tablebase(tablebase);
+            assert!(!memory.table.is_empty());
+        }
     }
 }

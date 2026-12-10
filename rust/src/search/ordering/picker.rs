@@ -11,16 +11,10 @@
 use arrayvec::ArrayVec;
 use shakmaty::{Chess, Color, Move, MoveList};
 
+use super::keys::{key, select, MAX_MOVES};
 use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
 use crate::board::{is_noisy, move_id, MoveId};
 
-/// Most moves of a position, the capacity of `MoveList`: a game reaches 218 at most, but a FEN
-/// with too much material reaches 270.
-pub(super) const MAX_MOVES: usize = 270;
-/// Bits of a key that hold the position before sorting.
-pub(super) const ORDER_BITS: u32 = 9;
-// The position before sorting must fit in those bits.
-const _: () = assert!(MAX_MOVES <= 1 << ORDER_BITS);
 /// Key of a capture found to lose material, until the last stage hands it out.
 const LOSING: i64 = i64::MIN;
 
@@ -51,12 +45,6 @@ pub struct MovePicker {
     table_move: Option<Move>,
     /// The quiet moves are still to be added.
     quiets_later: bool,
-}
-
-/// Key of a move that came `incoming`-th: the higher `score`, the earlier; at equal scores the
-/// lower `incoming`.
-fn key(score: i32, incoming: usize) -> i64 {
-    (i64::from(score) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i64
 }
 
 impl MovePicker {
@@ -209,17 +197,9 @@ impl MovePicker {
 
     /// The best of the moves from `cursor` to `end` by key, moved to `cursor`.
     fn select(&mut self, end: usize) -> Move {
-        // The best key is kept apart: reading it back through `best` is slower.
-        let (mut best, mut top) = (self.cursor, self.keys[self.cursor]);
-        for (i, &key) in self.keys[..end].iter().enumerate().skip(best + 1) {
-            if key > top {
-                (best, top) = (i, key);
-            }
-        }
-        self.moves.swap(self.cursor, best);
-        self.keys.swap(self.cursor, best);
+        let m = select(&mut self.moves, &mut self.keys[..end], self.cursor);
         self.cursor += 1;
-        self.moves[self.cursor - 1]
+        m
     }
 
     /// The next move of `pos` (the position the picker was built for), `None` when all were given.

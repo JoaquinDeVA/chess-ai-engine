@@ -4,18 +4,18 @@ use shakmaty::Move;
 
 /// Why the deepening ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StopReason {
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum StopReason {
     MaxDepth,
     Budget,
     Truncated,
 }
 
-/// One iteration of the deepening: depth, nodes and whether it was cut.
+/// One iteration of the deepening: depth and nodes.
 #[derive(Clone, Copy, Debug)]
 pub struct IterationInfo {
     pub depth: usize,
     pub nodes: u64,
-    pub truncated: bool,
 }
 
 /// What the main thread knows when an iteration is completed, for whoever follows the search.
@@ -39,12 +39,12 @@ pub struct Progress {
 #[derive(Clone, Debug)]
 pub struct Stats {
     pub nodes_visited: u64,
-    /// Whether the search was cut before it had any move.
-    pub truncated: bool,
     pub completed_depth: usize,
     /// Value of the last completed iteration for the side to move (see `SearchResult::value`),
     /// `None` if no iteration was completed.
-    pub value: Option<i32>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) value: Option<i32>,
     pub iterations: Vec<IterationInfo>,
-    pub stop_reason: StopReason,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) stop_reason: StopReason,
 }

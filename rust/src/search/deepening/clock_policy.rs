@@ -60,7 +60,7 @@ fn game_horizon(move_number: u32) -> f64 {
 
 /// Whether the deepening stops after completing `depth` in `seconds`: the soft limit, scaled by how
 /// settled the best move is, has passed, or the next iteration is not worth starting. The caller
-/// asks only from `control.min_depth` on, so the move always comes from a minimum of real search.
+/// asks only from `MIN_DEPTH` on, so the move always comes from a minimum of real search.
 pub(super) fn budget_spent(
     control: &Control,
     depth: usize,

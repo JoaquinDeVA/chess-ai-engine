@@ -51,10 +51,7 @@ fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
     let search_options = Options::default();
     let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
     let unlimited_clock = || 0.0;
-    let search_control = Control {
-        max_depth: BENCH_DEPTH,
-        ..Control::new(&limits, &unlimited_clock)
-    };
+    let search_control = Control::new(&limits, &unlimited_clock).with_max_depth(BENCH_DEPTH);
     let mut memory = Memory::new(DEFAULT_HASH_MB);
     let mut elapsed_seconds = 0.0;
     let mut total_nodes = 0u64;
@@ -125,13 +122,10 @@ pub fn time_to_depth(net: &Net, depth: usize, path: &str, limit: f64) -> Result<
             net,
             &mut memory,
             &Options::default(),
-            &Control {
-                max_depth: depth,
-                ..Control::new(&limits, &clock)
-            },
+            &Control::new(&limits, &clock).with_max_depth(depth),
         );
         let elapsed = clock();
-        totals.diagnostics = memory.diagnostics;
+        totals.diagnostics = memory.diagnostics();
         totals.add(&stats, elapsed, limit);
         let by_iteration: Vec<String> = stats
             .iterations

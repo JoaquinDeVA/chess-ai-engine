@@ -4,8 +4,9 @@
 use crate::board::MoveId;
 use crate::search::params;
 
-/// Plies a late quiet move is searched less: `0.75 + ln(depth)·ln(index) / 2.25`, one less when
-/// the history says the move has cut before, and never so many that the search falls below one ply.
+/// Plies a late quiet move is searched less: `lmr_base + ln(depth)·ln(index) / lmr_divisor` (see
+/// `search/params.rs`), one less when the history says the move has cut before, and never so many
+/// that the search falls below one ply.
 pub(super) fn late_move_reduction(
     depth_remaining: i32,
     index: usize,

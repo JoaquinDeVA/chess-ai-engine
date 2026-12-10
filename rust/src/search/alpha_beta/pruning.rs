@@ -3,7 +3,7 @@
 use shakmaty::{Chess, Color, Move, Position};
 
 use super::reductions::null_move_reduction;
-use super::{Arrival, NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
+use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
 use crate::board::gives_check;
 use crate::search::params;
 
@@ -45,7 +45,7 @@ impl Search<'_> {
             && context.ply > 0
             && depth_remaining >= params::null_move_from_depth()
             && !context.in_check
-            && has_pieces(self.state.pos(), context.mover))
+            && has_pieces(self.position.pos(), context.mover))
         {
             return None;
         }
@@ -55,19 +55,19 @@ impl Search<'_> {
         }
         // If passing the turn already cuts, playing a move will too: prune.
         let reduction = null_move_reduction(depth_remaining);
-        self.apply_null();
+        let undo = self.position.apply_null();
         let just_below_beta = Window {
             alpha: beta - NULL_WINDOW_WIDTH,
             beta,
         };
+        let passed = context.after_null(&self.position);
         let (reply, _) = self.node(
             just_below_beta.child(),
             depth_remaining - 1 - reduction,
-            context.ply + 1,
-            Arrival::NULL_MOVE,
+            passed,
         );
-        self.undo();
-        if !self.truncated && -reply >= beta {
+        self.position.undo(undo);
+        if !self.budget.truncated && -reply >= beta {
             return Some((beta, None));
         }
         None
@@ -101,7 +101,7 @@ impl Search<'_> {
             return false;
         }
         // A move that gives check is never skipped.
-        !gives_check(self.state.pos(), m)
+        !gives_check(self.position.pos(), m)
     }
 }
 

@@ -2,7 +2,7 @@
 
 use shakmaty::{Move, MoveList, Position};
 
-use super::{Search, Window};
+use super::{NodeContext, Search, Window};
 use crate::board::{has_legal_move, legal_moves, noisy_moves};
 use crate::search::ordering::{see_ge, NoisyPicker};
 use crate::search::scores::INFINITE;
@@ -15,25 +15,23 @@ impl Search<'_> {
         &mut self,
         window: Window,
         plies_left: u32,
-        ply: i32,
-        in_check: bool,
+        context: &NodeContext,
     ) -> i32 {
-        if in_check {
-            let evasions = legal_moves(self.state.pos());
-            if let Some(value) = self.finished_game_value(&evasions, ply) {
+        if context.in_check {
+            let evasions = legal_moves(self.position.pos());
+            if let Some(value) = self.finished_game_value(&evasions, context.ply) {
                 return value;
             }
             return self.search_horizon(
                 window,
                 plies_left,
-                ply,
+                context,
                 &mut evasions.iter().copied(),
-                true,
                 -INFINITE,
             );
         }
-        if self.state.is_drawn_out_of_check() {
-            if has_legal_move(self.state.pos()) {
+        if self.position.is_drawn_out_of_check() {
+            if has_legal_move(self.position.pos()) {
                 self.count_repetition_draw();
             }
             return 0;
@@ -44,10 +42,10 @@ impl Search<'_> {
             return value;
         }
         let mut moves = MoveList::new();
-        noisy_moves(self.state.pos(), &mut moves);
+        noisy_moves(self.position.pos(), &mut moves);
         let mut noisy = NoisyPicker::unscored(&mut moves);
         noisy.score();
-        self.search_horizon(window, plies_left, ply, &mut noisy, false, value)
+        self.search_horizon(window, plies_left, context, &mut noisy, value)
     }
 
     /// The best of `best_value` and the values of the `candidates`. They come by reference so a
@@ -56,26 +54,21 @@ impl Search<'_> {
         &mut self,
         mut window: Window,
         plies_left: u32,
-        ply: i32,
+        context: &NodeContext,
         candidates: &mut impl Iterator<Item = Move>,
-        in_check: bool,
         mut best_value: i32,
     ) -> i32 {
         for m in candidates {
-            if !in_check && !see_ge(self.state.pos(), &m, 0) {
+            if !context.in_check && !see_ge(self.position.pos(), &m, 0) {
                 continue;
             }
-            self.apply(m);
-            self.nodes += 1;
+            let undo = self.position.apply(m, &self.memory.table);
+            self.budget.nodes += 1;
             self.memory.diagnostics.quiescence_node();
-            let child_in_check = self.state.pos().is_check();
-            let value = -self.quiescence(
-                window.child(),
-                plies_left.saturating_sub(1),
-                ply + 1,
-                child_in_check,
-            );
-            self.undo();
+            let in_check = self.position.pos().is_check();
+            let child = NodeContext::new(&self.position, context.ply + 1, in_check);
+            let value = -self.quiescence(window.child(), plies_left.saturating_sub(1), &child);
+            self.position.undo(undo);
             best_value = best_value.max(value);
             if window.raise(best_value) {
                 break;

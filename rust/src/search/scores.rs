@@ -1,5 +1,7 @@
 //! Scores of the search: bounds, mate values and their conversion for the table.
 
+use crate::eval::EVAL_LIMIT;
+
 /// A bound beyond every value, the window of the root.
 pub const INFINITE: i32 = 32_000;
 /// Value of a mate on the board; a mate `n` plies from the root is worth `MATE - n` to the winner,
@@ -13,6 +15,10 @@ pub const MATE_BOUND: i32 = MATE - 1_000;
 /// (`EVAL_LIMIT`) and below every mate, so a tablebase win is worth more than any position the
 /// search judges and less than a mate it found.
 pub const TB_WIN: i32 = 20_000;
+
+// The order of the scores: evaluations, tablebase wins, mates and the bound beyond them all.
+const _: () =
+    assert!(EVAL_LIMIT < TB_WIN && TB_WIN < MATE_BOUND && MATE_BOUND < MATE && MATE < INFINITE);
 
 /// A value as the table keeps it: the distance to a mate counts from the node, not from the root.
 /// The map is increasing, so the bounds of the window can go through it as well.

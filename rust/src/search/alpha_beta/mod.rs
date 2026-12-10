@@ -3,21 +3,25 @@
 //! The search is a negamax: every value and window is that of the side to move at the node, so a
 //! parent searches a child inside `(-beta, -alpha)` and negates what it returns.
 //!
-//! `Search` holds the state of one search; the stages of a node live in one file each:
-//! `node.rs` (the order of the stages), `table_access.rs`, `budget.rs`, `move_list.rs`,
-//! `pruning.rs` and `reductions.rs` (the techniques), `move_loop.rs` and `child_search.rs`
-//! (the moves of the node), and `quiescence.rs` (the horizon).
+//! `Search` holds the state of one search, with the position and its evaluation in `position.rs`;
+//! the stages of a node live in one file each: `node.rs` (the order of the stages),
+//! `table_access.rs`, `tablebase_probe.rs`, `move_list.rs`, `pruning.rs` and `reductions.rs` (the
+//! techniques), `move_loop.rs` and `child_search.rs` (the moves of the node), and `quiescence.rs`
+//! (the horizon).
 
-mod budget;
 mod child_search;
 mod move_list;
 mod move_loop;
 mod node;
+mod position;
 mod principal_variation;
 mod pruning;
 mod quiescence;
 mod reductions;
 mod table_access;
+mod tablebase_probe;
+
+use std::sync::atomic::Ordering::Relaxed;
 
 use shakmaty::{Chess, Color, Move, Position};
 
@@ -26,11 +30,15 @@ use super::memory::Memory;
 use super::options::Options;
 use super::scores::{INFINITE, MATE};
 use crate::board::{legal_moves, move_id, GameState, MoveId, Outcome};
-use crate::eval::{Net, NetState, EVAL_LIMIT};
+use crate::eval::{Net, EVAL_LIMIT};
+use position::EvaluatedPosition;
 use principal_variation::PrincipalVariation;
 
 /// Width of the null window used by principal variation search: one unit of the score.
 const NULL_WINDOW_WIDTH: i32 = 1;
+
+/// The clock is read once every this many nodes: reading it costs about as much as a node.
+const CLOCK_EVERY_NODES: u64 = 2048;
 
 /// The bounds of a node for the side to move: a value at or below `alpha` fails low (the side has
 /// better elsewhere), one at or above `beta` fails high (the opponent will not allow it).
@@ -82,54 +90,97 @@ impl Window {
 /// A value and the best move found for it (`None` when the node has none to give).
 type NodeResult = (i32, Option<MoveId>);
 
-/// How a node was reached, as its parent knows it.
+/// What the stages of one node need to know about how it was reached and who moves.
 #[derive(Clone, Copy)]
-struct Arrival {
-    /// Whether the side to move at the node is in check.
-    in_check: bool,
-    /// Whether the node may try the null move (not twice in a row).
-    allow_null: bool,
-    /// Piece-and-target of the move that led here (`None` at the root and after a pass).
-    previous: Option<usize>,
-}
-
-impl Arrival {
-    const NULL_MOVE: Arrival = Arrival {
-        // The side that passed was not in check, so nothing attacks the other king either.
-        in_check: false,
-        allow_null: false,
-        previous: None,
-    };
-}
-
-/// What the stages of one node need to know about who moves and what was just played.
 struct NodeContext {
     ply: i32,
+    /// Whether the side to move at the node is in check.
     in_check: bool,
     mover: Color,
-    /// Piece-and-target of the move that led here (`None` at the root and after a pass).
+    /// Piece-and-target of the move that led here (`None` at the root, after a pass and in the
+    /// quiescence search).
     previous_piece_to: Option<usize>,
-    /// Whether the node may try the null move.
+    /// Whether the node may try the null move (not twice in a row).
     allow_null: bool,
+    /// The move the transposition table remembers for the node, once it has been asked.
+    table_move: Option<MoveId>,
     /// The static value of the node, evaluated at most once for all the techniques that ask for it.
     static_value: Option<i32>,
 }
 
-struct Search<'a> {
-    state: &'a mut GameState,
-    memory: &'a mut Memory,
-    options: &'a Options,
+impl NodeContext {
+    /// The context of the node at `position`, with no previous move.
+    fn new(position: &EvaluatedPosition, ply: i32, in_check: bool) -> NodeContext {
+        NodeContext {
+            ply,
+            in_check,
+            mover: position.turn(),
+            previous_piece_to: None,
+            allow_null: true,
+            table_move: None,
+            static_value: None,
+        }
+    }
+
+    /// The context of the child just played in `position` with the move `piece_to`.
+    fn child(&self, position: &EvaluatedPosition, piece_to: usize) -> NodeContext {
+        let in_check = position.pos().is_check();
+        NodeContext {
+            previous_piece_to: Some(piece_to),
+            ..NodeContext::new(position, self.ply + 1, in_check)
+        }
+    }
+
+    /// The context of the child reached by passing the turn.
+    fn after_null(&self, position: &EvaluatedPosition) -> NodeContext {
+        NodeContext {
+            allow_null: false,
+            // The side that passed was not in check, so nothing attacks the other king either.
+            ..NodeContext::new(position, self.ply + 1, false)
+        }
+    }
+}
+
+/// What a search has spent, and when it must stop: the stop flag, the node limit and the hard
+/// time limit.
+struct Budget<'a> {
     control: &'a Control<'a>,
-    /// How many places a helper thread of Lazy SMP turns the moves of the root (0: the main thread).
-    root_rotation: usize,
     nodes: u64,
-    /// Nodes the endgame tables answered.
-    tablebase_hits: u64,
+    /// Whether the search was cut.
     truncated: bool,
     /// Node count from which the clock is read again (it is read every `CLOCK_EVERY_NODES`).
     next_clock_check: u64,
-    /// Evaluation that follows the moves of the search.
-    net_state: NetState<'a>,
+}
+
+impl Budget<'_> {
+    /// Whether the search is out of budget (and stays so: a cut search is flagged `truncated`).
+    ///
+    /// All three limits are looked at on every call, so the clock schedule does not depend on
+    /// which of them cuts.
+    fn out_of_budget(&mut self) -> bool {
+        let stopped = self.control.stop.is_some_and(|flag| flag.load(Relaxed));
+        let out_of_nodes = self
+            .control
+            .node_limit
+            .is_some_and(|limit| self.nodes >= limit);
+        let out_of_time = self.nodes >= self.next_clock_check && {
+            self.next_clock_check = self.nodes + CLOCK_EVERY_NODES;
+            (self.control.clock)() >= self.control.limits.hard()
+        };
+        stopped || out_of_nodes || out_of_time || self.truncated
+    }
+}
+
+struct Search<'a> {
+    /// The position of the node being searched and the evaluation that follows its moves.
+    position: EvaluatedPosition<'a>,
+    memory: &'a mut Memory,
+    options: &'a Options,
+    budget: Budget<'a>,
+    /// How many places a helper thread of Lazy SMP turns the moves of the root (0: the main thread).
+    root_rotation: usize,
+    /// Nodes the endgame tables answered.
+    tablebase_hits: u64,
     /// Nodes spent under each root move, by move id (the clock reads how settled the best one is).
     root_nodes: Vec<(MoveId, u64)>,
     /// The line each node found best, the one of the root being the answer.
@@ -141,7 +192,7 @@ impl Search<'_> {
     /// quicker wins and slower losses are preferred.
     fn terminal_value(&self, outcome: Outcome, ply: i32) -> i32 {
         match outcome {
-            Outcome::Won(color) if color == self.state.turn() => MATE - ply,
+            Outcome::Won(color) if color == self.position.turn() => MATE - ply,
             Outcome::Won(_) => ply - MATE,
             Outcome::Drawn => 0,
         }
@@ -155,10 +206,10 @@ impl Search<'_> {
     /// Static value of the position for the side to move.
     fn static_value(&mut self) -> i32 {
         if cfg!(feature = "search-diagnostics") {
-            let in_table = self.memory.table.probe(&self.state.key()).is_some();
+            let in_table = self.memory.table.probe(&self.position.key()).is_some();
             self.memory.diagnostics.evaluation(in_table);
         }
-        self.net_state.score(self.state.pos())
+        self.position.score()
     }
 
     /// The static value of the node, evaluated once for all the techniques that ask for it.
@@ -166,28 +217,6 @@ impl Search<'_> {
         *context
             .static_value
             .get_or_insert_with(|| self.static_value())
-    }
-
-    /// Play `m` in the game state and in the incremental evaluation. The order matters: the child
-    /// key and the accumulator update read the position before the move, so both go before
-    /// `state.apply_keyed`.
-    fn apply(&mut self, m: Move) {
-        let child_key = crate::board::zobrist_after(self.state.pos(), self.state.key(), &m);
-        self.memory.table.prefetch(&child_key);
-        self.net_state.apply(self.state.pos(), &m);
-        self.state.apply_keyed(m, child_key);
-    }
-
-    /// Pass the turn in the game state and in the incremental evaluation.
-    fn apply_null(&mut self) {
-        self.net_state.apply_null();
-        self.state.apply_null();
-    }
-
-    /// Take back the last move played with [`Search::apply`] or [`Search::apply_null`].
-    fn undo(&mut self) {
-        self.state.undo();
-        self.net_state.undo();
     }
 }
 
@@ -237,34 +266,31 @@ pub(in crate::search) fn rotated_alpha_beta(
     control: &Control,
     rotation: usize,
 ) -> SearchResult {
-    let root = state.pos().clone();
+    let root: Chess = state.pos().clone();
     let mut search = Search {
-        state,
+        position: EvaluatedPosition::new(state, net),
         memory,
         options,
-        control,
+        budget: Budget {
+            control,
+            nodes: 0,
+            truncated: false,
+            next_clock_check: 0,
+        },
         root_rotation: rotation,
-        nodes: 0,
         tablebase_hits: 0,
-        truncated: false,
-        next_clock_check: 0,
-        net_state: NetState::new(net, &root),
         root_nodes: Vec::new(),
         pv: PrincipalVariation::new(),
     };
-    let arrival = Arrival {
-        in_check: root.is_check(),
-        allow_null: true,
-        previous: None,
-    };
-    let (value, best) = search.node(Window::FULL, max_depth, 0, arrival);
+    let context = NodeContext::new(&search.position, 0, root.is_check());
+    let (value, best) = search.node(Window::FULL, max_depth, context);
     let best_nodes: u64 = search
         .root_nodes
         .iter()
         .filter(|&&(id, _)| Some(id) == best)
         .map(|&(_, nodes)| nodes)
         .sum();
-    let best_share = best_nodes as f64 / search.nodes.max(1) as f64;
+    let best_share = best_nodes as f64 / search.budget.nodes.max(1) as f64;
     let mut line = search.pv.root_line().to_vec();
     if line.is_empty() {
         line.extend(best);
@@ -274,9 +300,9 @@ pub(in crate::search) fn rotated_alpha_beta(
     SearchResult {
         value,
         best,
-        nodes: search.nodes,
+        nodes: search.budget.nodes,
         tablebase_hits: search.tablebase_hits,
-        truncated: search.truncated,
+        truncated: search.budget.truncated,
         best_share,
         pv,
     }

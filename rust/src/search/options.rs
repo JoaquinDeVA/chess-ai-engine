@@ -10,10 +10,18 @@ const DEFAULT_QUIESCENCE_PLIES: u32 = 4;
 /// The shape of the tree of a search.
 #[derive(Clone, Debug)]
 pub struct Options {
-    pub quiescence_plies: u32,
+    pub(crate) quiescence_plies: u32,
     /// Ids (`board::MoveId`) of the only moves the root may play (`None`: all of them). The endgame
     /// tables use it to leave out the moves that throw the result away.
-    pub root_moves: Option<Vec<MoveId>>,
+    pub(crate) root_moves: Option<Vec<MoveId>>,
+}
+
+impl Options {
+    /// Restricts the root to `moves` (`None`: all of them).
+    pub fn with_root_moves(mut self, moves: Option<Vec<MoveId>>) -> Self {
+        self.root_moves = moves;
+        self
+    }
 }
 
 impl Default for Options {

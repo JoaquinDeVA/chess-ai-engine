@@ -164,7 +164,8 @@ impl UciEngine {
         let text = args.join(" ");
         let (name, value) = match text.split_once(" value ") {
             Some((name, value)) => (name, value.trim()),
-            None => (text.as_str(), ""),
+            // An empty value: the line ends at `value`.
+            None => (text.strip_suffix(" value").unwrap_or(&text), ""),
         };
         let name = name.strip_prefix("name ").unwrap_or(name).trim();
         // The names of the options do not distinguish upper and lower case (UCI).
@@ -177,11 +178,19 @@ impl UciEngine {
                     .parse::<bool>()
                     .map_err(|_| "Ponder needs true or false")?;
             }
-            "model" if value == MODEL_NAME => self.settings.net = self.settings.embedded.clone(),
             "model" => {
-                let text = std::fs::read_to_string(value)
-                    .map_err(|e| format!("Model is {MODEL_NAME} or a JSON file: {value}: {e}"))?;
-                self.settings.net = Arc::new(Net::from_json(&text)?);
+                self.settings.net = if value == MODEL_NAME {
+                    self.settings.embedded.clone()
+                } else {
+                    let text = std::fs::read_to_string(value).map_err(|e| {
+                        format!("Model is {MODEL_NAME} or a JSON file: {value}: {e}")
+                    })?;
+                    Arc::new(Net::from_json(&text)?)
+                };
+                // The table holds values of the network before.
+                if let Some(memory) = self.memory.as_mut() {
+                    memory.clear();
+                }
             }
             "book" => {
                 self.settings.book = match value {
@@ -255,33 +264,24 @@ impl UciEngine {
                 return;
             }
         }
-        let tables = self.tablebase_root_moves();
-        if let Some((names, _)) = tables.as_ref().filter(|_| direct) {
-            if let [only] = names.as_slice() {
-                println!("info string tablebase\nbestmove {only}");
-                return;
+        let asked = match self.moves_asked(&limits.search_moves) {
+            Ok(asked) => asked,
+            Err(error) => return Self::refuse_go(&error),
+        };
+        let root_moves = match (&self.settings.tablebase, self.position.state()) {
+            (Some(tables), Ok(state)) => tables.root_filter(state.pos(), asked.as_deref()),
+            _ => asked,
+        };
+        // A direct search asks for no moves, so a single one left is the answer of the tables.
+        if direct {
+            if let (Some([only]), Ok(state)) = (root_moves.as_deref(), self.position.state()) {
+                let moves = legal_moves(state.pos());
+                if let Some(best) = moves.iter().find(|m| move_id(m) == *only) {
+                    println!("info string tablebase\nbestmove {}", uci_string(best));
+                    return;
+                }
             }
         }
-        let root_moves = match self.moves_asked(&limits.search_moves) {
-            Err(error) => return Self::refuse_go(&error),
-            Ok(None) => tables.map(|(_, ids)| ids),
-            // Only the moves the tables leave; if none is among them, the ones asked.
-            Ok(Some(asked)) => Some(match tables {
-                Some((_, allowed)) => {
-                    let both: Vec<MoveId> = asked
-                        .iter()
-                        .copied()
-                        .filter(|id| allowed.contains(id))
-                        .collect();
-                    if both.is_empty() {
-                        asked
-                    } else {
-                        both
-                    }
-                }
-                None => asked,
-            }),
-        };
         let mut memory = self.memory.take().expect("memory is back after abandon");
         memory.set_tablebase(self.settings.tablebase.clone());
         self.running = Some(RunningSearch::start(
@@ -364,15 +364,6 @@ impl UciEngine {
             }
         }
         None
-    }
-
-    fn tablebase_root_moves(&self) -> Option<(Vec<String>, Vec<MoveId>)> {
-        let state = self.position.state().ok()?;
-        let moves = self.settings.tablebase.as_ref()?.root_moves(state.pos())?;
-        Some((
-            moves.iter().map(uci_string).collect(),
-            moves.iter().map(move_id).collect(),
-        ))
     }
 }
 

@@ -130,6 +130,25 @@ impl MovePicker {
         self.stage = Stage::Listed;
     }
 
+    /// Drops the quiet moves still to be handed out that `keep` rejects. It does nothing outside
+    /// that stage: killers, captures and a listed picker stay whole.
+    pub fn retain_quiets(&mut self, keep: impl Fn(&Move) -> bool) {
+        if !matches!(self.stage, Stage::Quiets) {
+            return;
+        }
+        // Keys never tie, so moving the kept moves around does not change their order.
+        let mut end = self.cursor;
+        for i in self.cursor..self.moves.len() {
+            if keep(&self.moves[i]) {
+                self.moves.swap(end, i);
+                self.keys.swap(end, i);
+                end += 1;
+            }
+        }
+        self.moves.truncate(end);
+        self.keys.truncate(end);
+    }
+
     /// The best of the moves from `cursor` to `end` by key, moved to `cursor`.
     fn select(&mut self, end: usize) -> Move {
         let mut best = self.cursor;
@@ -211,6 +230,7 @@ impl MovePicker {
 mod tests {
     use super::super::test_support::{position, quiet};
     use super::*;
+    use crate::board::gives_check;
     use shakmaty::{CastlingMode, Position, Role, Square};
 
     fn all(mut picker: MovePicker, pos: &Chess) -> Vec<Move> {
@@ -365,6 +385,25 @@ mod tests {
         // No captures and no history: every key ties on score, so the incoming order stays.
         let picker = picker_of(&moves, &[], &History::default());
         assert_eq!(all(picker, &pos), moves);
+    }
+
+    #[test]
+    fn dropping_quiet_moves_keeps_the_order_of_the_rest_and_the_losing_captures() {
+        // The queen can give check in several ways, and taking the defended pawn loses her.
+        let pos = position("4k3/8/2p5/3p4/8/8/8/3QK3 w - - 0 1");
+        let moves: Vec<Move> = pos.legal_moves().into_iter().collect();
+        let history = History::default();
+        let whole = all(picker_of(&moves, &[], &history), &pos);
+        let mut picker = picker_of(&moves, &[], &history);
+        assert_eq!(picker.next(&pos), Some(whole[0]));
+        picker.retain_quiets(|m| gives_check(&pos, m));
+        let kept: Vec<Move> = whole[1..]
+            .iter()
+            .filter(|m| m.is_capture() || gives_check(&pos, m))
+            .copied()
+            .collect();
+        assert!(kept.len() > 1 && kept.len() < whole.len() - 1);
+        assert_eq!(all(picker, &pos), kept);
     }
 
     #[test]

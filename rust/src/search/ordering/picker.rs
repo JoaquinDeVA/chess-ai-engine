@@ -38,7 +38,8 @@ enum Stage {
 }
 
 pub struct MovePicker {
-    /// Captures and promotions, then quiet killers, then the other quiet moves, each group in incoming order.
+    /// Captures and promotions, then quiet killers, both in incoming order until selected, then
+    /// the other quiet moves in any order.
     moves: MoveList,
     /// Selection keys by position in `moves` (those of the quiet killers are not read). Only as
     /// long as the list, so no node clears room it does not use.
@@ -117,7 +118,8 @@ impl MovePicker {
         );
     }
 
-    /// The quiet moves of `moves`, in one pass: the few killers are slid in front of the others.
+    /// The quiet moves of `moves`, in one pass: the few killers are swapped in front of the
+    /// others, whose place in the list does not matter because their keys never tie.
     fn push_quiets(
         &mut self,
         moves: &[Move],
@@ -132,8 +134,11 @@ impl MovePicker {
                 self.table_move = Some(*m);
             }
             if killers.contains(&id) {
-                self.moves.insert(self.killers_end, *m);
-                self.keys.insert(self.killers_end, 0);
+                self.moves.push(*m);
+                self.keys.push(0);
+                let last = self.moves.len() - 1;
+                self.moves.swap(self.killers_end, last);
+                self.keys.swap(self.killers_end, last);
                 self.killers_end += 1;
             } else {
                 let continuation = continuation_history
@@ -170,7 +175,7 @@ impl MovePicker {
     }
 
     /// Append `m` with the key of `score`. Its position in the list breaks ties: moves arrive in
-    /// incoming order, and the killers slid in between do not change which came first.
+    /// incoming order, and the killers in between do not change which came first.
     fn push(&mut self, m: Move, score: i32) {
         self.keys.push(key(score, self.moves.len()));
         self.moves.push(m);

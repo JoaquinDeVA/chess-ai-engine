@@ -135,10 +135,11 @@ impl MovePicker {
 
     /// The best of the moves from `cursor` to `end` by key, moved to `cursor`.
     fn select(&mut self, end: usize) -> Move {
-        let mut best = self.cursor;
-        for i in self.cursor + 1..end {
-            if self.keys[i] > self.keys[best] {
-                best = i;
+        // The best key is kept apart: reading it back through `best` is slower.
+        let (mut best, mut top) = (self.cursor, self.keys[self.cursor]);
+        for (i, &key) in self.keys[..end].iter().enumerate().skip(best + 1) {
+            if key > top {
+                (best, top) = (i, key);
             }
         }
         self.moves.swap(self.cursor, best);

@@ -6,7 +6,7 @@ mod changes;
 mod kpz;
 mod logit;
 
-pub use logit::EVAL_LIMIT;
+pub(crate) use logit::EVAL_LIMIT;
 
 use shakmaty::{Board, Chess, Color, Move, Position};
 
@@ -139,7 +139,7 @@ impl<'a> NetState<'a> {
 impl NetState<'_> {
     /// The side to move in `pos` (the position before the move) plays `m`: each view adds the
     /// rows of the pieces that change.
-    pub fn apply(&mut self, pos: &Chess, m: &Move) {
+    pub(crate) fn apply(&mut self, pos: &Chess, m: &Move) {
         if self.is_kpz {
             return self.apply_kpz(pos, m);
         }
@@ -176,7 +176,7 @@ impl NetState<'_> {
     }
 
     /// The side to move passes (a null move): the accumulators of both sides stay as they are.
-    pub fn apply_null(&mut self) {
+    pub(crate) fn apply_null(&mut self) {
         self.step_up();
         let (parent, child) = self.parent_and_child();
         child.copy_from_slice(parent);
@@ -186,7 +186,7 @@ impl NetState<'_> {
     }
 
     /// Take back the last move played with `apply` or `apply_null`.
-    pub fn undo(&mut self) {
+    pub(crate) fn undo(&mut self) {
         self.top -= 1;
     }
 }
@@ -213,10 +213,13 @@ mod tests {
         captures: usize,
         /// Moves after which the king of a view was in another block.
         bucket_changes: usize,
+        /// Null moves played between the moves.
+        null_moves: usize,
     }
 
-    /// Plays random games, checking the incremental value against the full one after every move
-    /// and again after taking every move back; returns what the games went through.
+    /// Plays random games with null moves in between, checking the incremental value against the
+    /// full one after every move and again after taking every move back; returns what the games
+    /// went through.
     fn check_net(net: &Net) -> Seen {
         let mut seed = 12345u64;
         let mut pick = |n: usize| {
@@ -240,7 +243,21 @@ mod tests {
                 let mut pos = position_from_fen(start).unwrap();
                 let mut state = NetState::new(net, &pos);
                 let mut trail = Vec::new();
-                for _ in 0..80 {
+                for ply in 0..80 {
+                    // Every few plies the side to move passes, when it is not in check, and the
+                    // next move is played on top of the null one.
+                    if ply % 7 == 3 && !pos.is_check() {
+                        state.apply_null();
+                        trail.push(pos.clone());
+                        pos = pos.swap_turn().expect("not in check");
+                        assert!(
+                            (state.logit(&pos) - NetState::new(net, &pos).logit(&pos)).abs()
+                                < TOLERANCE,
+                            "{}",
+                            crate::board::fen_of(&pos)
+                        );
+                        seen.null_moves += 1;
+                    }
                     let moves = legal_moves(&pos);
                     if moves.is_empty() {
                         break;
@@ -275,6 +292,7 @@ mod tests {
         }
         assert!(seen.checked > 5000, "{}", seen.checked);
         assert!(seen.castles > 0 && seen.captures > 0);
+        assert!(seen.null_moves > 100, "{}", seen.null_moves);
         seen
     }
 

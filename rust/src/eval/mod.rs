@@ -5,9 +5,12 @@ mod accumulator;
 mod features;
 mod net;
 
-pub use accumulator::{NetState, EVAL_LIMIT};
-pub use features::{
-    encode, encode_kpz, Family, FeatureSet, FEATURES, INPUTS, KPZ_FEATURES, MAX_ENTRIES,
-    PIECE_INPUTS, THREAT_INPUTS,
+pub use accumulator::NetState;
+pub(crate) use accumulator::EVAL_LIMIT;
+#[cfg_attr(not(feature = "python"), allow(unused_imports))]
+pub(crate) use features::{
+    encode, encode_kpz, Family, FEATURES, INPUTS, KPZ_FEATURES, MAX_ENTRIES, PIECE_INPUTS,
 };
-pub use net::{Layer, Net, MAX_BUCKETS, SCHEMA, WIDTH_MULTIPLE};
+pub use net::Net;
+#[cfg_attr(not(feature = "python"), allow(unused_imports))]
+pub(crate) use net::{Layer, MAX_BUCKETS, SCHEMA, WIDTH_MULTIPLE};

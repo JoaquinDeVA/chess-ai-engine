@@ -1,23 +1,22 @@
 //! The sparse network: the accumulator, which [`NetState`](super::NetState) keeps move by move,
-//! and the output over both sides' accumulators, one linear unit per material bucket
-//! (`forward.rs`); reading a network from a file is `json.rs`. The rest of `eval/` reads the layers
-//! through the methods below.
+//! and the output over both sides' accumulators, one linear unit per material bucket; reading a
+//! network from a file is `json.rs`. The rest of `eval/` reads the layers through the methods
+//! below.
 
-mod forward;
 mod json;
 
-pub use json::SCHEMA;
+pub(crate) use json::SCHEMA;
 
 use super::features::Family;
 
 /// Most units of the output layer: one per piece count.
-pub const MAX_BUCKETS: usize = 32;
+pub(crate) const MAX_BUCKETS: usize = 32;
 
 /// The accumulator width is a multiple of this: the output reads it this many values at a time.
-pub const WIDTH_MULTIPLE: usize = 8;
+pub(crate) const WIDTH_MULTIPLE: usize = 8;
 
 /// One dense layer: `weights` is row-major `(fan_in, fan_out)`.
-pub struct Layer {
+pub(crate) struct Layer {
     fan_in: usize,
     fan_out: usize,
     weights: Vec<f32>,
@@ -25,8 +24,9 @@ pub struct Layer {
 }
 
 impl Layer {
-    /// A layer of `fan_in` inputs and `fan_out` units; [`Net::new`] checks the lengths.
-    pub fn new(fan_in: usize, fan_out: usize, weights: Vec<f32>, bias: Vec<f32>) -> Layer {
+    /// A layer of `fan_in` inputs and `fan_out` units; [`Net::with_family`] checks the lengths.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub(crate) fn new(fan_in: usize, fan_out: usize, weights: Vec<f32>, bias: Vec<f32>) -> Layer {
         Layer {
             fan_in,
             fan_out,
@@ -58,19 +58,17 @@ pub struct Net {
 }
 
 impl Net {
-    /// A network of the accumulator, whose width is a multiple of [`WIDTH_MULTIPLE`], and the output layer, which
-    /// reads both sides' accumulators, which share the accumulator's weights (its `fan_in` is twice
-    /// the accumulator width). The opponent's view of a piece is the other block of the same square;
-    /// the dense inputs (the threats) are the mover's alone and only reach the mover's half. The
-    /// output has one unit per material bucket, from 1 to 32 (see [`Net::bucket`]). The shapes are
-    /// checked.
-    pub fn new(accumulator: Layer, output: Layer) -> Result<Net, String> {
-        Net::with_family(Family::PstThreats, accumulator, output)
-    }
-
-    /// Like [`Net::new`] for a network over the inputs of `family`, whose first layer must have
-    /// its rows.
-    pub fn with_family(family: Family, accumulator: Layer, output: Layer) -> Result<Net, String> {
+    /// A network over the inputs of `family`: the accumulator, which has a row per input and whose
+    /// width is a multiple of [`WIDTH_MULTIPLE`], and the output layer, which reads both sides'
+    /// accumulators, which share the accumulator's weights (its `fan_in` is twice the accumulator
+    /// width). The opponent's view of a piece is the other block of the same square; the dense
+    /// inputs (the threats) are the mover's alone and only reach the mover's half. The output has
+    /// one unit per material bucket, from 1 to 32 (see [`Net::bucket`]). The shapes are checked.
+    pub(crate) fn with_family(
+        family: Family,
+        accumulator: Layer,
+        output: Layer,
+    ) -> Result<Net, String> {
         let inputs = family.set().inputs;
         if accumulator.fan_in != inputs {
             return Err(format!(
@@ -146,6 +144,34 @@ impl Net {
     pub(super) fn first_bias(&self) -> &[f32] {
         &self.accumulator.bias
     }
+
+    /// The logit from the accumulators of the mover (with its dense inputs already added) and of
+    /// its rival, each clipped to `[0, 1]`, weighted by the two halves of the output unit of the
+    /// material bucket of `pieces` (the pieces on the board, kings included).
+    pub(in crate::eval) fn output(&self, mover: &[f32], rival: &[f32], pieces: usize) -> f32 {
+        let bucket = self.bucket(pieces);
+        let width = self.width();
+        let weights = &self.columns[2 * width * bucket..2 * width * (bucket + 1)];
+        let mut lanes = [0.0f32; WIDTH_MULTIPLE];
+        add_clipped_lanes(&mut lanes, mover, &weights[..width]);
+        add_clipped_lanes(&mut lanes, rival, &weights[width..]);
+        self.output_bias[bucket] + lanes.iter().sum::<f32>()
+    }
+}
+
+/// Adds to `lanes` the products of `acc`, each value clipped to `[0, 1]` as the accumulator is
+/// read, with `weights`, [`WIDTH_MULTIPLE`] lanes at a time so that the compiler can use vector
+/// instructions (a single running sum would have to add the terms one after another). The length
+/// of both is a multiple of it (`Net::with_family` checks the width).
+#[inline(always)]
+fn add_clipped_lanes(lanes: &mut [f32; WIDTH_MULTIPLE], acc: &[f32], weights: &[f32]) {
+    let weights = &weights.as_chunks::<WIDTH_MULTIPLE>().0[..acc.len() / WIDTH_MULTIPLE];
+    for (x, w) in acc.as_chunks::<WIDTH_MULTIPLE>().0.iter().zip(weights) {
+        let x = x.map(|v| v.clamp(0.0, 1.0));
+        for lane in 0..WIDTH_MULTIPLE {
+            lanes[lane] += x[lane] * w[lane];
+        }
+    }
 }
 
 /// The weights of `layer` by unit: unit `u` is `[u * fan_in..(u + 1) * fan_in]`.
@@ -192,7 +218,11 @@ mod tests {
     use crate::eval::INPUTS;
 
     fn net(width: usize, buckets: usize) -> Result<Net, String> {
-        Net::new(layer(INPUTS, width, 1), layer(2 * width, buckets, 2))
+        Net::with_family(
+            Family::PstThreats,
+            layer(INPUTS, width, 1),
+            layer(2 * width, buckets, 2),
+        )
     }
 
     #[test]
@@ -211,7 +241,9 @@ mod tests {
         let huge = 1usize << 62;
         let accumulator = Layer::new(INPUTS, huge, vec![], vec![]);
         let output = Layer::new(2 * huge, 1, vec![], vec![]);
-        let error = Net::new(accumulator, output).err().unwrap();
+        let error = Net::with_family(Family::PstThreats, accumulator, output)
+            .err()
+            .unwrap();
         assert!(error.contains("overflows"), "{error}");
     }
 
@@ -220,11 +252,13 @@ mod tests {
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let mut accumulator = layer(INPUTS, 8, 1);
             accumulator.weights[3] = bad;
-            let error = Net::new(accumulator, layer(16, 1, 2)).err().unwrap();
+            let error = Net::with_family(Family::PstThreats, accumulator, layer(16, 1, 2))
+                .err()
+                .unwrap();
             assert!(error.contains("not finite"), "{error}");
             let mut output = layer(16, 1, 2);
             output.bias[0] = bad;
-            assert!(Net::new(layer(INPUTS, 8, 1), output).is_err());
+            assert!(Net::with_family(Family::PstThreats, layer(INPUTS, 8, 1), output).is_err());
         }
     }
 
@@ -243,7 +277,7 @@ mod tests {
     fn each_bucket_reads_its_column_of_the_row_major_output_layer() {
         let output = layer(16, 8, 2);
         let (weights, bias) = (output.weights.clone(), output.bias.clone());
-        let net = Net::new(layer(INPUTS, 8, 1), output).unwrap();
+        let net = Net::with_family(Family::PstThreats, layer(INPUTS, 8, 1), output).unwrap();
         let mover: Vec<f32> = (0..8).map(|i| i as f32 / 7.0).collect();
         let rival: Vec<f32> = (0..8).map(|i| 1.5 - i as f32 / 4.0).collect();
         for pieces in [3, 7, 12, 18, 21, 26, 30, 32] {

@@ -26,14 +26,14 @@ struct PyEvaluator {
 
 #[pymethods]
 impl PyEvaluator {
-    /// Build the network from its accumulator and its output layer (see `Net::new`).
+    /// Build the network from its accumulator and its output layer (see `Net::with_family`).
     ///
     /// Each layer is a Python `(weights, bias)` pair. Weights are copied into Rust-owned storage.
     ///
     /// `features` names the inputs of the first layer, whose rows it must have (see
     /// `FEATURE_SETS`).
     #[staticmethod]
-    #[pyo3(signature = (accumulator, output, features = "pst_threats"))]
+    #[pyo3(signature = (accumulator, output, features = FEATURES))]
     fn network(
         accumulator: (PyReadonlyArray2<f64>, PyReadonlyArray1<f64>),
         output: (PyReadonlyArray2<f64>, PyReadonlyArray1<f64>),
@@ -89,7 +89,7 @@ impl PyEvaluator {
 /// (from `piece_inputs` for `pawn_inputs` rows) becomes the other block of 64 inside its kind;
 /// the dense rows are the mover's alone and have no rival's row.
 #[pyfunction]
-#[pyo3(signature = (fens, features = "pst_threats"))]
+#[pyo3(signature = (fens, features = FEATURES))]
 #[allow(clippy::type_complexity)]
 fn encode_many<'py>(
     py: Python<'py>,
@@ -170,11 +170,10 @@ mod _core {
         module.add("FEATURES", crate::eval::FEATURES)?;
         module.add("INPUTS", crate::eval::INPUTS)?;
         module.add("PIECE_INPUTS", crate::eval::PIECE_INPUTS)?;
-        module.add("THREAT_INPUTS", crate::eval::THREAT_INPUTS)?;
         module.add("MAX_ENTRIES", crate::eval::MAX_ENTRIES)?;
         // The sizes of each family of inputs, by its `features` name.
         let sets = PyDict::new(module.py());
-        for family in [Family::PstThreats, Family::PstThreatsKpz] {
+        for &family in Family::ALL {
             let set = family.set();
             let sizes = PyDict::new(module.py());
             sizes.set_item("inputs", set.inputs)?;

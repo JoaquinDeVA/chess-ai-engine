@@ -183,6 +183,16 @@ Two more SPRTs, both [−5, 0] against `6f55e63` at the same time control, `Hash
 | `sprt_carril_c_ordenacion_vs_base` | quiet-only killers and quiet promotions ordered with the noisy moves (`3b58758`) against `6f55e63` | 2,390 (1,195 rounds) | +13.7 ± 9.8 | +2.16 | no verdict (stopped 2026-12-09); kept |
 | `sprt_carril_c_tt_exact_vs_base` | transposition-table bounds classified against the window narrowed by the table, against `6f55e63` | 2,200 (1,100 rounds) | −12.6 ± 10.3 | −1.39 | no verdict (stopped 2026-12-09); discarded |
 
+Five more SPRTs [−5, 0] against `3b58758`, same time control, `Hash` and thread count, were stopped by hand on 2026-12-10 without a verdict; the two with a positive estimate were kept. Neither of the two was measured together with the other. Figures are the last `state.json` and `llr.csv` of each job in `data/results/roundrobin/`.
+
+| job | A against B | games | Elo (95 %) | LLR | state |
+|---|---|---|---|---|---|
+| `sprt_audit_tt_16b_vs_base` | 16-byte transposition table slot (`d59a4bb`) | 1,600 (800 rounds) | +10.4 ± 12.2 | +1.13 | no verdict (stopped 2026-12-10); kept |
+| `sprt_audit_futility_mate_vs_base` | no futility pruning while every searched move is mated (`48e9944`) | 1,600 (800 rounds) | +9.1 ± 11.6 | +1.05 | no verdict (stopped 2026-12-10); kept |
+| `sprt_audit_una_jugada_vs_base` | a forced move is played after depth 4 on a game clock | 1,800 (900 rounds) | −1.5 ± 10.8 | +0.02 | no verdict (stopped 2026-12-10); discarded |
+| `sprt_audit_iteracion_parcial_vs_base` | the better move of a cut iteration is kept, and `movetime` is used in full | 1,994 (997 rounds) | −9.4 ± 10.3 | −0.93 | no verdict (stopped 2026-12-10); discarded |
+| `sprt_audit_evasiones_ordenadas_vs_base` | check evasions ordered in the quiescence search | 2,000 (1,000 rounds) | −13.2 ± 10.9 | −1.33 | no verdict (stopped 2026-12-10); discarded |
+
 `legal_after_prune` (2026-11-22 on) keeps its `llr.csv` in `data/results/roundrobin/legal_after_prune/`.
 
 The binaries of `cont_history`, `history_gravity` and `futility_margin_90` were built on top of countermove ordering and

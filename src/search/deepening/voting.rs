@@ -41,7 +41,7 @@ pub(super) fn vote(main: (usize, i32, Option<Move>), reports: &[Report]) -> Opti
 
 /// Margin of the vote, in units of the score: keeps the thread with the lowest value from weighing
 /// zero (about 0.01 of expected score near an even position).
-const VOTE_MARGIN: i32 = 7;
+const VOTE_MARGIN: i32 = 11;
 
 #[cfg(test)]
 mod tests {

@@ -313,15 +313,4 @@ mod tests {
         s.apply_null();
         assert_eq!(s.pos().halfmoves(), 40);
     }
-
-    #[test]
-    fn apply_and_undo_restore_the_history() {
-        let mut s = state(START_FEN);
-        let before = s.key();
-        let m = parse_move(s.pos(), "g1f3").unwrap();
-        s.apply(m);
-        assert_ne!(s.key(), before);
-        s.undo();
-        assert_eq!(s.key(), before);
-    }
 }

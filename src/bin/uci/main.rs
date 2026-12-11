@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use chess_core::eval::{
-    resolve_model_path, Net, ACTIVATION, FEATURES, INPUTS, MAX_BUCKETS, MAX_ENTRIES, PERSPECTIVE,
-    PIECE_INPUTS, SCHEMA, THREAT_INPUTS, WIDTH_MULTIPLE,
+    resolve_model_path, Net, ACTIVATION, FEATURES, INPUTS, KING_BUCKETS, MAX_BUCKETS, MAX_ENTRIES,
+    PERSPECTIVE, PIECE_INPUTS, SCHEMA, THREAT_INPUTS, WIDTH_MULTIPLE,
 };
 
 use bench::{bench, time_to_depth};
@@ -26,7 +26,7 @@ mod search_job;
 /// uci bench [repetitions] [model.json]
 /// uci ttd <depth> <positions> [limit_s] [model.json]
 /// uci schema
-/// uci encode [--features pst_threats] [--stream]
+/// uci encode [--features pst_threats_kb8] [--stream]
 /// uci eval-batch <model-spec-or-path> [--format bin|text]
 /// uci spsa    (only with the `tune` feature)
 /// uci
@@ -35,7 +35,7 @@ mod search_job;
 /// `bench` measures fixed-position search performance, `ttd` measures the time to reach a
 /// depth for one FEN per line, and no mode starts the interactive UCI protocol on `stdin`.
 fn main() {
-    const USAGE: &str = "usage: uci [bench [repetitions] [model] | ttd <depth> <positions> [limit_s] [model] | schema | encode [--features pst_threats] [--stream] | eval-batch <model> [--format bin|text] | spsa]";
+    const USAGE: &str = "usage: uci [bench [repetitions] [model] | ttd <depth> <positions> [limit_s] [model] | schema | encode [--features pst_threats_kb8] [--stream] | eval-batch <model> [--format bin|text] | spsa]";
     match std::env::args().nth(1).as_deref() {
         Some("ttd") => run_time_to_depth(),
         Some("bench") => run_bench(),
@@ -168,13 +168,15 @@ fn print_schema() {
         "perspectives": [PERSPECTIVE],
         "width_multiple": WIDTH_MULTIPLE,
         "max_output_buckets": MAX_BUCKETS,
+        "king_buckets": KING_BUCKETS,
         "piece_inputs": PIECE_INPUTS,
         "feature_sets": {
-            "pst_threats": {
+            (FEATURES): {
                 "inputs": INPUTS,
                 "piece_inputs": PIECE_INPUTS,
                 "dense_inputs": THREAT_INPUTS,
                 "max_entries": MAX_ENTRIES,
+                "king_buckets": KING_BUCKETS,
             }
         },
     });

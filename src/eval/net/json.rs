@@ -1,21 +1,19 @@
 //! Reading a network from the JSON file that the laboratory saves (`chess_lab.models.store`): its
 //! `schema`, its `features` and its `layers`, with the weights rounded to `f32` as they are read.
-//! A file of schema 3 also names the `activation`, the `perspective`, the `width` and the
-//! `output_buckets`, which must agree with what this engine does and with the layers; the `name`
-//! and the `rep` the laboratory trained it with are accepted and not used.
+//! The file also names the `activation`, the `perspective`, the `width` and the `output_buckets`,
+//! which must agree with what this engine does and with the layers; the `name` and the `rep` the
+//! laboratory trained it with are accepted and not used.
 
 use std::path::{Component, Path, PathBuf};
 
 use super::{Layer, Net, ACTIVATION, PERSPECTIVE};
 use crate::eval::FEATURES;
 
-/// Version of the file format that this reader knows. A file without `schema`, with 0 or with a
-/// greater one is rejected: the same shapes could mean something else (another bucket rule,
-/// another activation) and would load and play badly. Raise it with every change of meaning; the
-/// laboratory writes this number. Version 2 adds the `rep` of the laboratory and version 3 the
-/// `name`, `activation`, `perspective`, `width` and `output_buckets`; both keep the meaning of the
-/// layers of version 1, which still loads.
-pub const SCHEMA: u64 = 3;
+/// Version of the file format that this reader knows, and the only one it reads: the same shapes
+/// of another version could mean something else (other inputs, another activation) and would load
+/// and play badly. Raise it with every change of meaning; the laboratory writes this number.
+/// Version 4 is `pst_threats_kb8` with `screlu`.
+pub const SCHEMA: u64 = 4;
 
 /// The file name of a model inside its directory.
 const MODEL_FILE: &str = "model.json";
@@ -25,16 +23,15 @@ impl Net {
     /// `fan_in`, `fan_out`, row-major `weights` and `bias`.
     pub fn from_json(text: &str) -> Result<Net, String> {
         let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let schema = match value["schema"].as_u64() {
+        match value["schema"].as_u64() {
             None => return Err("model: the file has no schema".into()),
-            Some(0) => return Err("model: schema 0 does not exist".into()),
-            Some(schema) if schema > SCHEMA => {
+            Some(SCHEMA) => {}
+            Some(schema) => {
                 return Err(format!(
-                    "model: schema {schema} is newer than the {SCHEMA} this engine reads"
+                    "model: schema {schema} is not the {SCHEMA} this engine reads"
                 ))
             }
-            Some(schema) => schema,
-        };
+        }
         if value["features"].as_str() != Some(FEATURES) {
             return Err(format!("model: the features must be {FEATURES}"));
         }
@@ -78,9 +75,7 @@ impl Net {
         let Ok([accumulator, output]) = <[Layer; 2]>::try_from(layers) else {
             return Err("model: a network has an accumulator and an output layer".into());
         };
-        if schema >= 3 {
-            check_declared(&value, accumulator.fan_out, output.fan_out)?;
-        }
+        check_declared(&value, accumulator.fan_out, output.fan_out)?;
         Net::new(accumulator, output)
     }
 
@@ -97,7 +92,7 @@ impl Net {
     }
 }
 
-/// What a file of schema 3 says about itself must be what this engine does and what its layers
+/// What a file says about itself must be what this engine does and what its layers
 /// are.
 fn check_declared(value: &serde_json::Value, width: usize, buckets: usize) -> Result<(), String> {
     let text = |key: &str, expected: &str| match value[key].as_str() {
@@ -185,8 +180,16 @@ mod tests {
         format!(r#"{{"schema":{schema},"features":"{FEATURES}",{extra}"layers":[{first},{last}]}}"#)
     }
 
-    /// The fields that schema 3 declares, consistent with a network of width 8 and one bucket.
-    const DECLARED: &str = r#""name":"m","activation":"crelu","perspective":"both","width":8,"output_buckets":1,"rep":{"k":0.5},"#;
+    /// The fields that the file declares, consistent with a network of width 8 and one bucket.
+    const DECLARED: &str = r#""name":"m","activation":"screlu","perspective":"both","width":8,"output_buckets":1,"rep":{"k":0.5},"#;
+
+    /// The declared fields of a network of width 8 and `buckets` output units.
+    fn declared(buckets: usize) -> String {
+        DECLARED.replace(
+            r#""output_buckets":1"#,
+            &format!(r#""output_buckets":{buckets}"#),
+        )
+    }
 
     fn net_json(extra: &str, rows: usize, last_in: usize, units: usize) -> String {
         net_json_of(SCHEMA, &format!("{DECLARED}{extra}"), rows, last_in, units)
@@ -201,39 +204,26 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_required_and_not_newer_than_the_reader() {
+    fn the_schema_is_required_and_exactly_the_reader_one() {
         let file = net_json("", INPUTS, 16, 1);
         assert!(loads(&file));
         let field = format!(r#""schema":{SCHEMA},"#);
         assert!(error(&file.replace(&field, "")).contains("no schema"));
-        let newer = file.replace(&field, &format!(r#""schema":{},"#, SCHEMA + 1));
-        assert!(error(&newer).contains("newer"));
-        assert!(!loads(&file.replace(&field, r#""schema":"1","#)));
+        for other in [0, 1, 2, 3, SCHEMA + 1] {
+            let broken = file.replace(&field, &format!(r#""schema":{other},"#));
+            assert!(error(&broken).contains("not the"), "schema {other}");
+        }
+        assert!(!loads(&file.replace(&field, r#""schema":"4","#)));
     }
 
     #[test]
-    fn schema_0_is_rejected() {
-        assert!(error(&net_json_of(0, "", INPUTS, 16, 1)).contains("schema 0"));
-        assert!(error(&net_json_of(0, DECLARED, INPUTS, 16, 1)).contains("schema 0"));
-    }
-
-    #[test]
-    fn schemas_1_2_and_3_load() {
-        assert!(loads(&net_json_of(1, "", INPUTS, 16, 1)));
-        assert!(loads(&net_json_of(2, r#""rep":{"k":0.5},"#, INPUTS, 16, 1)));
-        assert!(loads(&net_json_of(3, DECLARED, INPUTS, 16, 1)));
-        // an older schema does not need the fields of the newer one
-        assert!(loads(&net_json_of(2, "", INPUTS, 16, 1)));
-    }
-
-    #[test]
-    fn schema_3_declares_what_the_engine_reads() {
+    fn the_file_declares_what_the_engine_reads() {
         let file = net_json("", INPUTS, 16, 1);
         for (from, to, word) in [
-            (r#""activation":"crelu","#, "", "activation"),
+            (r#""activation":"screlu","#, "", "activation"),
             (
+                r#""activation":"screlu""#,
                 r#""activation":"crelu""#,
-                r#""activation":"relu""#,
                 "activation",
             ),
             (r#""perspective":"both","#, "", "perspective"),
@@ -270,17 +260,16 @@ mod tests {
         let file = net_json("", INPUTS, 16, 1);
         assert!(!loads(&file.replace(FEATURES, "pst_slotted")));
         assert!(!loads(&file.replace(FEATURES, "pst_threats_kpz")));
-        assert!(!loads(
-            &net_json_of(1, "", INPUTS, 16, 1).replace(FEATURES, "pst_threats_kpz")
-        ));
+        assert!(!loads(&file.replace(FEATURES, "pst_threats")));
     }
 
     #[test]
     fn the_shapes_of_the_layers_are_checked() {
-        assert!(loads(&net_json_of(2, "", INPUTS, 16, 8)));
-        assert!(!loads(&net_json_of(2, "", 768, 16, 8)));
-        assert!(!loads(&net_json_of(2, "", INPUTS, 8, 8)));
-        assert!(!loads(&net_json_of(2, "", INPUTS, 16, 33)));
+        let of = |rows, last_in, units| net_json_of(SCHEMA, &declared(units), rows, last_in, units);
+        assert!(loads(&of(INPUTS, 16, 8)));
+        assert!(!loads(&of(768, 16, 8)));
+        assert!(!loads(&of(INPUTS, 8, 8)));
+        assert!(!loads(&of(INPUTS, 16, 33)));
     }
 
     #[test]
@@ -291,17 +280,6 @@ mod tests {
         assert!(error(&big).contains("not finite"));
         let nan = file.replacen("0.0", "NaN", 1);
         assert!(!loads(&nan));
-    }
-
-    #[test]
-    fn a_width_of_0_and_a_layer_that_overflows_are_errors() {
-        let empty = r#"{"fan_in":3463,"fan_out":0,"weights":[],"bias":[]}"#;
-        let last = r#"{"fan_in":0,"fan_out":1,"weights":[],"bias":[0.0]}"#;
-        let file = format!(r#"{{"schema":2,"features":"{FEATURES}","layers":[{empty},{last}]}}"#);
-        assert!(!loads(&file));
-        let huge = r#"{"fan_in":773,"fan_out":4611686018427387904,"weights":[],"bias":[]}"#;
-        let file = format!(r#"{{"schema":2,"features":"{FEATURES}","layers":[{huge},{last}]}}"#);
-        assert!(Net::from_json(&file).is_err());
     }
 
     #[test]

@@ -13,15 +13,14 @@ use crate::eval::net::Net;
 /// values 0 and 1.
 const PROBABILITY_CLIP: f64 = 1e-2;
 
-/// Units of the score per unit of log-odds: the score is in centipawns of the usual logistic scale
-/// (`400 / ln 10`), so a pawn up is about 100 and the margins of the techniques read as such. It is
-/// not the scale of the training targets (the Lichess curve, about 271.6 per logit): the margins of
-/// the search were tuned by SPRT on this one, so it only changes with a new SPRT of all of them.
-const SCORE_PER_LOGIT: f32 = 173.717_8;
+/// Units of the score per unit of log-odds: the inverse of the Lichess training curve slope
+/// (`1 / 0.00368208 ≈ 271.5856`), so search centipawns share the exact scale of the training
+/// targets. Search pruning margins were rescaled proportionally (`×1.5634`) pending SPSA re-tuning.
+const SCORE_PER_LOGIT: f32 = 271.585_63;
 
-/// Highest score of an evaluation, so that a mate is always beyond it. It is its own bound of the
-/// search, not derived from `PROBABILITY_CLIP`: it only has to stay below `MATE_BOUND`.
-pub(crate) const EVAL_LIMIT: i32 = 798;
+/// Highest score of an evaluation, so that a mate is always beyond it. Matches the `±4.595` logit
+/// bound of `PROBABILITY_CLIP` on `SCORE_PER_LOGIT` (`1248`), well below `TB_WIN` and `MATE_BOUND`.
+pub(crate) const EVAL_LIMIT: i32 = 1248;
 
 /// The logit in centipawns, clipped to `±EVAL_LIMIT`.
 fn centipawns(logit: f32) -> i32 {
@@ -87,16 +86,16 @@ mod tests {
 
     #[test]
     fn the_score_is_the_logit_in_centipawns_clipped_like_the_expected_score() {
-        assert_eq!(centipawns(1.0), 174);
-        assert_eq!(centipawns(-1.0), -174);
+        assert_eq!(centipawns(1.0), 272);
+        assert_eq!(centipawns(-1.0), -272);
         assert_eq!(centipawns(10.0), EVAL_LIMIT);
         assert_eq!(centipawns(-10.0), -EVAL_LIMIT);
     }
 
     #[test]
-    fn the_score_per_logit_is_the_elo_scale() {
-        let elo_scale = 400.0 / std::f64::consts::LN_10;
-        assert!((f64::from(SCORE_PER_LOGIT) - elo_scale).abs() < 1e-4);
+    fn the_score_per_logit_is_the_lichess_scale() {
+        let lichess_scale = 1.0 / 0.003_682_08_f64;
+        assert!((f64::from(SCORE_PER_LOGIT) - lichess_scale).abs() < 1e-4);
     }
 
     #[test]

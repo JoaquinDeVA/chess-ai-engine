@@ -79,9 +79,10 @@ mod tests {
 
     #[test]
     fn the_null_move_reduction_deepens_from_depth_six() {
-        assert_eq!(null_move_reduction(3), 2);
-        assert_eq!(null_move_reduction(5), 2);
-        assert_eq!(null_move_reduction(6), 3);
-        assert_eq!(null_move_reduction(12), 3);
+        let base = params::null_move_reduction_base();
+        assert_eq!(null_move_reduction(3), base);
+        assert_eq!(null_move_reduction(5), base);
+        assert_eq!(null_move_reduction(6), base + 1);
+        assert_eq!(null_move_reduction(12), base + 1);
     }
 }

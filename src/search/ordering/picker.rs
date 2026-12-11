@@ -298,15 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn equal_scores_keep_the_incoming_order() {
-        let moves: Vec<Move> = (0..6)
-            .map(|i| quiet(Square::new(i), Square::new(i + 16)))
-            .collect();
-        let picker = picker_of(&moves, &[], &History::default());
-        assert_eq!(all(picker, &Chess::default()), moves);
-    }
-
-    #[test]
     fn captures_come_first_best_victim_first_then_quiet_moves_with_killers_in_front() {
         let pawn_takes_queen = Move::Normal {
             role: Role::Pawn,

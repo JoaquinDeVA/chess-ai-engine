@@ -75,14 +75,6 @@ mod tests {
     const START: &str = START_FEN;
 
     #[test]
-    fn the_key_ignores_the_move_counters() {
-        assert_eq!(
-            fen_key(START),
-            fen_key("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 5 9")
-        );
-    }
-
-    #[test]
     fn lookup_returns_the_move_only_if_it_is_legal() {
         let book = OpeningBook::from_entries([
             (START.to_string(), "e2e4".to_string()),

@@ -39,7 +39,11 @@ fn a_capture_into_a_won_ending_is_worth_a_tablebase_win_at_any_depth() {
         ("4k3/8/8/8/3b4/8/8/3RK3 w - - 0 1", "d1d4"),
     ] {
         let (without, _) = two_plies(fen, false);
-        assert!(without.value.abs() < 800, "{fen}: {}", without.value);
+        assert!(
+            without.value.abs() <= crate::eval::EVAL_LIMIT,
+            "{fen}: {}",
+            without.value
+        );
         let (with, memory) = two_plies(fen, true);
         assert_eq!(with.value, TB_WIN, "{fen}");
         assert_eq!(

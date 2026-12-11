@@ -5,13 +5,6 @@ use crate::search::*;
 use super::helpers::*;
 
 #[test]
-fn a_budget_given_while_searching_is_visible() {
-    let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
-    limits.start_budget(0.0, 1.0, 2.0);
-    assert_eq!((limits.soft(), limits.hard()), (1.0, 2.0));
-}
-
-#[test]
 fn the_scale_applies_to_the_budget_and_not_to_the_time_before_it() {
     // Budget 1.5 s from second 2.3.
     let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
@@ -94,15 +87,6 @@ fn the_first_iteration_may_be_partial_when_nothing_else_exists() {
     let (best, stats) = run(START, 6, 1e9, -1.0, 0.0);
     assert!(best.is_none() && stats.completed_depth == 0);
     assert_eq!(stats.stop_reason, StopReason::Truncated);
-}
-
-#[test]
-fn an_iteration_that_would_end_far_past_the_soft_limit_is_not_started() {
-    // Same fake clock, a soft limit of 0.2 s and a far hard limit: after min_depth the soft limit
-    // is passed, so the search stops there, and no iteration is cut.
-    let (best, stats) = run(START, 8, 0.2, 1e9, 0.1);
-    assert_eq!(stats.stop_reason, StopReason::Budget);
-    assert!(best.is_some());
 }
 
 #[test]

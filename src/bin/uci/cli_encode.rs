@@ -5,31 +5,38 @@ use std::io::{self, BufRead, Read, Write};
 use chess_core::board::GameState;
 use chess_core::eval::{encode, FEATURES, MAX_ENTRIES, THREAT_INPUTS};
 
-/// One encoded position: the 1-based feature columns (0 pads) and the dense threat inputs.
+/// One encoded position: the 1-based feature columns (0 pads) of the view of the side to move
+/// and of its rival, and the dense threat inputs.
 struct Row {
-    index: [u16; MAX_ENTRIES],
+    mover: [u16; MAX_ENTRIES],
+    rival: [u16; MAX_ENTRIES],
     dense: [f32; THREAT_INPUTS],
 }
 
 fn encode_fen(fen: &str) -> Result<Row, String> {
     let state = GameState::from_moves(fen, &[])?;
-    let entries = encode(state.pos())?;
-    let mut index = [0u16; MAX_ENTRIES];
-    for (slot, (col, _)) in index.iter_mut().zip(entries.iter()) {
-        *slot = *col as u16 + 1;
-    }
-    let mut dense = [0f32; THREAT_INPUTS];
-    let tail = entries.len().min(THREAT_INPUTS);
-    for (slot, (_, value)) in dense.iter_mut().zip(entries[entries.len() - tail..].iter()) {
-        *slot = *value;
-    }
-    Ok(Row { index, dense })
+    let encoded = encode(state.pos())?;
+    let columns = |rows: &[usize]| {
+        let mut index = [0u16; MAX_ENTRIES];
+        for (slot, row) in index.iter_mut().zip(rows) {
+            *slot = *row as u16 + 1;
+        }
+        index
+    };
+    Ok(Row {
+        mover: columns(&encoded.mover),
+        rival: columns(&encoded.rival),
+        dense: encoded.dense,
+    })
 }
 
+/// The three blocks of a batch: every mover row, every rival row, every dense row.
 fn write_batch(out: &mut impl Write, rows: &[Row]) -> io::Result<()> {
-    for row in rows {
-        for v in row.index {
-            out.write_all(&v.to_le_bytes())?;
+    for view in [|r: &Row| r.mover, |r: &Row| r.rival] {
+        for row in rows {
+            for v in view(row) {
+                out.write_all(&v.to_le_bytes())?;
+            }
         }
     }
     for row in rows {
@@ -40,7 +47,7 @@ fn write_batch(out: &mut impl Write, rows: &[Row]) -> io::Result<()> {
     Ok(())
 }
 
-/// Runs `uci encode [--features pst_threats] [--stream]`.
+/// Runs `uci encode [--features pst_threats_kb8] [--stream]`.
 pub fn run() {
     let mut stream = false;
     let mut args = std::env::args().skip(2);
@@ -84,7 +91,7 @@ fn run_once() -> Result<(), String> {
     let mut out = io::BufWriter::new(io::stdout().lock());
     let io_err = |e: io::Error| e.to_string();
     out.write_all(b"CENC").map_err(io_err)?;
-    out.write_all(&1u32.to_le_bytes()).map_err(io_err)?;
+    out.write_all(&2u32.to_le_bytes()).map_err(io_err)?;
     out.write_all(&(rows.len() as u64).to_le_bytes())
         .map_err(io_err)?;
     out.write_all(&(MAX_ENTRIES as u32).to_le_bytes())

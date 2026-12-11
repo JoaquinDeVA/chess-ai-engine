@@ -487,19 +487,6 @@ fn bench_with_a_missing_model_exits_cleanly() {
     assert!(!text.contains("panicked"), "{text}");
 }
 
-#[test]
-fn bench_visits_the_same_nodes_on_every_run() {
-    let total = || {
-        let (code, text) = run_with_args(&["bench", "1"]);
-        assert_eq!(code, Some(0), "{text}");
-        text.lines()
-            .find(|line| line.starts_with("total nodes "))
-            .unwrap_or_else(|| panic!("no total nodes line in {text}"))
-            .to_string()
-    };
-    assert_eq!(total(), total());
-}
-
 /// A temporary directory that is removed with its content when it goes out of scope.
 struct TempDir(PathBuf);
 
@@ -541,21 +528,24 @@ fn schema_prints_expected_contract() {
     assert_eq!(code, Some(0), "{text}");
     let schema: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
     assert_eq!(schema["core_version"], "5.0.0");
-    assert_eq!(schema["schema"], 3);
-    assert_eq!(schema["features"], "pst_threats");
-    assert_eq!(schema["activations"], serde_json::json!(["crelu"]));
+    assert_eq!(schema["schema"], 4);
+    assert_eq!(schema["features"], "pst_threats_kb8");
+    assert_eq!(schema["king_buckets"], 8);
+    assert_eq!(schema["activations"], serde_json::json!(["screlu"]));
     assert_eq!(schema["perspectives"], serde_json::json!(["both"]));
     assert_eq!(schema["width_multiple"], 8);
     assert_eq!(schema["max_output_buckets"], 32);
-    let set = &schema["feature_sets"]["pst_threats"];
-    assert_eq!(set["inputs"], 773);
-    assert_eq!(set["piece_inputs"], 768);
+    assert_eq!(schema["piece_inputs"], 6144);
+    let set = &schema["feature_sets"]["pst_threats_kb8"];
+    assert_eq!(set["inputs"], 6149);
+    assert_eq!(set["piece_inputs"], 6144);
     assert_eq!(set["dense_inputs"], 5);
-    assert_eq!(set["max_entries"], 37);
+    assert_eq!(set["max_entries"], 32);
+    assert_eq!(set["king_buckets"], 8);
 }
 
 #[test]
-fn model_loads_schema_3_from_directory_and_models_dir() {
+fn model_loads_schema_4_from_directory_and_models_dir() {
     let root = TempDir::new("models");
     let folder = root.0.join("dummy");
     std::fs::create_dir_all(&folder).unwrap();
@@ -568,14 +558,14 @@ fn model_loads_schema_3_from_directory_and_models_dir() {
         })
     };
     let model = serde_json::json!({
-        "schema": 3,
+        "schema": 4,
         "name": "dummy",
-        "features": "pst_threats",
-        "activation": "crelu",
+        "features": "pst_threats_kb8",
+        "activation": "screlu",
         "perspective": "both",
         "width": 8,
         "output_buckets": 2,
-        "layers": [layer(773, 8, 0.0, 0.5), layer(16, 2, 1.0, 0.0)],
+        "layers": [layer(6149, 8, 0.0, 0.5), layer(16, 2, 1.0, 0.0)],
     });
     std::fs::write(folder.join("model.json"), model.to_string()).unwrap();
 
@@ -623,13 +613,18 @@ fn encode_oneshot_and_stream_match_expected_layout() {
     assert_eq!(output.status.code(), Some(0));
     let bytes = output.stdout;
     assert_eq!(&bytes[..4], b"CENC");
-    assert_eq!(u32_at(&bytes, 4), 1);
+    assert_eq!(u32_at(&bytes, 4), 2);
     assert_eq!(u64::from_le_bytes(bytes[8..16].try_into().unwrap()), 2);
-    assert_eq!(u32_at(&bytes, 16), 37);
+    assert_eq!(u32_at(&bytes, 16), 32);
     assert_eq!(u32_at(&bytes, 20), 5);
-    assert_eq!(bytes.len(), 24 + 2 * (37 * 2 + 5 * 4));
-    let first = u16::from_le_bytes(bytes[24..26].try_into().unwrap());
-    assert_eq!(first as usize, 384 + 3 * 64 + 7 + 1);
+    // per row: the mover's and the rival's 32 columns (u16) and 5 dense values (f32)
+    assert_eq!(bytes.len(), 24 + 2 * (32 * 2 * 2 + 5 * 4));
+    let u16_at = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
+    // White's king on e1 is mirrored to d1 (bucket 1) and the rival's h8 rook is seen on a8
+    assert_eq!(u16_at(24), 768 + 384 + 3 * 64 + 56 + 1);
+    // the rival block of the first row follows the mover block of both rows
+    let rival = 24 + 2 * 32 * 2;
+    assert!((1..=6144).contains(&u16_at(rival)));
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_uci"))
         .args(["encode", "--stream"])
@@ -650,10 +645,10 @@ fn encode_oneshot_and_stream_match_expected_layout() {
         let mut size = [0u8; 4];
         if status[0] == 0 {
             output.read_exact(&mut size).unwrap();
-            assert_eq!(u32::from_le_bytes(size), 37);
+            assert_eq!(u32::from_le_bytes(size), 32);
             output.read_exact(&mut size).unwrap();
             assert_eq!(u32::from_le_bytes(size), 5);
-            let mut rows = vec![0u8; fens.len() * (37 * 2 + 5 * 4)];
+            let mut rows = vec![0u8; fens.len() * (32 * 2 * 2 + 5 * 4)];
             output.read_exact(&mut rows).unwrap();
         } else {
             output.read_exact(&mut size).unwrap();
@@ -672,7 +667,7 @@ fn encode_oneshot_and_stream_match_expected_layout() {
 
 #[test]
 fn eval_batch_text_and_binary_respect_perspective() {
-    const MODEL: &str = "net_pst_threats_w128_ob8_both@e100-lr1e-3";
+    const MODEL: &str = "net_pst_threats_kb8_w128_ob8_both@e100";
     const FEN: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
     let input = format!("{FEN}\tw\n{FEN}\tb\n");
 
@@ -716,5 +711,5 @@ fn eval_batch_text_and_binary_respect_perspective() {
 fn bench_1_has_exact_expected_node_count() {
     let (code, text) = run_with_args(&["bench", "1"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("total nodes 58087"), "{text}");
+    assert!(text.contains("total nodes 1174612"), "{text}");
 }

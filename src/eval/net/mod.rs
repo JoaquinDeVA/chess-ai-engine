@@ -15,8 +15,8 @@ pub const MAX_BUCKETS: usize = 32;
 /// The accumulator width is a multiple of this: the output reads it this many values at a time.
 pub const WIDTH_MULTIPLE: usize = 8;
 
-/// The activation of the accumulator: each value clipped to `[0, 1]` as it is read.
-pub const ACTIVATION: &str = "crelu";
+/// The activation of the accumulator: each value clipped to `[0, 1]` and squared as it is read.
+pub const ACTIVATION: &str = "screlu";
 
 /// The output reads the accumulators of both sides, the mover's and the rival's.
 pub const PERSPECTIVE: &str = "both";
@@ -62,7 +62,7 @@ pub struct Net {
 }
 
 impl Net {
-    /// A network over the inputs of `pst_threats`: the accumulator, which has a row per input and whose
+    /// A network over the inputs of `pst_threats_kb8`: the accumulator, which has a row per input and whose
     /// width is a multiple of [`WIDTH_MULTIPLE`], and the output layer, which reads both sides'
     /// accumulators, which share the accumulator's weights (its `fan_in` is twice the accumulator
     /// width). The opponent's view of a piece is the other block of the same square; the dense
@@ -144,7 +144,7 @@ impl Net {
     }
 
     /// The logit from the accumulators of the mover (with its dense inputs already added) and of
-    /// its rival, each clipped to `[0, 1]`, weighted by the two halves of the output unit of the
+    /// its rival, each clipped to `[0, 1]` and squared, weighted by the two halves of the output unit of the
     /// material bucket of `pieces` (the pieces on the board, kings included).
     pub(in crate::eval) fn output(&self, mover: &[f32], rival: &[f32], pieces: usize) -> f32 {
         let bucket = self.bucket(pieces);
@@ -157,7 +157,7 @@ impl Net {
     }
 }
 
-/// Adds to `lanes` the products of `acc`, each value clipped to `[0, 1]` as the accumulator is
+/// Adds to `lanes` the products of `acc`, each value clipped to `[0, 1]` and squared as it is
 /// read, with `weights`, [`WIDTH_MULTIPLE`] lanes at a time so that the compiler can use vector
 /// instructions (a single running sum would have to add the terms one after another). The length
 /// of both is a multiple of it (`Net::new` checks the width).
@@ -165,7 +165,10 @@ impl Net {
 fn add_clipped_lanes(lanes: &mut [f32; WIDTH_MULTIPLE], acc: &[f32], weights: &[f32]) {
     let weights = &weights.as_chunks::<WIDTH_MULTIPLE>().0[..acc.len() / WIDTH_MULTIPLE];
     for (x, w) in acc.as_chunks::<WIDTH_MULTIPLE>().0.iter().zip(weights) {
-        let x = x.map(|v| v.clamp(0.0, 1.0));
+        let x = x.map(|v| {
+            let c = v.clamp(0.0, 1.0);
+            c * c
+        });
         for lane in 0..WIDTH_MULTIPLE {
             lanes[lane] += x[lane] * w[lane];
         }
@@ -271,7 +274,10 @@ mod tests {
         let rival: Vec<f32> = (0..8).map(|i| 1.5 - i as f32 / 4.0).collect();
         for pieces in [3, 7, 12, 18, 21, 26, 30, 32] {
             let b = net.bucket(pieces);
-            let clipped = mover.iter().chain(&rival).map(|x| x.clamp(0.0, 1.0));
+            let clipped = mover
+                .iter()
+                .chain(&rival)
+                .map(|x| x.clamp(0.0, 1.0).powi(2));
             let expected: f32 = bias[b]
                 + clipped
                     .enumerate()

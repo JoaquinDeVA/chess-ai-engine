@@ -73,12 +73,12 @@ params! {
     null_move_deep_from_depth = 6, 3..=12, 1;
     /// Reverse futility pruning works up to this depth.
     rfp_up_to_depth = 6, 2..=10, 1;
-    /// Reverse futility margin per ply left, in centipawns (60 lost its SPRT).
-    rfp_margin_per_ply = 52, 40..=160, 8;
+    /// Reverse futility margin per ply left, in centipawns (rescaled from 52 on Elo scale).
+    rfp_margin_per_ply = 81, 60..=250, 12;
     /// Futility pruning works up to this depth.
     shallow_up_to_depth = 5, 1..=6, 1;
-    /// Futility margin per ply left, in centipawns (it was 120).
-    futility_margin_per_ply = 40, 40..=180, 8;
+    /// Futility margin per ply left, in centipawns (rescaled from 40 on Elo scale).
+    futility_margin_per_ply = 63, 40..=280, 12;
     /// Internal iterative reduction works from this depth on.
     iir_from_depth = 4, 2..=8, 1;
     /// Late move reductions start at this depth.

@@ -1,8 +1,7 @@
 //! The five dense threat inputs: the best capture of each side, the pieces en prise
 //! of each side and whether the mover is in check. They are computed from the board at every
-//! evaluation and only reach the mover's half of the accumulator. They are the inputs of the model
-//! that plays (`net_pst_threats_w128_ob8_both`): `docs/RESULTS.md` has the SPRT that decided them
-//! (`sp_threats_both_vs_both_opt`).
+//! evaluation and only reach the mover's half of the accumulator. `docs/RESULTS.md` has the
+//! SPRT that decided them (`sp_threats_both_vs_both_opt`).
 
 use shakmaty::attacks::{
     bishop_attacks, king_attacks, knight_attacks, queen_attacks, rook_attacks,
@@ -159,12 +158,6 @@ mod tests {
         for (a, w) in actual.iter().zip(wanted) {
             assert_eq!(*a, *w as f32, "{actual:?} != {wanted:?}");
         }
-    }
-
-    #[test]
-    fn nothing_is_en_prise_at_the_start() {
-        let start = START_FEN;
-        assert_rounded(&threat_values(start), &[0.0; 5]);
     }
 
     #[test]

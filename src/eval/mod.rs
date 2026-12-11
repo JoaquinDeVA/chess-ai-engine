@@ -7,7 +7,10 @@ mod net;
 
 pub use accumulator::NetState;
 pub(crate) use accumulator::EVAL_LIMIT;
-pub use features::{encode, FEATURES, INPUTS, MAX_ENTRIES, PIECE_INPUTS, THREAT_INPUTS};
+pub use features::{
+    encode, Encoded, BUCKET_STRIDE, FEATURES, INPUTS, KING_BUCKETS, MAX_ENTRIES, PIECE_INPUTS,
+    THREAT_INPUTS,
+};
 #[cfg(test)]
 pub(crate) use net::Layer;
 pub use net::{

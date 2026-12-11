@@ -1,7 +1,7 @@
 //! The position of a search together with the evaluation that follows it, so that the two cannot
 //! drift apart: every move goes through here and reaches both.
 
-use shakmaty::{Chess, Color, Move};
+use shakmaty::{Chess, Color, Move, Position};
 
 use crate::board::{zobrist_after, GameState, Key, Outcome};
 use crate::eval::{Net, NetState};
@@ -24,13 +24,15 @@ impl<'a> EvaluatedPosition<'a> {
     }
 
     /// Play `m` in the game state and in the incremental evaluation. The order matters: the child
-    /// key and the accumulator update read the position before the move, so both go before
-    /// `state.apply_keyed`. The slot of the child in `table` is prefetched on the way.
+    /// key reads the position before the move, so it goes before `state.apply_keyed`, and the
+    /// accumulator update reads the board after it (the king squares of both views). The slot of
+    /// the child in `table` is prefetched on the way.
     pub(super) fn apply(&mut self, m: Move, table: &Table) -> Undo {
         let child_key = zobrist_after(self.state.pos(), self.state.key(), &m);
         table.prefetch(&child_key);
-        self.net.apply(self.state.pos(), &m);
+        let mover = self.state.turn();
         self.state.apply_keyed(m, child_key);
+        self.net.apply(mover, &m, self.state.pos().board());
         Undo(())
     }
 

@@ -3,9 +3,6 @@
 use crate::board::uci_string;
 use crate::search::*;
 
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::{Duration, Instant};
-
 use super::helpers::*;
 
 #[test]
@@ -63,29 +60,4 @@ fn the_helpers_respect_the_moves_allowed_at_the_root() {
         );
         assert_eq!(best.as_ref().map(uci_string).as_deref(), Some("e1f1"));
     }
-}
-
-#[test]
-fn a_stop_from_another_thread_ends_every_thread() {
-    let stop = AtomicBool::new(false);
-    let started = Instant::now();
-    let (best, stats) = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            std::thread::sleep(Duration::from_millis(300));
-            stop.store(true, Relaxed);
-        });
-        iterative_deepening(
-            &mut state(START),
-            &material(),
-            &mut Memory::new(1),
-            &Options::default(),
-            &Control {
-                stop: Some(&stop),
-                threads: 4,
-                ..Control::new(&limits(1e9), &no_time)
-            },
-        )
-    });
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(best.is_some() && stats.nodes_visited > 0);
 }

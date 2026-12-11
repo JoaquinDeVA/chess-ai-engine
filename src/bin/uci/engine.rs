@@ -18,7 +18,7 @@ use crate::search_job::RunningSearch;
 /// The network compiled in: `rust/models/<name>.json`.
 macro_rules! model_name {
     () => {
-        "net_pst_threats_w128_ob8_both@e100-lr1e-3"
+        "net_pst_threats_kb8_w128_ob8_both@e100"
     };
 }
 pub const MODEL_NAME: &str = model_name!();

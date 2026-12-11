@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 396" role="img" aria-labelledby="t d">
+  <title id="t">NNUE evaluation network architecture</title>
+  <desc id="d">Dataflow diagram of the embedded schema 3 NNUE network (net_pst_threats_w128_ob8_both, 101,128 parameters). 768 sparse piece-square inputs incrementally update two shared-weight 128-unit accumulators (side to move and opponent). Five dense threat inputs computed at each leaf are added only to the side-to-move accumulator. Both 128-unit accumulators pass through CReLU [0, 1] and are concatenated into 256 units, which feed one of eight material-bucketed linear outputs selected by piece count to produce a scalar logit, read as integer centipawns (±798) in search or sigmoid expected score [0.01, 0.99] in eval.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#a3c177"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#8fa7b8"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #e2e8f0; }
+    .title { font-size: 20px; font-weight: 700; }
+    .sub { font-size: 13px; fill: #b8c2cc; }
+    .label { font-size: 14.5px; }
+    .small { font-size: 12px; }
+    .muted { fill: #b8c2cc; }
+    .bold { font-weight: 700; }
+    .step { fill: #1d1b19; stroke: #cbd5e1; stroke-width: 1.8; }
+    .dense { fill: #232c33; stroke: #8fa7b8; stroke-width: 1.8; }
+    .on { fill: #2f3b24; stroke: #a3c177; stroke-width: 1.8; }
+    .t-green { fill: #d7e6bd; }
+    .t-blue { fill: #d4e4f0; }
+    .edge { stroke: #a3c177; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+    .edge-blue { stroke: #8fa7b8; stroke-width: 2.2; fill: none; stroke-dasharray: 5 4; marker-end: url(#arrow-blue); }
+  </style>
+
+  <rect x="1" y="1" width="858" height="394" rx="12" fill="#262421" stroke="#769656" stroke-width="2"/>
+  <text x="28" y="36" class="title">Evaluation network (NNUE, schema 3)</text>
+  <text x="28" y="56" class="sub">net_pst_threats_w128_ob8_both · 773 inputs · 128 × 2 accumulator · 8 output buckets · 101,128 parameters</text>
+
+  <!-- Stage 1: Inputs -->
+  <rect x="28" y="84" width="194" height="106" rx="8" class="step"/>
+  <text x="125" y="110" text-anchor="middle" class="label bold">Piece-square (sparse)</text>
+  <text x="125" y="131" text-anchor="middle" class="small">768 inputs (2 × 6 × 64)</text>
+  <text x="125" y="155" text-anchor="middle" class="small muted">Incremental update on</text>
+  <text x="125" y="173" text-anchor="middle" class="small muted">every make / unmake</text>
+
+  <rect x="28" y="218" width="194" height="106" rx="8" class="dense"/>
+  <text x="125" y="244" text-anchor="middle" class="label bold t-blue">Threats (dense)</text>
+  <text x="125" y="265" text-anchor="middle" class="small t-blue">5 inputs computed at leaf</text>
+  <text x="125" y="289" text-anchor="middle" class="small muted">Best capture (2), en prise</text>
+  <text x="125" y="307" text-anchor="middle" class="small muted">counts (2), in check (1)</text>
+
+  <!-- Stage 2: Shared Accumulators -->
+  <rect x="272" y="84" width="186" height="96" rx="8" class="step"/>
+  <text x="365" y="111" text-anchor="middle" class="label bold">Side-to-move acc.</text>
+  <text x="365" y="133" text-anchor="middle" class="small">128 f32 units + threats</text>
+  <text x="365" y="158" text-anchor="middle" class="small muted">shared 773 × 128 weights</text>
+
+  <rect x="272" y="218" width="186" height="82" rx="8" class="step"/>
+  <text x="365" y="246" text-anchor="middle" class="label bold">Opponent acc.</text>
+  <text x="365" y="268" text-anchor="middle" class="small">128 f32 units</text>
+  <text x="365" y="287" text-anchor="middle" class="small muted">piece-square only</text>
+
+  <!-- Edges 1 -> 2 -->
+  <path class="edge" d="M 222 122 L 268 122"/>
+  <path class="edge" d="M 222 148 L 246 148 L 246 259 L 268 259"/>
+  <path class="edge-blue" d="M 222 271 L 236 271 L 236 164 L 268 164"/>
+
+  <!-- Stage 3: CReLU + Concat -->
+  <rect x="494" y="134" width="132" height="108" rx="8" class="step"/>
+  <text x="560" y="164" text-anchor="middle" class="label bold">CReLU</text>
+  <text x="560" y="185" text-anchor="middle" class="small muted">clamp(x, 0, 1)</text>
+  <text x="560" y="210" text-anchor="middle" class="label bold">Concatenate</text>
+  <text x="560" y="229" text-anchor="middle" class="small muted">256 units</text>
+
+  <!-- Edges 2 -> 3 -->
+  <path class="edge" d="M 458 132 L 476 132 L 476 168 L 490 168"/>
+  <path class="edge" d="M 458 259 L 476 259 L 476 210 L 490 210"/>
+
+  <!-- Stage 4: Output Buckets + Readout -->
+  <rect x="662" y="84" width="170" height="106" rx="8" class="on"/>
+  <text x="747" y="110" text-anchor="middle" class="label bold t-green">Output layer</text>
+  <text x="747" y="131" text-anchor="middle" class="small t-green">8 material buckets</text>
+  <text x="747" y="153" text-anchor="middle" class="small t-green">bucket = (pieces − 1) / 4</text>
+  <text x="747" y="174" text-anchor="middle" class="small t-green">256 × 8 + 8 → 1 logit</text>
+
+  <path class="edge" d="M 626 188 L 644 188 L 644 137 L 658 137"/>
+  <path class="edge" d="M 747 190 L 747 224"/>
+
+  <rect x="662" y="228" width="170" height="96" rx="8" class="step"/>
+  <text x="747" y="255" text-anchor="middle" class="label bold">Score readout</text>
+  <text x="747" y="279" text-anchor="middle" class="small">Search: cp (±798)</text>
+  <text x="747" y="301" text-anchor="middle" class="small muted">eval: sigmoid [0.01, 0.99]</text>
+
+  <!-- Footer -->
+  <text x="28" y="364" class="small muted">Dense threat inputs only enter the side-to-move half. Bucket 0 covers 2–4 pieces; bucket 7 covers 29–32 pieces.</text>
+</svg>

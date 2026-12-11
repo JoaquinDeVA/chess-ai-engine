@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actualiza las estadísticas del bot de Lichess (JSON + bloque del README). Solo stdlib."""
+"""Refresh Lichess bot statistics (JSON + README block). Standard library only."""
 
 import argparse
 import json
@@ -114,8 +114,8 @@ def main():
     ap.add_argument("--user", default="JdVA-CI")
     ap.add_argument("--stats", default="docs/lichess_stats.json")
     ap.add_argument("--readme", default="README.md")
-    ap.add_argument("--input", help="JSON de la API local (sin red, para tests)")
-    ap.add_argument("--dry-run", action="store_true", help="imprime sin escribir")
+    ap.add_argument("--input", help="local API JSON file (offline, for tests)")
+    ap.add_argument("--dry-run", action="store_true", help="print output without writing")
     a = ap.parse_args()
 
     if a.input:

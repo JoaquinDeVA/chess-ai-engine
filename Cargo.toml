@@ -2,8 +2,12 @@
 name = "chess_core"
 version = "5.0.0"
 edition = "2021"
-description = "Search, evaluation and knowledge of the chess engine (the part that must be fast)."
+description = "Pure Rust UCI chess engine with alpha-beta search, incremental NNUE evaluation, opening book and Syzygy tablebases."
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/JoaquinDeVA/chess-ai-engine"
+keywords = ["chess", "uci", "engine", "nnue", "alpha-beta"]
+categories = ["games"]
 
 [lib]
 name = "chess_core"

@@ -14,6 +14,8 @@ pub struct TimeLimits {
     hard: AtomicU64,
     /// Second at which the budget began: only what comes after it is scaled.
     budget_start: AtomicU64,
+    /// Factor of the soft limit after the last completed iteration.
+    scale: AtomicU64,
 }
 
 fn load(bits: &AtomicU64) -> f64 {
@@ -30,6 +32,7 @@ impl TimeLimits {
             soft: AtomicU64::new(soft.to_bits()),
             hard: AtomicU64::new(hard.to_bits()),
             budget_start: AtomicU64::new(0.0_f64.to_bits()),
+            scale: AtomicU64::new(1.0_f64.to_bits()),
         }
     }
 
@@ -47,6 +50,14 @@ impl TimeLimits {
 
     pub fn hard(&self) -> f64 {
         load(&self.hard)
+    }
+
+    pub(crate) fn scale(&self) -> f64 {
+        load(&self.scale)
+    }
+
+    pub(crate) fn set_scale(&self, scale: f64) {
+        store(&self.scale, scale);
     }
 
     /// The soft limit with its budget (what comes after its start) scaled by `scale`.

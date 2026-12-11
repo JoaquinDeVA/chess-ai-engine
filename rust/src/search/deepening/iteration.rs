@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use shakmaty::Move;
 
-use super::clock_policy::budget_spent;
+use super::clock_policy::{budget_spent, soft_scale};
 use crate::board::GameState;
 use crate::eval::Net;
 use crate::search::alpha_beta::alpha_beta;
@@ -31,6 +31,7 @@ pub(super) fn deepen(
     let mut iterations: Vec<IterationInfo> = Vec::new();
     let mut stop_reason = StopReason::MaxDepth;
     let mut stable_iterations = 0usize;
+    let mut scale = 1.0;
     let mut last_value: Option<i32> = None;
 
     for depth in 1..=control.max_depth {
@@ -87,15 +88,9 @@ pub(super) fn deepen(
                 pv: result.pv,
             });
         }
-        if depth >= MIN_DEPTH
-            && budget_spent(
-                control,
-                depth,
-                stable_iterations,
-                result.best_share,
-                seconds,
-            )
-        {
+        scale = soft_scale(depth, stable_iterations, result.best_share);
+        control.limits.set_scale(scale);
+        if depth >= MIN_DEPTH && budget_spent(control, scale, seconds) {
             stop_reason = StopReason::Budget;
             break;
         }
@@ -107,6 +102,9 @@ pub(super) fn deepen(
         value: last_value,
         iterations,
         stop_reason,
+        stable_iterations,
+        soft_scale: scale,
+        outvoted: false,
     };
     (best_move, stats)
 }

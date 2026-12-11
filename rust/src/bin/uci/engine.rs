@@ -42,6 +42,8 @@ fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<us
 /// Settings changed with `setoption`.
 struct EngineSettings {
     threads: usize,
+    /// The `Ponder` option: the client will ponder, so each move may take longer.
+    ponder: bool,
     net: Arc<Net>,
     /// The compiled-in network, to go back to it without parsing it again.
     embedded: Arc<Net>,
@@ -67,6 +69,7 @@ impl UciEngine {
     pub fn new(net: Arc<Net>) -> Self {
         let settings = EngineSettings {
             threads: 1,
+            ponder: false,
             embedded: net.clone(),
             net,
             book: None,
@@ -174,7 +177,7 @@ impl UciEngine {
             "hash" => self.memory = Some(Memory::new(in_range("Hash", &HASH_MB, value)?)),
             "threads" => self.settings.threads = in_range("Threads", &THREADS, value)?,
             "ponder" => {
-                value
+                self.settings.ponder = value
                     .parse::<bool>()
                     .map_err(|_| "Ponder needs true or false")?;
             }
@@ -249,10 +252,13 @@ impl UciEngine {
             .position
             .state()
             .map_or(true, |state| state.turn() == Color::White);
-        let limits = match parse_go(args, white_to_move, self.position.move_number()) {
+        let mut limits = match parse_go(args, white_to_move, self.position.move_number()) {
             Ok(limits) => limits,
             Err(error) => return Self::refuse_go(&error),
         };
+        if self.settings.ponder {
+            limits.time = limits.time.with_ponder_bonus();
+        }
         // Every `go` has its `bestmove`; the book and the tables answer at once only when the
         // search would end by itself and nothing restricts its moves. A pondering or unbounded
         // search keeps them and waits for `ponderhit` or `stop`.

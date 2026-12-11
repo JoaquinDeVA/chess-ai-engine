@@ -86,11 +86,12 @@ pub fn iterative_deepening(
         .into_iter()
         .filter_map(|(_, report)| report)
         .collect();
-    let best = match stats.value {
+    let voted = match stats.value {
         Some(value) => vote((stats.completed_depth, value, best), &reports),
         None => best,
     };
-    (best, stats)
+    stats.outvoted = voted != best;
+    (voted, stats)
 }
 
 /// Raises the flag of the helpers when it goes out of scope, which also happens if the main thread

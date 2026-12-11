@@ -25,6 +25,24 @@ fn the_scale_applies_to_the_budget_and_not_to_the_time_before_it() {
 }
 
 #[test]
+fn a_ponderhit_counts_a_long_ponder_as_part_of_the_move() {
+    // Soft 1 s, hard 6 s: whether it stops, the scaled soft limit and the hard one.
+    let hit = |pondered: f64, scale: f64| {
+        let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
+        limits.set_scale(scale);
+        let stop = limits.ponder_hit(pondered, 1.0, 6.0);
+        (stop, limits.scaled_soft(scale), limits.hard())
+    };
+    // Shorter than the soft limit: the whole budget starts at the hit.
+    assert_eq!(hit(0.5, 2.5), (false, 3.0, 6.5));
+    // Longer, with an unsettled move: it goes on up to the scaled soft limit, counted from `go`.
+    assert_eq!(hit(2.0, 2.5), (false, 2.5, 8.0));
+    // Past that, or with a settled move: it stops at once.
+    assert!(hit(3.0, 2.5).0);
+    assert!(hit(1.5, 0.75).0);
+}
+
+#[test]
 fn a_search_cut_by_the_clock_stores_nothing() {
     let mut memory = Memory::default();
     let result = alpha_beta(

@@ -4,8 +4,7 @@ use shakmaty::Move;
 
 /// Why the deepening ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) enum StopReason {
+pub enum StopReason {
     MaxDepth,
     Budget,
     Truncated,
@@ -45,6 +44,11 @@ pub struct Stats {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) value: Option<i32>,
     pub iterations: Vec<IterationInfo>,
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) stop_reason: StopReason,
+    pub stop_reason: StopReason,
+    /// Completed iterations in a row, before the last one, with the same best move.
+    pub stable_iterations: usize,
+    /// Factor the last completed iteration put on the soft limit.
+    pub soft_scale: f64,
+    /// Whether the vote of the helpers replaced the move of the main thread.
+    pub outvoted: bool,
 }

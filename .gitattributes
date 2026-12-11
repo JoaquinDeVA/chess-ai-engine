@@ -1,5 +1,3 @@
 * text=auto eol=lf
-*.keras binary
-*.pkl binary
-*.png binary
-*.jpg binary
+*.rtbw binary
+*.rtbz binary

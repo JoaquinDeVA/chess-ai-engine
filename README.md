@@ -1,7 +1,7 @@
 <h1 align="center">Chess AI Engine</h1>
 
-<p align="center">A Rust alpha-beta chess engine with a small neural network (NNUE) that learned to imitate Stockfish.<br>
-Speaks UCI: plug it into any chess interface, or rerun every measurement.</p>
+<p align="center">A pure-Rust UCI chess engine with integer alpha-beta search and an incremental NNUE evaluation network.<br>
+Plug it into any UCI interface, load external <code>schema 3</code> networks, or reproduce every benchmark.</p>
 
 <p align="center">
   <a href="https://github.com/JoaquinDeVA/chess-ai-engine/actions/workflows/ci.yml"><img src="https://github.com/JoaquinDeVA/chess-ai-engine/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -14,32 +14,19 @@ Speaks UCI: plug it into any chess interface, or rerun every measurement.</p>
   <a href="https://lichess.org/@/JdVA-CI"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FJoaquinDeVA%2Fchess-ai-engine%2Fmain%2Fdocs%2Flichess_stats.json&query=%24.perfs.rapid.badge&label=Lichess%20Rapid&color=blue" alt="Lichess Rapid"></a>
 </p>
 
-The engine (`chess_core` v5.0.0) asks an evaluation function how good each position is. That function is a network of
-768 inputs, one hidden layer and one output, trained on the [Lichess evaluation database](https://database.lichess.org)
-(Stockfish evaluations, CC0). This repository holds only the engine: the rules, the search, the network evaluation, the
-opening book and the endgame tablebases, behind a UCI binary.
+`chess_core` v5.0.0 is a standalone UCI chess engine written in pure Rust. It pairs an integer alpha-beta search with a
+compact NNUE evaluation network: **773 inputs** (`768` piece-square features plus `5` dense threat inputs), an
+incremental **`128 × 2` accumulator** (both perspectives sharing the same first-layer weights with `CReLU` activation),
+and **8 output buckets** selected by piece count (`101,128` parameters), trained on Stockfish evaluations from the
+[Lichess evaluation database](https://database.lichess.org) (CC0).
 
-## What it found
-
-Every figure has its command or file in [Results](docs/RESULTS.md).
-
-| Finding | Figure | Source |
-|---|---|---|
-| Moving the search to Rust made it faster | 2.58x in `uci bench` on one build (304 k to 784 k nodes per second; later speed-ups are in the changelog) | [Changelog](CHANGELOG.md) |
-| Four techniques each won an SPRT against the search without them | null move +97, static exchange evaluation +64, table move first +57, incremental accumulator +35 Elo | [Round robin](docs/RESULTS.md#round-robin-rust-engine-fastchess) |
-| The network beat the logistic model that played before it | +165.1 ± 32.9 Elo, 504 games (before the 2026-11-13 binary: orientative) | [Results](docs/RESULTS.md#retired-models) |
-| Threat inputs and both sides' views each made the network stronger | `net_pst_threats_w64_both` against the retired `net_pst_w64`: +62.1 ± 18.5 Elo (1,092 games, H1); against `net_pst_w64_both`: +40.7 ± 18.5 (1,200 games) | [Results](docs/RESULTS.md#network-matches) |
-| A wider network with output buckets replaced the playing one | `net_pst_threats_w128_ob8_both` against `net_pst_threats_w64_both`: +166.7 ± 29.0 Elo (464 games, H1) | [Results](docs/RESULTS.md#network-matches) |
-| Four search techniques reached no verdict and were retired | `lmp`, `aspiration`, `history_malus`, `qs_tt` | [Results](docs/RESULTS.md#the-short-answer) |
-
-The engine plays with the **piece-square network with threat inputs and both sides' views, width 128 and eight output
-buckets** (`net_pst_threats_w128_ob8_both`) and eight search techniques, all fixed: see
-[Results](docs/RESULTS.md#the-short-answer).
+This repository holds only the engine: board representation and move generation, search, NNUE evaluation, opening book,
+Syzygy endgame tablebases, and the `uci` binary.
 
 ## Lichess Bot (`JdVA-CI`)
 
-The engine plays on Lichess as [`JdVA-CI`](https://lichess.org/@/JdVA-CI). The block below is refreshed every week by
-the `lichess-stats.yml` workflow from the Lichess API (the same data feeds the rating badges above).
+The engine plays live on Lichess as [`JdVA-CI`](https://lichess.org/@/JdVA-CI). The table below and the rating badges
+above are refreshed weekly from the Lichess API by the `lichess-stats.yml` workflow.
 
 <!-- BEGIN LICHESS STATS -->
 | Time control | Rating | Games | Recent trend |
@@ -54,7 +41,16 @@ the `lichess-stats.yml` workflow from the Lichess API (the same data feeds the r
 
 ## Quick start
 
-A Rust toolchain ([`rustup`](https://rustup.rs)) is all that is needed.
+### Prebuilt binaries
+
+Each [GitHub Release](https://github.com/JoaquinDeVA/chess-ai-engine/releases) ships two Linux binaries:
+
+- `uci-linux-x86_64-v3`: built for `x86-64-v3` (requires AVX2/BMI2; fastest on x86-64 CPUs from ~2015 onward).
+- `uci-linux-x86_64`: portable `x86-64` baseline for older processors.
+
+### Build from source
+
+Only a Rust toolchain ([`rustup`](https://rustup.rs)) is required:
 
 ```bash
 git clone https://github.com/JoaquinDeVA/chess-ai-engine.git
@@ -62,13 +58,13 @@ cd chess-ai-engine
 cargo build --release --bin uci
 ```
 
-Check the engine answers UCI:
+### Verify UCI output
 
 ```bash
 printf 'uci\nisready\nposition startpos\ngo movetime 1000\n' | target/release/uci
 ```
 
-It lists its options and plays a move; the depth, nodes and move depend on the machine:
+The binary lists all UCI options and plays a move (depth, node count, and PV vary with hardware):
 
 ```text
 id name chess_core
@@ -85,120 +81,158 @@ info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 tbhits 0 time 482
 bestmove e2e4 ponder c7c5
 ```
 
-Any UCI interface (fastchess, Cute Chess, Arena) can play the binary.
+Any UCI-compatible GUI or tournament manager (fastchess, Cute Chess, Arena, En Croissant) can run the binary directly.
 
-**Release binaries.** Each Release ships two Linux builds: `x86-64-v3` (needs AVX2/BMI2, the fastest on any CPU from
-about 2015 on) and `x86-64` (the portable baseline, for older processors).
+## Architecture
 
-## Model loading frontier (`schema 3`)
-
-The engine and the code that trains the networks meet at a directory of model packages. A package is a folder named
-after the model spec:
-
-```text
-<model-dir>/<spec>/
-  model.json    the network, with "schema": 3 stated explicitly
-  card.json     the model card: recipe and measurements
-```
-
-- `setoption name ModelsDir value <model-dir>` sets the directory; the `CHESS_MODELS_DIR` environment variable is the
-  default when the option is not set.
-- `setoption name Model value <spec>` loads `<model-dir>/<spec>/model.json`; a file path also works.
-- With no directory, or the embedded spec, the engine plays with the network compiled into the binary, so it always
-  has one to fall back on.
-- A file with another `schema` is refused instead of guessed at; changing `Model` or `Tablebase` clears the
-  transposition table.
-
-## CLI tools
-
-All are subcommands of the same binary (`target/release/uci`):
-
-| Command | What it does |
-|---|---|
-| `uci` | Speaks the UCI protocol on stdin/stdout |
-| `uci bench [repetitions] [model]` | Nodes and nodes per second over a fixed set of searches |
-| `uci ttd <depth> <positions> [limit_s] [model]` | Nodes and time to a fixed depth over an EPD file (`bench/middlegame.epd`) |
-| `uci schema` | Prints the network feature schema the binary understands |
-| `uci encode [--stream]` | Encodes FENs from stdin into network inputs; `--stream` keeps reading line by line |
-| `uci eval-batch <model> [--format bin\|text]` | Scores FENs with a network and reports the median time per row |
-| `uci spsa` | Parameter tuning; built with `--features tune` |
-
-## The path of one move
+### From the board to a move
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/path-of-a-move-dark.svg">
-  <img src="docs/img/path-of-a-move-light.svg" alt="From the board to a move: opening book, then endgame tablebases, then iterative-deepening search with the network">
+  <img src="docs/img/path-of-a-move-light.svg" alt="From the board to a move: opening book, Syzygy endgame tablebases, and iterative-deepening alpha-beta search with NNUE">
 </picture>
 
-The book answers while the game follows it; with five pieces or fewer the tablebases keep the root moves that hold the
-best result (when only one is left it is played at once); otherwise the search deepens one ply at a time (alpha-beta
-with a transposition table, quiescence and the network) and plays the move of the deepest depth that finished when the
-time runs out. With several threads, each one searches the same position; those that reached the depth of the main one
-vote for their move, weighted by depth and score, and the main thread's move wins a tie.
+When asked for a move, the engine checks the opening book first, then filters root moves through Syzygy endgame
+tablebases whenever five or fewer pieces remain (playing immediately if a single optimal move is left). Otherwise it
+runs iterative-deepening alpha-beta search and returns the best move from the deepest completed iteration when time
+expires.
 
-## Where the data comes from
+Active search components:
 
-- **Positions and labels.** The Lichess evaluation database, one line per position with Stockfish's evaluation, read
-  by the training repository.
-- **Opening book and endgame tablebases.** The book is built from the same database; the tablebases are Syzygy tables
-  up to five pieces, read by `shakmaty-syzygy`: they filter the moves at the root and give the result of covered
-  positions inside the search.
-- **Measurements.** Engine matches with [fastchess](https://github.com/Disservin/fastchess) and the SPRT test,
-  described in [How a change is measured](docs/MEASUREMENT.md).
+- **Search & pruning:** Principal Variation Search (PVS), null-move pruning, reverse futility pruning (RFP), futility
+  pruning, late move reductions (LMR), internal iterative reductions (IIR), check extensions, and quiescence search with
+  check evasions.
+- **Move ordering:** transposition-table move first, static exchange evaluation (SEE) for captures, killer moves,
+  history heuristic with gravity and malus, and continuation history.
+- **Storage & endgames:** 16-byte lock-free transposition table; Syzygy tablebases (`shakmaty-syzygy`) for root move
+  filtering and in-tree WDL probing.
+- **Parallelism:** Lazy SMP across `Threads` workers with root move rotation and depth/score voting among threads
+  reaching the main thread's depth.
 
-## Glossary
+### Evaluation network (NNUE)
 
-<details>
-<summary>Terms used in this page and in the results</summary>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/nnue-architecture-dark.svg">
+  <img src="docs/img/nnue-architecture-light.svg" alt="NNUE architecture: 773 inputs (768 piece-square plus 5 dense threat inputs) into a shared 128 x 2 CReLU incremental accumulator and 8 piece-count output buckets">
+</picture>
 
-- **UCI**: the text protocol chess GUIs use to talk to an engine.
-- **NNUE**: a small network whose first layer is updated incrementally as pieces move, so it is cheap to evaluate.
-- **Alpha-beta**: minimax search that skips lines that cannot change the result.
-- **Quiescence**: a short search of captures at the end of the main one, so the evaluation is not taken mid-exchange.
-- **Transposition table**: a cache of positions already searched, shared by every move order that reaches them.
-- **SPRT**: a match that stops as soon as the score proves a change better or not worse, instead of at a fixed number of games.
-- **Elo / LLR**: the strength difference measured, and the log-likelihood ratio that tells the SPRT when to stop.
-- **Spearman**: how well the order a model gives to positions matches Stockfish's order.
+The embedded default network is `net_pst_threats_w128_ob8_both@e100-lr1e-3`:
 
-</details>
+- **Inputs (773):** 768 sparse piece-square features (6 piece types × 2 colors × 64 squares) updated incrementally on
+  make/unmake, plus 5 dense threat inputs (best capture per side, en-prise count per side, in-check flag) computed at
+  each leaf and added to the side-to-move accumulator.
+- **Hidden layer (`128 × 2`):** two 128-unit accumulators (side-to-move and opponent perspectives) sharing the same
+  first-layer weights, concatenated after `CReLU` activation (`256` features).
+- **Output (8 buckets):** eight linear output heads selected by total piece count (`101,128` parameters in total),
+  trained on Stockfish evaluations from the Lichess database (CC0).
 
-## Commands
+## Key results
 
-| To | Run |
+Every measurement, methodology detail, and command is documented in [Results](docs/RESULTS.md) and
+[Measurement](docs/MEASUREMENT.md); release history is in [Changelog](CHANGELOG.md).
+
+| Milestone | Measured result | Details |
+|---|---|---|
+| Rust engine & integer search optimizations | 2.58× initial speedup in `uci bench` (304k → 784k nps), progressing to 2.48M nps in `uci ttd 12` | [Speed benchmarks](docs/RESULTS.md#speed-benchmarks), [Changelog](CHANGELOG.md) |
+| Core search techniques (SPRT validated) | Null-move +97.4, LMR (null-window) +73.1, SEE +64.5, TT move +56.5, history gravity +50.5, incremental accumulator +35.5, check extensions +29.2, quiescence evasions +27.2, PVS +22.8, history +20.0 Elo | [Search techniques](docs/RESULTS.md#search-techniques) |
+| Linear model → NNUE | +165.1 ± 32.9 Elo (504 games, SPRT H1) | [Evaluation progression](docs/RESULTS.md#evaluation-progression) |
+| Dual-perspective accumulator & threat inputs | `w64_both` with threats vs single-perspective `w64`: +62.1 ± 18.5 Elo (1,092 games, H1); vs `w64_both`: +40.7 ± 18.5 Elo (1,200 games) | [Evaluation progression](docs/RESULTS.md#evaluation-progression) |
+| Width 128 + 8 output buckets (`w128_ob8_both`) | +166.7 ± 29.0 Elo vs `net_pst_threats_w64_both@e100` (464 games, SPRT H1) | [Evaluation progression](docs/RESULTS.md#evaluation-progression) |
+
+## Model loading frontier (`schema 3`)
+
+The engine exchanges networks with external training pipelines through a directory of self-contained model packages,
+each named after its spec:
+
+```text
+<model-dir>/<spec>/
+  model.json    network weights and metadata ("schema": 3)
+  card.json     training recipe and evaluation metrics
+```
+
+- `setoption name ModelsDir value <model-dir>` configures the package directory (`CHESS_MODELS_DIR` provides the
+  default when the option is unset).
+- `setoption name Model value <spec>` loads `<model-dir>/<spec>/model.json`; passing a direct file path also works.
+- Without a directory (or with the embedded spec), the binary falls back to its compiled-in network.
+- Unsupported `schema` versions are rejected explicitly rather than guessed. Changing `Model` or `Tablebase` clears
+  the transposition table.
+
+## CLI tools
+
+All utilities are subcommands of the single `target/release/uci` binary:
+
+| Command | Purpose |
 |---|---|
-| Build | `cargo build --release --bin uci` |
-| Use the engine from a GUI | `target/release/uci` |
-| Test | `cargo test --release` |
-| Lint | `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` |
+| `uci` | Runs the UCI protocol loop on stdin/stdout |
+| `uci bench [repetitions] [model]` | Measures total nodes and nodes/s across a fixed benchmark suite |
+| `uci ttd <depth> <positions> [limit_s] [model]` | Measures nodes and time-to-depth over an EPD suite (e.g. `bench/middlegame.epd`) |
+| `uci schema` | Prints the network feature schema supported by the binary |
+| `uci encode [--features pst_threats] [--stream]` | Encodes FENs from stdin into network input vectors (`--stream` processes line by line) |
+| `uci eval-batch <model> [--format bin\|text]` | Evaluates FENs with a network and reports median microseconds per position |
+| `uci spsa` | SPSA parameter tuning harness (requires `--features tune`) |
 
-The history of changes is the [changelog](CHANGELOG.md).
+## Development
+
+| Task | Command |
+|---|---|
+| Release build | `cargo build --release --bin uci` |
+| Run test suite | `cargo test --release` |
+| Lint | `cargo clippy --all-targets -- -D warnings` |
+| Format check | `cargo fmt --check` |
+| Full local verification | `bash scripts/check.sh` |
 
 ## Repository map
 
 ```text
 src/
-  board/        the rules and move generation
-  search/       alpha-beta search, transposition table, time control
-  eval/         the network and its incremental accumulator
-  knowledge/    opening book and endgame tablebases
-  bin/uci/      the UCI binary and its CLI subcommands
-models/         the embedded network package
-bench/          the middlegame positions used by `uci ttd`
-tests/          the test suite
-scripts/        local check and Lichess statistics refresh
-docs/           RESULTS.md, MEASUREMENT.md, the Lichess statistics and the images
+  board/        board representation, legal move generation, attack maps
+  search/       alpha-beta search, move ordering, lock-free TT, Lazy SMP, time control
+  eval/         NNUE network, incremental accumulator, threat features, schema 3 loader
+  knowledge/    opening book and Syzygy endgame tablebases
+  bin/uci/      UCI protocol handler and CLI subcommands
+models/         embedded default network (`model.json`)
+bench/          middlegame EPD positions used by `uci ttd`
+tests/          unit and integration test suite
+scripts/        local verification (`check.sh`), doc validator (`check_docs.py`), and Lichess stats updater
+docs/           RESULTS.md, MEASUREMENT.md, Lichess stats JSON, and SVG diagrams
 ```
 
-Sibling repositories: the **training lab** (datasets, training, model evaluation and the round robin of SPRTs; it
-produces the model packages this engine loads) and the
-[search visualizer demo](https://github.com/JoaquinDeVA/chess-search-visualizer).
+## Ecosystem
+
+- **Training lab** (sibling repository): dataset preparation, NNUE training, static evaluation, and fastchess SPRT
+  orchestration that produce the `schema 3` model packages loaded by this engine.
+- **[Search visualizer demo](https://github.com/JoaquinDeVA/chess-search-visualizer)**: interactive web visualizer for
+  exploring search trees and evaluations (interface and README in Spanish).
+
+## Glossary
+
+<details>
+<summary>Terms used in this README and in the benchmark reports</summary>
+
+- **UCI (Universal Chess Interface):** text protocol used by chess GUIs and tournament managers to control engines.
+- **NNUE (Efficiently Updatable Neural Network):** a shallow neural network whose first layer is updated incrementally
+  as pieces move, keeping per-node evaluation cheap.
+- **Alpha-beta / PVS:** minimax search with pruning that skips branches proven worse than an already-found line; PVS
+  searches non-principal moves with a zero-width window first.
+- **Quiescence search:** tactical search of captures and check evasions at the search horizon to avoid horizon-effect
+  blunders.
+- **Transposition table (TT):** lock-free hash table caching previously searched positions across different move orders.
+- **SEE (Static Exchange Evaluation):** fast estimate of the material outcome of a capture sequence on a single square.
+- **SPRT (Sequential Probability Ratio Test):** statistical test that stops a match as soon as the log-likelihood ratio
+  (LLR) proves a change stronger (H1) or not stronger (H0).
+- **Syzygy tablebases:** precomputed exact endgame databases (up to 5 pieces here) used to filter root moves and probe
+  WDL outcomes during search.
+
+</details>
 
 ## Credits
 
-Joaquín De Vicente Abad. The search, the UCI engine, the models and the tools are original work. The project uses
-[shakmaty](https://github.com/niklasf/shakmaty) and [shakmaty-syzygy](https://github.com/niklasf/shakmaty-syzygy)
-(Rust), [Stockfish](https://stockfishchess.org), the [Lichess evaluation database](https://database.lichess.org) (CC0)
-and [fastchess](https://github.com/Disservin/fastchess).
+Created by Joaquín De Vicente Abad. The search, UCI engine, NNUE implementation, and tooling are original work.
+
+This project builds on [shakmaty](https://github.com/niklasf/shakmaty) and
+[shakmaty-syzygy](https://github.com/niklasf/shakmaty-syzygy), trains on Stockfish evaluations from the
+[Lichess evaluation database](https://database.lichess.org) (CC0), and measures engine strength with
+[fastchess](https://github.com/Disservin/fastchess) and [Stockfish](https://stockfishchess.org).
 
 ## License
 

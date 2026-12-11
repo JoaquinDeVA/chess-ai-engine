@@ -4,7 +4,7 @@ use crate::board::START_FEN;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::board::{position_from_fen, uci_string, GameState, MoveId};
-use crate::eval::{Family, Layer, Net, INPUTS, PIECE_INPUTS};
+use crate::eval::{Layer, Net, INPUTS, PIECE_INPUTS};
 use crate::search::*;
 
 /// A network that sees only material: the side to move's expected score is
@@ -26,7 +26,7 @@ pub(in crate::search) fn material() -> Net {
     let mut output = vec![0.0; 16];
     output[..2].copy_from_slice(&[2.0, -2.0]);
     let last = Layer::new(16, 1, output, vec![0.0]);
-    Net::with_family(Family::PstThreats, first, last).unwrap()
+    Net::new(first, last).unwrap()
 }
 
 #[derive(Default)]

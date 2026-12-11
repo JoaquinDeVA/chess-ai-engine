@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn only_a_change_of_tablebase_empties_the_table() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
         let open = || Arc::new(EndgameTablebase::open(&folder).unwrap());
         let (first, second) = (open(), open());
         let mut memory = Memory::new(1);

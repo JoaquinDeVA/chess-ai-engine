@@ -53,11 +53,11 @@ one. Scripts under `scripts/bench/` and `play_tournament` were removed in `6162d
 | The integer search of `345c3ff` is faster than 4.0.0 | `uci ttd 11 bench/middlegame.epd 60` (one thread, desktop, alternated with the build before the change): median 5.06 s to 4.19 s, 919,477 to 1,268,761 nodes/s; `uci bench 5` 0.127 s to 0.105 s | Rust | Measured speed; the tree changed (branching factor 2.12 to 2.38), so strength was judged by `rust_cleanup_vs_v4`, SPRT [−5, 0] against `v4.0.0`, 896 games at 10 s + 0.1 s: +73.6 ± 21.0 Elo, LLR +2.97, H1 accepted |
 | `224aa89` is faster than the build before it with the same tree | `uci bench 20` (laptop, median of 3, load average about 2.9 in both): 1,455,236 nodes/s at `3eb70d2` to 1,722,853; `uci bench` node counts unchanged | Rust | Measured speed; same moves and values, so no match was played |
 | Median nodes per move of the playing net at 10+0.2 on the compute node, the screening budget | `net_pst_threats_w128_ob8_both@e100-lr1e-3` (binary of `1a33ebb`) against itself, 56 games, 7 at a time, `Hash` 16, `n=` of each move in the PGN, mate scores left out: median 192,302 over 9,199 moves, quartiles 128,876 and 298,489; median time 0.214 s | Measurement | Screening now plays at `nodes=190000` ([Measurement](MEASUREMENT.md)) |
-| The engine of `4121b47` searches the same tree faster than `3eb70d2` | `uci bench 5` and `uci ttd 11 rust/bench/middlegame.epd`, 5 alternated runs, medians, laptop (load average about 1), both built with `.cargo/config.toml`: 1,414,209 to 1,873,643 nodes/s (+32 %); the 20 positions take 7.42 s to 5.79 s (−22 %), median per position 0.31 s to 0.24 s, 10,608,770 nodes in both. `uci bench 20`: 1,407,437 to 1,885,405 nodes/s (+34 %). One evaluation from a FEN: 4.3 µs to 2.9 µs (2 runs) | Rust | Measured speed; same nodes, so no match was played |
+| The engine of `4121b47` searches the same tree faster than `3eb70d2` | `uci bench 5` and `uci ttd 11 bench/middlegame.epd`, 5 alternated runs, medians, laptop (load average about 1), both built with `.cargo/config.toml`: 1,414,209 to 1,873,643 nodes/s (+32 %); the 20 positions take 7.42 s to 5.79 s (−22 %), median per position 0.31 s to 0.24 s, 10,608,770 nodes in both. `uci bench 20`: 1,407,437 to 1,885,405 nodes/s (+34 %). One evaluation from a FEN: 4.3 µs to 2.9 µs (2 runs) | Rust | Measured speed; same nodes, so no match was played |
 | The engine of `6160ba2` searches the same tree faster than `66ff69d` (2026-12-06) | `uci ttd 11 bench/middlegame.epd 60`, one thread, laptop (load average about 2), 8 rounds alternating which binary goes first, medians: 1,760,186 to 1,956,540 nodes/s (+11.2 %), 10,608,770 nodes in both; per round +10.3 % to +12.2 % (two rounds above it, slowed by the load on the older build). The changelog has the steps: the quiescence move generation (`c7f75b9`) and the accumulator updates (`43461bd`) | Rust | Measured speed; same nodes, so no match was played |
-| The engine of `ef5a58d` searches the same tree faster than `c87be46` (2026-12-10) | `uci ttd 12 rust/bench/middlegame.epd 30`, one thread, Ryzen 5 4500U, median of 7 alternated runs: 1.95 M to 2.19 M nodes/s (+12.2 %), 11,258,294 nodes in both; `uci bench 1` 58,087 nodes in both. The changelog has the steps: the four move ordering changes (`f903256`, `4ef9e07`, `3e9b42e`, `ef5a58d`) | Rust | Measured speed; same nodes, so no match was played |
-| The engine of `93e4ac3` searches the same tree faster than the commit before it (2026-12-10) | `uci ttd 12 rust/bench/middlegame.epd 30`, one thread, Ryzen 5 4500U, median of 7 alternated runs: 2.20 M to 2.39 M nodes/s (+8.6 %), 11,258,294 nodes in both; `uci bench 1` 58,087 nodes in both. The changelog has the change | Rust | Measured speed; same nodes, so no match was played |
-| The engine of `7083b63` searches the same tree faster than the commit before it (2026-12-10) | `uci ttd 12 rust/bench/middlegame.epd 30`, one thread, Ryzen 5 4500U, median of 7 alternated runs: 2.38 M to 2.48 M nodes/s (+3.9 %), 11,258,294 nodes in both; `uci bench 1` 58,087 nodes in both. The changelog has the change | Rust | Measured speed; same nodes, so no match was played |
+| The engine of `ef5a58d` searches the same tree faster than `c87be46` (2026-12-10) | `uci ttd 12 bench/middlegame.epd 30`, one thread, Ryzen 5 4500U, median of 7 alternated runs: 1.95 M to 2.19 M nodes/s (+12.2 %), 11,258,294 nodes in both; `uci bench 1` 58,087 nodes in both. The changelog has the steps: the four move ordering changes (`f903256`, `4ef9e07`, `3e9b42e`, `ef5a58d`) | Rust | Measured speed; same nodes, so no match was played |
+| The engine of `93e4ac3` searches the same tree faster than the commit before it (2026-12-10) | `uci ttd 12 bench/middlegame.epd 30`, one thread, Ryzen 5 4500U, median of 7 alternated runs: 2.20 M to 2.39 M nodes/s (+8.6 %), 11,258,294 nodes in both; `uci bench 1` 58,087 nodes in both. The changelog has the change | Rust | Measured speed; same nodes, so no match was played |
+| The engine of `7083b63` searches the same tree faster than the commit before it (2026-12-10) | `uci ttd 12 bench/middlegame.epd 30`, one thread, Ryzen 5 4500U, median of 7 alternated runs: 2.38 M to 2.48 M nodes/s (+3.9 %), 11,258,294 nodes in both; `uci bench 1` 58,087 nodes in both. The changelog has the change | Rust | Measured speed; same nodes, so no match was played |
 | `0a58b3d` picks the training rows faster | One shard (`part-00000`, mate subsampling at 0.1, quiet only), splits 0/1/2, before and after in one process on a laptop: 0.29 / 0.27 / 0.26 s to 0.18 / 0.13 / 0.14 s, same rows | — | Estimated (one run); effect on the time of an epoch not measured |
 | `53f49e4` shrinks the training cache | Before: `du` of the effort-100 cache, 115 GiB for 195,204,918 rows (633 B per row). After: `np.savez` of a 4,096-row batch, 98 B per row, so about 19 GB at effort 100. Training tolerance check: lowest validation loss 0.646719 against 0.646617 | — | Measured size per row; total at effort 100 estimated; effect on the time of an epoch not measured |
 | `27d9f29` draws the test sample once | `load_test_sample` on the real shards, twice in a row, on a laptop: draw, then read of the cached parquet (200,000 rows, 7.7 MB, sample hash `e104181c1bb6b7df` both times) | — | Measured (one run) |
@@ -69,12 +69,12 @@ one. Scripts under `scripts/bench/` and `play_tournament` were removed in `6162d
 
 ## Round robin (Rust engine, fastchess)
 
-From 2026-11-06 to 2026-11-09 the compute node played every job of `src/chess_lab/measure/queue.json` at
-`d2d03ba` in turns (`src/chess_lab/measure/roundrobin.py`): 10 s + 0.1 s, `Hash` 16, one thread, the 10,000
+From 2026-11-06 to 2026-11-09 the compute node played every job of the round-robin queue at
+`d2d03ba` in turns (the training repository's round-robin script): 10 s + 0.1 s, `Hash` 16, one thread, the 10,000
 openings of `data/openings/openings.epd`, LLR bounds ±2.94. Technique jobs used the default set of then
 (`incremental,tt_move,history,pvs,aspiration,null_move,see`) and `linear_pst_terms`; `abl_` removes one switch from
 it (A is the full set, so a positive Elo is what the switch gains), `add_` adds one. Model jobs used the default
-techniques. It was stopped on 2026-11-09 with jobs still running; their figures are the last report. Measured on the compute node with `src/chess_lab/measure/roundrobin.py`; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
+techniques. It was stopped on 2026-11-09 with jobs still running; their figures are the last report. Measured on the compute node with the round-robin script of the training repository; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
 
 | job | A against B | SPRT | games | Elo (95 %) | LLR | verdict |
 |---|---|---|---|---|---|---|
@@ -96,7 +96,7 @@ From 2026-11-11 the compute node played one SPRT [−5, 0] per technique at 60 s
 the binary `db98489bd531` (the last one with switches) on both sides, `Hash` 16, one thread. `abl_` removes one
 technique from the default set of then, `lmr,rfp,iir` (A is the full set, so a positive Elo is what the technique
 gains); `add_` adds one to it. On 2026-11-13 the four `add_` jobs that did not move were stopped and their techniques
-retired; the other four were stopped as well, without a verdict, while the engine already had them fixed. Measured on the compute node with `src/chess_lab/measure/roundrobin.py`; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
+retired; the other four were stopped as well, without a verdict, while the engine already had them fixed. Measured on the compute node with the round-robin script of the training repository; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
 
 | job | A against B | games | Elo (95 %) | LLR | state |
 |---|---|---|---|---|---|
@@ -116,7 +116,7 @@ fewer nodes (139,252 to 106,583).
 
 From 2026-11-14 the compute node played the networks against each other with the binary `242475e64e00` (the one of
 `both` and `threats` before the speed-ups): 10 s + 0.2 s, `Hash` 16, one thread, SPRT [0, 5], LLR bounds ±2.94. A
-is the first network. Measured on the compute node with `src/chess_lab/measure/roundrobin.py`; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
+is the first network. Measured on the compute node with the round-robin script of the training repository; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
 
 | job | A against B | games | Elo (95 %) | LLR | state |
 |---|---|---|---|---|---|
@@ -153,7 +153,7 @@ The `ctx` rows (2026-11-22 on) and `sprt_threats_w128_ob8_e100_vs_threats_w64_e1
 
 From 2026-11-14 the compute node played each search change against the build before it: 10 s + 0.2 s, `Hash` 16, one
 thread, `net_pst_w64`, SPRT [0, 5], LLR bounds ±2.94. A is the build with the change, built from the commit in the
-changelog. Measured on the compute node with `src/chess_lab/measure/roundrobin.py`; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
+changelog. Measured on the compute node with the round-robin script of the training repository; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job.
 
 | job | A against B | games | Elo (95 %) | LLR | state |
 |---|---|---|---|---|---|
@@ -204,7 +204,7 @@ that plays today is therefore not exactly the one these three matches measured. 
 ## Retired models
 
 Retired on 2026-11-15; the weights were deleted (the code is in the history before `23696c0`). The hidden head of 2026-12-07 is the last row, with its own match and cost. All matches: SPRT [0, 5],
-10 s + 0.1 s, binary `cc258520bbdb` unless said (the node's configurations name `62998381c19b` for the `acc_` and `pst_` jobs and the unhashed `./uci` for the `model_` ones, which cannot be checked now). Measured on the compute node with `src/chess_lab/measure/roundrobin.py`; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job. **Orientative:**
+10 s + 0.1 s, binary `cc258520bbdb` unless said (the node's configurations name `62998381c19b` for the `acc_` and `pst_` jobs and the unhashed `./uci` for the `model_` ones, which cannot be checked now). Measured on the compute node with the round-robin script of the training repository; the per-job `llr.csv` files were removed from the node on 2026-11-19, so the figures are the last state of each job. **Orientative:**
 they are earlier than 2026-11-13 and some played without the accumulator (the hybrids and the king buckets until
 2026-11-09) or with the search of then.
 
@@ -336,14 +336,14 @@ incremental,tt_move,history,pvs,aspiration,null_move --openings 50 --base 4 --in
 - **Statistical power.** Read every match with its interval; the screenings of 300 games have about ±35 Elo.
 - **One machine, one run.** The figures depend on the CPU (the 1 s depth in particular).
 
-## Model table
+## Historical model table (pre-v5.0.0)
 
-Generated by `python -m chess_lab.measure.report` from the model cards; do not edit by hand. It holds what can
-be measured again (accuracy and cost); the model cards carried depth and search-agreement figures until 2026-11-01.
-Since 2026-12-03 the code defines only `net_pst_threats_w128_ob8_both`: the other rows are kept from their cards as
-history, and measuring them again needs the code before `9aedf7d`.
+These are the measurements frozen before the training laboratory moved to its own repository; they are not
+regenerated here. Tables of new models are generated by the training repository from `data/models/*/card.json`. The
+table holds what could be measured again (accuracy and cost); the model cards carried depth and search-agreement
+figures until 2026-11-01. Since 2026-12-03 the code defined only `net_pst_threats_w128_ob8_both`: the other rows are
+kept from their cards as history.
 
-<!-- BEGIN GENERATED TABLES -->
 | Model | Params | Representation | Effort | Positions (M) | Max epochs | Spearman | MAE | Excess (nats) | Best move, all / non-quiet | µs per eval |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `net_ctx_k_w128_both` | 393,601 | winprob-k0.00368-stm-quiet | 15 | 29.3 | 40 | 0.741 | 0.106 | 0.0760 | 21.6% / 56.9% | 3.8 |
@@ -363,17 +363,9 @@ history, and measuring them again needs the code before `9aedf7d`.
 † Judged on another test sample than most rows, or before the sample hash was recorded: its accuracy columns are not comparable with the unmarked rows.
 
 ‡ Effort of the old meaning (millions of positions, until 2026-11-16); since then it is a share of the TRAIN rows, so the number of positions behind it depends on the data. Compare the Positions column, not the Effort one.
-<!-- END GENERATED TABLES -->
-
 ## Reproduce
 
-The pipeline rebuilds the sidecars, trains the models, evaluates them and regenerates the model table; it plays no
-games (games are played with fastchess, [Measurement](MEASUREMENT.md)).
-
-```bash
-DRY_RUN=1 bash src/chess_lab/pipeline.sh   # prints every command
-nohup setsid bash src/chess_lab/pipeline.sh > data/results/pipeline/pipeline.log 2>&1 &
-```
-
-It trains at effort 100 unless `EFFORT` says otherwise. A model that fails does not stop the others; the step fails
-after them and the pipeline stops there.
+The engine side is reproduced here: build the binary (`cargo build --release --bin uci`) and play it with fastchess as
+in [Measurement](MEASUREMENT.md). Training, the datasets and the model evaluation live in the training repository;
+commands in this page that name `chess_lab`, `src/chess_lab/` or `data/` paths refer to it as it was before the
+separation.

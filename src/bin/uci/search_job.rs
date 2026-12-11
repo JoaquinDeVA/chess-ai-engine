@@ -8,9 +8,9 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use _core::board::{legal_moves, move_id, uci_string, MoveId};
-use _core::eval::Net;
-use _core::search::{
+use chess_core::board::{legal_moves, move_id, uci_string, MoveId};
+use chess_core::eval::Net;
+use chess_core::search::{
     self, Control, Memory, Options, Progress, Stats, StopReason, TimeLimits, MATE, MATE_BOUND,
 };
 
@@ -257,7 +257,7 @@ mod tests {
     use crate::engine::load_embedded_model;
     use crate::limits::parse_go;
     use crate::position;
-    use _core::board::START_FEN;
+    use chess_core::board::START_FEN;
 
     fn start(go: &[&str]) -> RunningSearch {
         RunningSearch::start(

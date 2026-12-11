@@ -2,9 +2,9 @@
 
 use std::time::Instant;
 
-use _core::board::{uci_string, GameState, START_FEN};
-use _core::eval::Net;
-use _core::search::{
+use chess_core::board::{uci_string, GameState, START_FEN};
+use chess_core::eval::Net;
+use chess_core::search::{
     self, Control, Memory, Options, SearchDiagnostics, Stats, TimeLimits, DEFAULT_HASH_MB,
 };
 

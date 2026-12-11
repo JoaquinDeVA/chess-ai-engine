@@ -1,14 +1,14 @@
 use std::io::{self, BufRead};
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use _core::board::{legal_moves, move_id, uci_string, MoveId, START_FEN};
-use _core::eval::{Net, NetState};
-use _core::knowledge::book::OpeningBook;
-use _core::knowledge::tablebase::EndgameTablebase;
-use _core::search::{Memory, DEFAULT_HASH_MB};
+use chess_core::board::{legal_moves, move_id, uci_string, MoveId, START_FEN};
+use chess_core::eval::{resolve_model_path, Net, NetState};
+use chess_core::knowledge::book::OpeningBook;
+use chess_core::knowledge::tablebase::EndgameTablebase;
+use chess_core::search::{Memory, DEFAULT_HASH_MB};
 use shakmaty::Color;
 
 use crate::limits::parse_go;
@@ -22,7 +22,7 @@ macro_rules! model_name {
     };
 }
 pub const MODEL_NAME: &str = model_name!();
-const MODEL_JSON: &str = include_str!(concat!("../../../models/", model_name!(), ".json"));
+const MODEL_JSON: &str = include_str!(concat!("../../../models/", model_name!(), "/model.json"));
 /// The values the `Hash` (megabytes) and `Threads` options accept; `uci` announces them too.
 const HASH_MB: RangeInclusive<usize> = 1..=65536;
 const THREADS: RangeInclusive<usize> = 1..=64;
@@ -44,6 +44,8 @@ struct EngineSettings {
     threads: usize,
     /// The `Ponder` option: the client will ponder, so each move may take longer.
     ponder: bool,
+    /// Where `Model` names are resolved: the `ModelsDir` option or `CHESS_MODELS_DIR`.
+    models_dir: Option<PathBuf>,
     net: Arc<Net>,
     /// The compiled-in network, to go back to it without parsing it again.
     embedded: Arc<Net>,
@@ -70,6 +72,9 @@ impl UciEngine {
         let settings = EngineSettings {
             threads: 1,
             ponder: false,
+            models_dir: std::env::var_os("CHESS_MODELS_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
             embedded: net.clone(),
             net,
             book: None,
@@ -137,9 +142,10 @@ impl UciEngine {
         println!("option name Ponder type check default false");
         println!("option name Book type string default");
         println!("option name Tablebase type string default");
+        println!("option name ModelsDir type string default");
         println!("option name Model type string default {MODEL_NAME}");
         #[cfg(feature = "tune")]
-        for p in _core::search::PARAMS {
+        for p in chess_core::search::PARAMS {
             println!(
                 "option name {} type spin default {} min {} max {}",
                 p.name, p.default, p.min, p.max
@@ -181,14 +187,19 @@ impl UciEngine {
                     .parse::<bool>()
                     .map_err(|_| "Ponder needs true or false")?;
             }
+            "modelsdir" => {
+                self.settings.models_dir = if value.is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(value))
+                };
+            }
             "model" => {
                 self.settings.net = if value == MODEL_NAME {
                     self.settings.embedded.clone()
                 } else {
-                    let text = std::fs::read_to_string(value).map_err(|e| {
-                        format!("Model is {MODEL_NAME} or a JSON file: {value}: {e}")
-                    })?;
-                    Arc::new(Net::from_json(&text)?)
+                    let path = resolve_model_path(value, self.settings.models_dir.as_deref())?;
+                    Arc::new(Net::from_path(&path)?)
                 };
                 // The table holds values of the network before.
                 if let Some(memory) = self.memory.as_mut() {
@@ -209,7 +220,7 @@ impl UciEngine {
                 };
             }
             #[cfg(feature = "tune")]
-            _ => _core::search::set_param(name, value)?,
+            _ => chess_core::search::set_param(name, value)?,
             #[cfg(not(feature = "tune"))]
             _ => return Err(format!("unknown option {name:?}")),
         }

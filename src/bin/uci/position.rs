@@ -1,4 +1,4 @@
-use _core::board::GameState;
+use chess_core::board::GameState;
 
 /// The position as the GUI sent it (the root FEN and the moves played from it) and the game it
 /// builds, made once per `position`.
@@ -61,7 +61,7 @@ pub fn parse(fen: String, rest: &[&str], previous: Option<&UciPosition>) -> UciP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use _core::board::{legal_moves, Outcome, START_FEN};
+    use chess_core::board::{legal_moves, Outcome, START_FEN};
 
     #[test]
     fn an_extended_position_keeps_the_history_of_the_game() {

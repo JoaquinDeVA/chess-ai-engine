@@ -1,37 +1,41 @@
 #!/usr/bin/env bash
-# Repite en local los jobs del CI (.github/workflows/ci.yml).
+# Comprobación completa local (espejo de CI). Ejecutar desde cualquier sitio.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -f .venv/bin/activate ] && source .venv/bin/activate
 
-echo "== lint-python"
-ruff check .
-ruff format --check .
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --release
+cargo build --release --bin uci
+./target/release/uci schema >/dev/null
+./target/release/uci bench 1 | grep -q "total nodes 58087"
 
-echo "== rust"
-(cd rust && cargo fmt --check \
-  && cargo clippy --all-targets --features python -- -D warnings \
-  && cargo test --release)
+python3 - <<'PY'
+import glob, os, re, sys
+files = [f for f in ["README.md", "CHANGELOG.md", *sorted(glob.glob("docs/*.md"))] if os.path.exists(f)]
+private = re.compile(r"(guia|\.planes|\.computo|\.agents)/")
+bad = []
+for f in files:
+    text = open(f, encoding="utf-8").read()
+    for m in private.finditer(text):
+        bad.append(f"{f}: private path {m.group(0)}")
+    for m in re.finditer(r"\[[^\]]*\]\(([^)\s]+)", text):
+        t = m.group(1).split("#")[0]
+        if not t or re.match(r"^[a-z][a-z0-9+.-]*:", t):
+            continue
+        if not os.path.exists(os.path.join(os.path.dirname(f), t)):
+            bad.append(f"{f}: broken link {t}")
+print("\n".join(bad) or "docs OK")
+sys.exit(1 if bad else 0)
+PY
 
-echo "== core-freshness"
-shopt -s nullglob
-core_so=(src/chess_engine/_core*.so)
-shopt -u nullglob
-if [ "${#core_so[@]}" -eq 0 ]; then
-  echo "ERROR: no compiled chess_engine._core*.so found in src/chess_engine/." >&2
-  echo 'Rebuild with: pip install -e ".[ml,data,dev]"' >&2
-  exit 1
-fi
-stale=$(find rust/src rust/Cargo.toml -type f -newer "${core_so[0]}")
-if [ -n "$stale" ]; then
-  echo "ERROR: ${core_so[0]} is older than Rust sources:" >&2
-  echo "$stale" >&2
-  echo 'Rebuild with: pip install -e ".[ml,data,dev]"' >&2
-  exit 1
-fi
-
-echo "== python-tests"
-pytest -m "not slow"
-
-echo "== docs"
-pytest --noconftest tests/test_docs.py
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" <<'JSON'
+{"username": "JdVA-CI", "count": {"all": 10, "win": 5, "draw": 2, "loss": 3, "rated": 8},
+ "perfs": {"bullet": {"games": 0, "rating": 1500, "prog": 0, "prov": true},
+           "blitz": {"games": 6, "rating": 2150, "prog": 12, "prov": false},
+           "rapid": {"games": 4, "rating": 1800, "prog": -3, "prov": true}}}
+JSON
+python3 scripts/update_lichess_stats.py --dry-run --input "$tmp" | grep -q '"badge": "2150"'
+echo "check OK"

@@ -15,6 +15,9 @@ const MOVE_OVERHEAD: f64 = 0.05;
 /// node share, 2.0 on average from `SCALE_FROM_DEPTH`), so the moves end up using about 0.8 of the
 /// base.
 const SOFT_SHARE: f64 = 0.4;
+/// Factor of the soft limit with pondering on (0.5 of the base instead of 0.4): part of the search
+/// runs on the opponent's time, so each move can spend more of its own.
+const PONDER_SOFT_BONUS: f64 = 1.25;
 /// An iteration is not started either when it would end more than this many times past the scaled
 /// soft limit: it would spend far more than the move was given (the cut it risks is the hard one).
 const SOFT_OVERRUN: f64 = 4.0;
@@ -50,6 +53,30 @@ impl TimeLimits {
             .min((time_left - MOVE_OVERHEAD).max(0.01));
         TimeLimits::new((base * SOFT_SHARE).min(hard), hard)
     }
+
+    /// These limits in a game with pondering on: a longer soft limit, never past the hard one. A
+    /// search with no soft limit (`movetime`) keeps none.
+    pub fn with_ponder_bonus(self) -> TimeLimits {
+        let (soft, hard) = (self.soft(), self.hard());
+        if !soft.is_finite() {
+            return self;
+        }
+        TimeLimits::new((soft * PONDER_SOFT_BONUS).min(hard), hard)
+    }
+
+    /// Gives a pondering search its `soft` and `hard` budget on `ponderhit`, after `pondered`
+    /// seconds, and says whether it has to stop at once. A ponder shorter than `soft` does not
+    /// count: the whole budget starts now. A longer one counts as part of the move: the search
+    /// stops if it has already taken the soft limit as the last iteration scaled it, and otherwise
+    /// goes on until it does. The hard limit always runs from now.
+    pub fn ponder_hit(&self, pondered: f64, soft: f64, hard: f64) -> bool {
+        if pondered < soft {
+            self.start_budget(pondered, soft, hard);
+            return false;
+        }
+        self.start_budget(0.0, soft, pondered + hard);
+        pondered >= self.scaled_soft(self.scale())
+    }
 }
 
 /// Moves the time left is spread over when `movestogo` does not say (or says more): 59 on the first
@@ -58,26 +85,18 @@ fn game_horizon(move_number: u32) -> f64 {
     (60.0 - f64::from(move_number)).max(20.0)
 }
 
-/// Whether the deepening stops after completing `depth` in `seconds`: the soft limit, scaled by how
-/// settled the best move is, has passed, or the next iteration is not worth starting. The caller
+/// Whether the deepening stops after an iteration that took `seconds`: the soft limit, scaled by how
+/// settled the best move is (`soft_scale`), has passed, or the next iteration is not worth starting. The caller
 /// asks only from `MIN_DEPTH` on, so the move always comes from a minimum of real search.
-pub(super) fn budget_spent(
-    control: &Control,
-    depth: usize,
-    stable_iterations: usize,
-    best_share: f64,
-    seconds: f64,
-) -> bool {
+pub(super) fn budget_spent(control: &Control, scale: f64, seconds: f64) -> bool {
     let clock = control.clock;
-    let soft = control
-        .limits
-        .scaled_soft(soft_scale(depth, stable_iterations, best_share));
+    let soft = control.limits.scaled_soft(scale);
     clock() >= soft || !next_iteration_fits(clock(), seconds, control.limits.hard(), soft)
 }
 
 /// Factor of the soft limit after an iteration of `depth` whose best move has held `stable_iterations`
 /// iterations in a row and took `share` of the nodes.
-fn soft_scale(depth: usize, stable_iterations: usize, share: f64) -> f64 {
+pub(super) fn soft_scale(depth: usize, stable_iterations: usize, share: f64) -> f64 {
     if depth < SCALE_FROM_DEPTH {
         return 1.0;
     }
@@ -122,6 +141,14 @@ mod tests {
 
         let limits = TimeLimits::for_clock(2.0, 1.0, None, 60);
         assert!(close(limits.soft(), 0.4 * 0.8));
+    }
+
+    #[test]
+    fn pondering_games_get_a_longer_soft_limit() {
+        let limits = TimeLimits::for_clock(60.0, 1.0, None, 60).with_ponder_bonus();
+        assert!(close(limits.soft(), 1.85) && close(limits.hard(), 11.1));
+        let move_time = TimeLimits::new(f64::INFINITY, 5.0).with_ponder_bonus();
+        assert!(move_time.soft().is_infinite() && close(move_time.hard(), 5.0));
     }
 
     #[test]

@@ -26,13 +26,11 @@ pub use options::{Options, DEFAULT_HASH_MB};
 #[cfg(feature = "tune")]
 pub use params::{set_param, Param, PARAMS};
 pub use scores::{MATE, MATE_BOUND};
-pub use stats::{IterationInfo, Progress, Stats};
+pub use stats::{IterationInfo, Progress, Stats, StopReason};
 
 // What the tests reach through `use crate::search::*` besides the public interface.
 #[cfg(test)]
 use alpha_beta::{alpha_beta, SearchResult};
 #[cfg(test)]
-use stats::StopReason;
-
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,7 @@
 //! The UCI binary as a process: it never waits for an order that cannot come, and pondering keeps
 //! the endgame tables.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -128,7 +128,7 @@ fn a_bounded_search_still_finishes_after_the_end_of_the_input() {
 
 #[test]
 fn pondering_keeps_the_moves_of_the_endgame_tables() {
-    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
     let mut engine = Engine::start();
     engine.send(&format!(
         "setoption name Tablebase value {}",
@@ -203,7 +203,7 @@ fn searchmoves_holds_in_a_drawn_root() {
 
 #[test]
 fn an_empty_value_turns_the_tables_and_the_book_off() {
-    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
     let book = TempFile::new(
         "book_off.json",
         r#"{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": "a2a3"}"#,
@@ -258,7 +258,7 @@ fn a_position_that_cannot_be_read_does_not_leave_the_one_before() {
 
 #[test]
 fn the_tables_do_not_answer_an_infinite_search_before_the_stop() {
-    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
     let mut engine = Engine::start();
     engine.send(&format!(
         "setoption name Tablebase value {}",
@@ -498,4 +498,223 @@ fn bench_visits_the_same_nodes_on_every_run() {
             .to_string()
     };
     assert_eq!(total(), total());
+}
+
+/// A temporary directory that is removed with its content when it goes out of scope.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("uci_test_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs the binary with `args`, feeds `input` to its `stdin` and returns its output.
+fn run_with_input(args: &[&str], input: &[u8]) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_uci"))
+        .args(args)
+        .env(
+            "CHESS_MODELS_DIR",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models"),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn schema_prints_expected_contract() {
+    let (code, text) = run_with_args(&["schema"]);
+    assert_eq!(code, Some(0), "{text}");
+    let schema: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(schema["core_version"], "5.0.0");
+    assert_eq!(schema["schema"], 3);
+    assert_eq!(schema["features"], "pst_threats");
+    assert_eq!(schema["activations"], serde_json::json!(["crelu"]));
+    assert_eq!(schema["perspectives"], serde_json::json!(["both"]));
+    assert_eq!(schema["width_multiple"], 8);
+    assert_eq!(schema["max_output_buckets"], 32);
+    let set = &schema["feature_sets"]["pst_threats"];
+    assert_eq!(set["inputs"], 773);
+    assert_eq!(set["piece_inputs"], 768);
+    assert_eq!(set["dense_inputs"], 5);
+    assert_eq!(set["max_entries"], 37);
+}
+
+#[test]
+fn model_loads_schema_3_from_directory_and_models_dir() {
+    let root = TempDir::new("models");
+    let folder = root.0.join("dummy");
+    std::fs::create_dir_all(&folder).unwrap();
+    let layer = |fan_in: usize, fan_out: usize, weight: f32, bias: f32| {
+        serde_json::json!({
+            "fan_in": fan_in,
+            "fan_out": fan_out,
+            "weights": vec![weight; fan_in * fan_out],
+            "bias": vec![bias; fan_out],
+        })
+    };
+    let model = serde_json::json!({
+        "schema": 3,
+        "name": "dummy",
+        "features": "pst_threats",
+        "activation": "crelu",
+        "perspective": "both",
+        "width": 8,
+        "output_buckets": 2,
+        "layers": [layer(773, 8, 0.0, 0.5), layer(16, 2, 1.0, 0.0)],
+    });
+    std::fs::write(folder.join("model.json"), model.to_string()).unwrap();
+
+    // The line after an order that works is the evaluation, not an error.
+    let evaluates = |engine: &mut Engine| {
+        engine.send("position startpos");
+        engine.send("eval");
+        let info = engine.wait_for("info string");
+        assert!(info.starts_with("info string eval "), "{info}");
+    };
+
+    let mut direct = Engine::start();
+    direct.send(&format!("setoption name Model value {}", folder.display()));
+    evaluates(&mut direct);
+
+    let mut named = Engine::start();
+    named.send(&format!(
+        "setoption name ModelsDir value {}",
+        root.0.display()
+    ));
+    named.send("setoption name Model value dummy");
+    evaluates(&mut named);
+
+    let mut handshake = Engine::start();
+    handshake.send("uci");
+    let mut announced = false;
+    loop {
+        let line = handshake.wait_for("");
+        announced |= line.starts_with("option name ModelsDir type ");
+        if line == "uciok" {
+            break;
+        }
+    }
+    assert!(announced, "no ModelsDir option");
+}
+
+#[test]
+fn encode_oneshot_and_stream_match_expected_layout() {
+    const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const OTHER: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+    let u32_at =
+        |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+
+    let output = run_with_input(&["encode"], format!("{START}\n{OTHER}\n").as_bytes());
+    assert_eq!(output.status.code(), Some(0));
+    let bytes = output.stdout;
+    assert_eq!(&bytes[..4], b"CENC");
+    assert_eq!(u32_at(&bytes, 4), 1);
+    assert_eq!(u64::from_le_bytes(bytes[8..16].try_into().unwrap()), 2);
+    assert_eq!(u32_at(&bytes, 16), 37);
+    assert_eq!(u32_at(&bytes, 20), 5);
+    assert_eq!(bytes.len(), 24 + 2 * (37 * 2 + 5 * 4));
+    let first = u16::from_le_bytes(bytes[24..26].try_into().unwrap());
+    assert_eq!(first as usize, 384 + 3 * 64 + 7 + 1);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_uci"))
+        .args(["encode", "--stream"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let mut batch = |fens: &[&str]| {
+        input.write_all(&(fens.len() as u32).to_le_bytes()).unwrap();
+        for fen in fens {
+            writeln!(input, "{fen}").unwrap();
+        }
+        input.flush().unwrap();
+        let mut status = [0u8; 1];
+        output.read_exact(&mut status).unwrap();
+        let mut size = [0u8; 4];
+        if status[0] == 0 {
+            output.read_exact(&mut size).unwrap();
+            assert_eq!(u32::from_le_bytes(size), 37);
+            output.read_exact(&mut size).unwrap();
+            assert_eq!(u32::from_le_bytes(size), 5);
+            let mut rows = vec![0u8; fens.len() * (37 * 2 + 5 * 4)];
+            output.read_exact(&mut rows).unwrap();
+        } else {
+            output.read_exact(&mut size).unwrap();
+            let mut message = vec![0u8; u32::from_le_bytes(size) as usize];
+            output.read_exact(&mut message).unwrap();
+        }
+        status[0]
+    };
+    assert_eq!(batch(&[START, OTHER]), 0);
+    assert_eq!(batch(&[START, "not a fen"]), 1);
+    assert_eq!(batch(&[OTHER]), 0);
+    input.write_all(&0u32.to_le_bytes()).unwrap();
+    drop(input);
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+}
+
+#[test]
+fn eval_batch_text_and_binary_respect_perspective() {
+    const MODEL: &str = "net_pst_threats_w128_ob8_both@e100-lr1e-3";
+    const FEN: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+    let input = format!("{FEN}\tw\n{FEN}\tb\n");
+
+    let text = run_with_input(&["eval-batch", MODEL, "--format", "text"], input.as_bytes());
+    assert_eq!(
+        text.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let scores: Vec<f64> = String::from_utf8(text.stdout.clone())
+        .unwrap()
+        .lines()
+        .map(|line| line.parse().unwrap())
+        .collect();
+
+    let binary = run_with_input(&["eval-batch", MODEL, "--format", "bin"], input.as_bytes());
+    assert_eq!(binary.status.code(), Some(0));
+    assert_eq!(binary.stdout.len(), 16);
+    let packed: Vec<f64> = binary
+        .stdout
+        .chunks(8)
+        .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+
+    for (scores, run) in [(scores, &text), (packed, &binary)] {
+        assert_eq!(scores.len(), 2);
+        let (white, black) = (scores[0], scores[1]);
+        assert!((white + black - 1.0).abs() < 1e-6, "{white} + {black}");
+        for score in [white, black] {
+            assert!((0.01..=0.99).contains(&score), "{score}");
+        }
+        let report: serde_json::Value =
+            serde_json::from_str(String::from_utf8_lossy(&run.stderr).trim()).unwrap();
+        assert_eq!(report["rows"], 2);
+        assert!(report["median_us"].is_number());
+    }
+}
+
+#[test]
+fn bench_1_has_exact_expected_node_count() {
+    let (code, text) = run_with_args(&["bench", "1"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("total nodes 58087"), "{text}");
 }

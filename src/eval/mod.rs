@@ -7,10 +7,9 @@ mod net;
 
 pub use accumulator::NetState;
 pub(crate) use accumulator::EVAL_LIMIT;
-#[cfg_attr(not(feature = "python"), allow(unused_imports))]
-pub(crate) use features::{
-    encode, encode_kpz, Family, FEATURES, INPUTS, KPZ_FEATURES, MAX_ENTRIES, PIECE_INPUTS,
+pub use features::{encode, FEATURES, INPUTS, MAX_ENTRIES, PIECE_INPUTS, THREAT_INPUTS};
+#[cfg(test)]
+pub(crate) use net::Layer;
+pub use net::{
+    resolve_model_path, Net, ACTIVATION, MAX_BUCKETS, PERSPECTIVE, SCHEMA, WIDTH_MULTIPLE,
 };
-pub use net::Net;
-#[cfg_attr(not(feature = "python"), allow(unused_imports))]
-pub(crate) use net::{Layer, MAX_BUCKETS, SCHEMA, WIDTH_MULTIPLE};

@@ -6,7 +6,7 @@
 use shakmaty::{Chess, Color, Position};
 
 use super::{slot, NetState};
-use crate::eval::features::{dense_inputs, kpz_dense_inputs, Family};
+use crate::eval::features::dense_inputs;
 use crate::eval::net::Net;
 
 /// Distance of the lowest and highest expected score from 0 and 1, to stay clear of the terminal
@@ -63,19 +63,9 @@ impl NetState<'_> {
         let rival = &self.stack[rival..rival + width];
         let pieces = pos.board().occupied().count();
         self.with_dense.copy_from_slice(own);
-        match net.family() {
-            Family::PstThreats => add_dense(&mut self.with_dense, net, dense_inputs(pos)),
-            Family::PstThreatsKpz => add_kpz_dense(&mut self.with_dense, net, pos),
-        }
+        add_dense(&mut self.with_dense, net, dense_inputs(pos));
         net.output(&self.with_dense, rival, pieces)
     }
-}
-
-/// [`add_dense`] for the inputs of `pst_threats_kpz`, out of line so that the evaluation of the
-/// network that plays stays as it was.
-#[inline(never)]
-fn add_kpz_dense(acc: &mut [f32], net: &Net, pos: &Chess) {
-    add_dense(acc, net, kpz_dense_inputs(pos));
 }
 
 /// Adds to `acc` the row of every dense input that is not 0, times its value.

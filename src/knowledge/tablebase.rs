@@ -154,7 +154,7 @@ mod tests {
 
     /// The three-piece tables of the repository.
     fn tables() -> EndgameTablebase {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
         EndgameTablebase::open(&folder).unwrap()
     }
 

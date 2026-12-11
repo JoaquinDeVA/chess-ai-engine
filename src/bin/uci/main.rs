@@ -2,12 +2,17 @@
 
 use std::sync::Arc;
 
-use _core::eval::Net;
+use chess_core::eval::{
+    resolve_model_path, Net, ACTIVATION, FEATURES, INPUTS, MAX_BUCKETS, MAX_ENTRIES, PERSPECTIVE,
+    PIECE_INPUTS, SCHEMA, THREAT_INPUTS, WIDTH_MULTIPLE,
+};
 
 use bench::{bench, time_to_depth};
-use engine::{load_embedded_model, UciEngine};
+use engine::{load_embedded_model, UciEngine, MODEL_NAME};
 
 mod bench;
+mod cli_encode;
+mod cli_eval;
 mod engine;
 mod limits;
 mod position;
@@ -20,6 +25,9 @@ mod search_job;
 /// ```text
 /// uci bench [repetitions] [model.json]
 /// uci ttd <depth> <positions> [limit_s] [model.json]
+/// uci schema
+/// uci encode [--features pst_threats] [--stream]
+/// uci eval-batch <model-spec-or-path> [--format bin|text]
 /// uci spsa    (only with the `tune` feature)
 /// uci
 /// ```
@@ -27,10 +35,13 @@ mod search_job;
 /// `bench` measures fixed-position search performance, `ttd` measures the time to reach a
 /// depth for one FEN per line, and no mode starts the interactive UCI protocol on `stdin`.
 fn main() {
-    const USAGE: &str = "usage: uci [bench [repetitions] [model.json] | ttd <depth> <positions> [limit_s] [model.json] | spsa]";
+    const USAGE: &str = "usage: uci [bench [repetitions] [model] | ttd <depth> <positions> [limit_s] [model] | schema | encode [--features pst_threats] [--stream] | eval-batch <model> [--format bin|text] | spsa]";
     match std::env::args().nth(1).as_deref() {
         Some("ttd") => run_time_to_depth(),
         Some("bench") => run_bench(),
+        Some("schema") => print_schema(),
+        Some("encode") => cli_encode::run(),
+        Some("eval-batch") => cli_eval::run(),
         #[cfg(feature = "tune")]
         Some("spsa") => print_spsa(),
         #[cfg(not(feature = "tune"))]
@@ -54,7 +65,7 @@ fn main() {
 /// `name, int, value, min, max, c_end, r_end`.
 #[cfg(feature = "tune")]
 fn print_spsa() {
-    for p in _core::search::PARAMS {
+    for p in chess_core::search::PARAMS {
         println!(
             "{}, int, {}, {}, {}, {}, 0.002",
             p.name, p.default, p.min, p.max, p.step
@@ -131,9 +142,41 @@ fn run_bench() {
     }
 }
 
-/// Reads a network from a JSON model file.
-fn load_model_file(path: &str) -> Result<Net, String> {
-    std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())
-        .and_then(|text| Net::from_json(&text))
+/// The `CHESS_MODELS_DIR` directory, if set and not empty.
+fn env_models_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("CHESS_MODELS_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// Reads a network: the compiled-in name, or a model spec/path resolved with `CHESS_MODELS_DIR`.
+fn load_model_file(spec: &str) -> Result<Net, String> {
+    if spec == MODEL_NAME {
+        return load_embedded_model();
+    }
+    let path = resolve_model_path(spec, env_models_dir().as_deref())?;
+    Net::from_path(&path)
+}
+
+/// Prints the compiled model and feature schema as JSON.
+fn print_schema() {
+    let schema = serde_json::json!({
+        "core_version": env!("CARGO_PKG_VERSION"),
+        "schema": SCHEMA,
+        "features": FEATURES,
+        "activations": [ACTIVATION],
+        "perspectives": [PERSPECTIVE],
+        "width_multiple": WIDTH_MULTIPLE,
+        "max_output_buckets": MAX_BUCKETS,
+        "piece_inputs": PIECE_INPUTS,
+        "feature_sets": {
+            "pst_threats": {
+                "inputs": INPUTS,
+                "piece_inputs": PIECE_INPUTS,
+                "dense_inputs": THREAT_INPUTS,
+                "max_entries": MAX_ENTRIES,
+            }
+        },
+    });
+    println!("{schema}");
 }

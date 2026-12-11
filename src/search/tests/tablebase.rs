@@ -12,7 +12,7 @@ use crate::search::{alpha_beta, Control, Memory, Options};
 
 /// The three-piece tables of the repository, the only ones the tests need.
 fn tables() -> Arc<EndgameTablebase> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/syzygy");
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
     Arc::new(EndgameTablebase::open(&folder).unwrap())
 }
 

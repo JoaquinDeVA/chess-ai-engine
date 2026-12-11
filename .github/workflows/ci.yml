@@ -5,58 +5,45 @@ on:
     branches: [main]
   pull_request:
 
-# Mismos pasos que scripts/check.sh; el compilador sale de rust-toolchain.toml.
-jobs:
-  lint-python:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - run: pip install "ruff>=0.5"
-      - run: ruff check . && ruff format --check .
+env:
+  CARGO_TERM_COLOR: always
 
+jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      - working-directory: rust
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --release
+      - run: cargo build --release --bin uci
+      - name: Smoke checks
         run: |
-          cargo fmt --check
-          cargo clippy --all-targets --features python -- -D warnings
-          cargo test --release
-
-  python-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-      - run: rustup show
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      - name: System packages (Stockfish for the labelling tests)
-        run: sudo apt-get update && sudo apt-get install -y stockfish
-      - run: pip install -e ".[ml,data,dev]"
-      - run: pytest -m "not slow"
+          ./target/release/uci schema
+          ./target/release/uci bench 1 | grep -q "total nodes 58087"
 
   docs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-      - run: rustup show
-      - run: pip install -e ".[dev]"
-      # sin el extra ml: conftest.py importa chess_lab (pandas) y estas pruebas no usan sus fixtures
-      - run: pytest --noconftest tests/test_docs.py
+      - name: Check relative links and private paths
+        shell: python
+        run: |
+          import glob, os, re, sys
+          files = [f for f in ["README.md", "CHANGELOG.md", *sorted(glob.glob("docs/*.md"))] if os.path.exists(f)]
+          private = re.compile(r"(guia|\.planes|\.computo|\.agents)/")
+          bad = []
+          for f in files:
+              text = open(f, encoding="utf-8").read()
+              for m in private.finditer(text):
+                  bad.append(f"{f}: private path {m.group(0)}")
+              for m in re.finditer(r"\[[^\]]*\]\(([^)\s]+)", text):
+                  t = m.group(1).split("#")[0]
+                  if not t or re.match(r"^[a-z][a-z0-9+.-]*:", t):
+                      continue
+                  if not os.path.exists(os.path.join(os.path.dirname(f), t)):
+                      bad.append(f"{f}: broken link {t}")
+          print("\n".join(bad) or "docs OK")
+          sys.exit(1 if bad else 0)

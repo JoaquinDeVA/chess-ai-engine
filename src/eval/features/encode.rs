@@ -10,8 +10,7 @@ use super::{dense_inputs, input_index, too_many_entries, MAX_ENTRIES};
 /// The active entries of `pos` (index and value), in the order of the reference: the pieces from
 /// the highest square down (as `piece_map` lists them), then the threats.
 /// A position with more entries than the family has room for (more than 32 pieces) is an error.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
-pub(crate) fn encode(pos: &Chess) -> Result<ArrayVec<(usize, f32), MAX_ENTRIES>, String> {
+pub fn encode(pos: &Chess) -> Result<ArrayVec<(usize, f32), MAX_ENTRIES>, String> {
     let mover = pos.turn();
     let board = pos.board();
     let pieces = board.occupied().into_iter().rev().map(|square| {

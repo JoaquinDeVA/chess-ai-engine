@@ -17,6 +17,24 @@ How the numbers were measured (all single thread unless stated; `docs/MEASUREMEN
 - «estimated» marks a figure taken from a single run; «not measured» means no benchmark or match exists for the change.
 
 
+## [5.0.0] - 2026-12-11
+
+The Rust UCI core is now its own repository (`chess_core` 5.0.0). The Python window and the training laboratory live in
+sibling repositories and talk to the engine only through the UCI binary and a model directory.
+
+- **Separation.** PyO3/maturin bindings, the GUI and the `pst_threats_kpz` feature set are removed. The search tree is
+  unchanged: `uci bench 1` still searches 58,087 nodes.
+- **Model loading frontier.** A model is a directory `<model-dir>/<spec>/` with `model.json` (explicit `schema 3`) and
+  `card.json`. The new UCI option `ModelsDir` (or the `CHESS_MODELS_DIR` environment variable) names the directory and
+  `Model` selects a package by folder; the embedded network stays as the fallback.
+- **CLI subcommands.** `uci schema` prints the feature schema, `uci encode [--stream]` encodes FENs to the network
+  inputs and `uci eval-batch <model> [--format bin|text]` scores FENs with a network and reports the time per row.
+- **Ponder and clock.** `Ponder` adds a time bonus to the search, and `info string clock` reports the time budget used.
+- **Fix.** Positions covered by the endgame tablebases no longer lose the mate: the search keeps the mating line
+  (`audit/mate-en-tablas`).
+- **CI/CD.** Releases publish two Linux binaries, `x86-64-v3` (AVX2/BMI2) and a portable `x86-64` baseline, and a weekly
+  workflow refreshes the Lichess bot statistics shown in the README.
+
 ## Unreleased
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |

@@ -153,10 +153,10 @@ slot, table hits and the stores that drop another position. It is the instrument
 depth sooner; `uci bench` stays the fingerprint of the search (same nodes before and after a change that only
 makes it faster). Both search with the engine's own 64 MB lock-free table, the one every thread shares; `uci bench`
 clears it outside its timer, so that the first touch of the memory is not counted. The 20 middlegame positions are in
-`rust/bench/middlegame.epd`.
+`bench/middlegame.epd`.
 
 ```bash
-cd rust && cargo build --release --bin uci && ./target/release/uci ttd 9 bench/middlegame.epd
+cargo build --release --bin uci && ./target/release/uci ttd 9 bench/middlegame.epd
 ```
 
 The counters beyond nodes and depth (cutoffs, cuts by move, table hits, evictions) are compiled out by default; build
@@ -171,15 +171,15 @@ the probes. With the lock-free table, the only one since `345c3ff`: 118,614,205 
 
 ## How to measure a change
 
-1. Build the binary (`cargo build --release --bin uci` in `rust/`) and the opening suite (Openings).
+1. Build the binary (`cargo build --release --bin uci`) and the opening suite (Openings).
 2. Keep the binary of the commit before the change (for example `git worktree add /tmp/base HEAD~1` and build it
    there): the search has no switches, so the change is measured binary against binary.
 3. Play an SPRT with the new binary as A, for example removing a technique (a removal is judged with [−5, 0]: is the
    simpler engine no worse?; an addition with [0, 5]):
 
    ```bash
-   fastchess -engine cmd=rust/target/release/uci name=A \
-       -engine cmd=/tmp/base/rust/target/release/uci name=B \
+   fastchess -engine cmd=target/release/uci name=A \
+       -engine cmd=/tmp/base/target/release/uci name=B \
        -each proto=uci nodes=20000 option.Hash=16 -openings file=data/openings/openings.epd format=epd order=random \
        -sprt elo0=-5 elo1=0 alpha=0.05 beta=0.05 model=normalized -rounds 6000 -games 2 -concurrency 8 -srand 21
    ```
@@ -188,7 +188,7 @@ the probes. With the lock-free table, the only one since `345c3ff`: 118,614,205 
 
 ## Several SPRTs in turns
 
-A queue of SPRTs on one worker is played in turns by `src/chess_lab/measure/roundrobin.py`: each match advances
+A queue of SPRTs on one worker is played in turns by the round-robin script of the training repository: each match advances
 `--chunk-rounds` rounds (two games each, default 100), then the next one resumes from the `config.json` that fastchess
 saves, and so on until every match is closed. After each turn it appends the games, LLR, Elo and error to
 `results/<name>/llr.csv`. A match leaves the queue when fastchess accepts H0 or H1 (the LLR left `[−2.94, 2.94]`) or when
@@ -209,7 +209,7 @@ that ends at the round cap without a verdict says the addition is too small for 
 `uci` embeds `net_pst_threats_w128_ob8_both@e100-lr1e-3` and loads any other network from a JSON file with
 `setoption name Model value <file>.json` (`setoption name Model value net_pst_threats_w128_ob8_both@e100-lr1e-3` goes back to the embedded one).
 That file is the one training saves, `data/models/<name>.json`; no export step is needed. The command `eval` prints the evaluation of the current position, which equals the
-score of the same network in Python (`chess_lab.models.definitions.load_evaluator`). Every network is played with an incremental accumulator since 2026-11-09 (commit `75a8071`);
+score of the same network in Python (the training repository's Python evaluator). Every network is played with an incremental accumulator since 2026-11-09 (commit `75a8071`);
 the threat inputs are computed at every leaf and are the main cost of the networks with threats. A match at a time
 control includes that cost, and a match at fixed nodes leaves it out (`uci bench 5 <file>.json` gives the nodes per
 second of a file). Matches before 2026-11-13 do not compare networks on equal terms: some played without the
@@ -240,8 +240,8 @@ No position of the usual suite is in an opening book (they are random playouts; 
 `data/openings/openings.epd` are in `data/knowledge/opening_book/opening_book.json`), and the engine leaves its book at
 the first position it lacks, so ordinary matches never use the book. A match between two books therefore has its own
 suite, `data/openings/book_suite.epd`, written by
-`python -m chess_lab.datasets.build_book_suite --book <book A> <book B>`: the positions four half-moves in that both
+the training repository's `build_book_suite` (`--book <book A> <book B>`): the positions four half-moves in that both
 books hold. A job of the round robin names it with `"openings": "book_suite.epd"` (the default is `openings.epd`), runs
 the same binary on both sides and gives each engine its book with `option.Book=<file>`. Where a book leaves the engine in
 real games is measured without playing, by replaying the Lichess bot's logged games:
-`python -m chess_lab.measure.book_exits --book <books> --log <bot logs>`.
+the training repository's `book_exits` (`--book <books> --log <bot logs>`).

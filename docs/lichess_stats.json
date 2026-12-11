@@ -1,0 +1,42 @@
+{
+  "username": "JdVA-CI",
+  "url": "https://lichess.org/@/JdVA-CI",
+  "updated_at": "2026-12-11T19:20:13Z",
+  "counts": {
+    "all": 893,
+    "win": 384,
+    "draw": 209,
+    "loss": 300,
+    "rated": 893
+  },
+  "perfs": {
+    "bullet": {
+      "rating": 3000,
+      "games": 0,
+      "prog": 0,
+      "prov": true,
+      "badge": "—"
+    },
+    "blitz": {
+      "rating": 2461,
+      "games": 880,
+      "prog": -12,
+      "prov": false,
+      "badge": "2461"
+    },
+    "rapid": {
+      "rating": 3000,
+      "games": 0,
+      "prog": 0,
+      "prov": true,
+      "badge": "—"
+    },
+    "classical": {
+      "rating": 3000,
+      "games": 0,
+      "prog": 0,
+      "prov": true,
+      "badge": "—"
+    }
+  }
+}

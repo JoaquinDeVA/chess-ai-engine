@@ -1,4 +1,4 @@
-use _core::search::{TimeLimits, MAX_DEPTH};
+use chess_core::search::{TimeLimits, MAX_DEPTH};
 
 /// The keys of `go`: where the moves of `searchmoves` end.
 const GO_KEYS: [&str; 12] = [

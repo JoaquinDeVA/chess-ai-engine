@@ -11,28 +11,28 @@ use crate::search::*;
 /// `sigmoid((own - opponent) / 20)`, with pawn 1, knight and bishop 3, rook 5 and queen 9.
 pub(in crate::search) fn material() -> Net {
     let value = |role: usize| [1.0, 3.0, 3.0, 5.0, 9.0, 0.0][role];
-    // First layer INPUTS -> 8 (the width is a multiple of 8): unit 0 adds the material of the side
+    // First layer INPUTS -> 16 (the width is a multiple of 16): unit 0 adds the material of the side
     // to move, unit 1 the opponent's (the two halves of every king bucket, 64 squares per piece
     // type), around a bias of 0.5, where the square of the SCReLU has slope 1 (`2 * 0.5`): each
     // unit stays within `[0, 1]` for any material (at most 39 / 80 away from the bias) and the
-    // output is nearly linear in the material difference; the other six units stay at 0. The
+    // output is nearly linear in the material difference; the other fourteen units stay at 0. The
     // threat inputs (from `PIECE_INPUTS` on) have no weight.
-    let mut weights = vec![0.0; INPUTS * 8];
+    let mut weights = vec![0.0; INPUTS * 16];
     for input in 0..PIECE_INPUTS {
         let within = input % BUCKET_STRIDE;
         let unit = within / (BUCKET_STRIDE / 2);
         let role = (within % (BUCKET_STRIDE / 2)) / 64;
-        weights[input * 8 + unit] = value(role) / 80.0;
+        weights[input * 16 + unit] = value(role) / 80.0;
     }
-    let mut bias = vec![0.0; 8];
+    let mut bias = vec![0.0; 16];
     bias[..2].copy_from_slice(&[0.5, 0.5]);
-    let first = Layer::new(INPUTS, 8, weights, bias);
+    let first = Layer::new(INPUTS, 16, weights, bias);
     // only the mover's accumulator counts; the opponent's half has no weight. The squares are
     // `(0.5 + d)^2 = 0.25 + d + d^2`: the constant cancels between the two units and the weight 4
     // gives `4 * (own - opponent) / 80` plus a small quadratic term, which keeps the old scale.
-    let mut output = vec![0.0; 16];
+    let mut output = vec![0.0; 32];
     output[..2].copy_from_slice(&[4.0, -4.0]);
-    let last = Layer::new(16, 1, output, vec![0.0]);
+    let last = Layer::new(32, 1, output, vec![0.0]);
     Net::new(first, last).unwrap()
 }
 

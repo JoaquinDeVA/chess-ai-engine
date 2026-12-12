@@ -12,8 +12,19 @@ use super::features::INPUTS;
 /// Most units of the output layer: one per piece count.
 pub const MAX_BUCKETS: usize = 32;
 
-/// The accumulator width is a multiple of this: the output reads it this many values at a time.
-pub const WIDTH_MULTIPLE: usize = 8;
+/// The accumulator width is a multiple of this: the output reads it this many values at a time
+/// (16 `i16` fill one AVX2 register).
+pub const WIDTH_MULTIPLE: usize = 16;
+
+/// Scale of the accumulator: a value of 1.0 is `QA`. The clipped value squared, `QA² = 32761`,
+/// still fits in an `i16`.
+pub(crate) const QA: i16 = 181;
+
+/// Scale of the output weights.
+pub(crate) const QB: i16 = 512;
+
+/// Scale of the raw output: `QA² * QB` (the squared activation times the output weight).
+pub(crate) const OUTPUT_SCALE: f32 = (QA as f32) * (QA as f32) * (QB as f32);
 
 /// The activation of the accumulator: each value clipped to `[0, 1]` and squared as it is read.
 pub const ACTIVATION: &str = "screlu";
@@ -40,23 +51,41 @@ impl Layer {
             bias,
         }
     }
+}
 
-    /// The row of input `index`: its `fan_out` weights.
-    fn row(&self, index: usize) -> &[f32] {
-        &self.weights[index * self.fan_out..(index + 1) * self.fan_out]
-    }
+/// `values` times `scale`, rounded to `i16`; an error if one does not fit.
+fn quantize(values: &[f32], scale: i16, what: &str) -> Result<Vec<i16>, String> {
+    values
+        .iter()
+        .map(|&v| {
+            let q = (f64::from(v) * f64::from(scale)).round();
+            if (f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&q) {
+                Ok(q as i16)
+            } else {
+                Err(format!(
+                    "{what} {v} does not fit in an i16 once multiplied by {scale}"
+                ))
+            }
+        })
+        .collect()
 }
 
 /// A network over sparse inputs: the accumulator and an output over both sides' accumulators, with
-/// one linear unit per material bucket.
+/// one linear unit per material bucket. The weights are integers: the accumulator's are scaled by
+/// [`QA`], the output's by [`QB`].
 pub struct Net {
-    accumulator: Layer,
+    /// Row-major `(INPUTS, width)` weights of the first layer, scaled by `QA`.
+    acc_weights: Vec<i16>,
+    /// Bias of the first layer, scaled by `QA`.
+    acc_bias: Vec<i16>,
+    /// Width of the accumulator.
+    width: usize,
     /// The weights of the output layer by unit: unit `u` is `columns[u * fan_in..(u + 1) *
     /// fan_in]`, the transpose of the row-major layer, so that one evaluation reads contiguous
-    /// weights.
-    columns: Vec<f32>,
-    /// One bias per bucket.
-    output_bias: Vec<f32>,
+    /// weights. Scaled by `QB`.
+    columns: Vec<i16>,
+    /// One bias per bucket, scaled by `OUTPUT_SCALE`.
+    output_bias_q: Vec<i64>,
     /// Units of the output: one per material bucket.
     buckets: usize,
 }
@@ -108,10 +137,34 @@ impl Net {
                 "the output layer must have 1 to {MAX_BUCKETS} units"
             ));
         }
+        let width = accumulator.fan_out;
+        let output_weights = quantize(&output.weights, QB, "an output weight")?;
+        // Each AVX2 i32 lane sums `width / 16` pairs of `v^2 * w` (max `2 * QA^2 * |w|` per chunk).
+        let chunks = (width / WIDTH_MULTIPLE) as i64;
+        let max_lane_weight = i64::from(i32::MAX) / (chunks * 2 * i64::from(QA) * i64::from(QA));
+        if output_weights
+            .iter()
+            .any(|&w| i64::from(w).abs() > max_lane_weight)
+        {
+            return Err(format!(
+                "an output weight exceeds the i32 lane bound for width {width}"
+            ));
+        }
+        let max_bias = (i64::MAX / 4) as f64;
+        let mut output_bias_q = Vec::with_capacity(output.bias.len());
+        for &b in &output.bias {
+            let scaled = (f64::from(b) * f64::from(OUTPUT_SCALE)).round();
+            if scaled.abs() > max_bias {
+                return Err("an output bias overflows i64 after scaling".into());
+            }
+            output_bias_q.push(scaled as i64);
+        }
         Ok(Net {
-            columns: transpose(&output),
-            output_bias: output.bias,
-            accumulator,
+            acc_weights: quantize(&accumulator.weights, QA, "a first layer weight")?,
+            acc_bias: quantize(&accumulator.bias, QA, "a first layer bias")?,
+            width,
+            columns: transpose(&output_weights, output.fan_in, output.fan_out),
+            output_bias_q,
             buckets,
         })
     }
@@ -125,7 +178,7 @@ impl Net {
 
     /// Width of the accumulator: the units of the first layer.
     pub fn width(&self) -> usize {
-        self.accumulator.fan_out
+        self.width
     }
 
     /// Units of the output layer: one per material bucket.
@@ -134,51 +187,85 @@ impl Net {
     }
 
     /// Row of the first layer for input `index`: what the input adds to an accumulator.
-    pub(super) fn first_row(&self, index: usize) -> &[f32] {
-        self.accumulator.row(index)
+    pub(super) fn first_row(&self, index: usize) -> &[i16] {
+        &self.acc_weights[index * self.width..(index + 1) * self.width]
     }
 
     /// Bias of the first layer: where an accumulator starts.
-    pub(super) fn first_bias(&self) -> &[f32] {
-        &self.accumulator.bias
+    pub(super) fn first_bias(&self) -> &[i16] {
+        &self.acc_bias
     }
 
-    /// The logit from the accumulators of the mover (with its dense inputs already added) and of
-    /// its rival, each clipped to `[0, 1]` and squared, weighted by the two halves of the output unit of the
-    /// material bucket of `pieces` (the pieces on the board, kings included).
-    pub(in crate::eval) fn output(&self, mover: &[f32], rival: &[f32], pieces: usize) -> f32 {
+    /// The raw output, scaled by [`OUTPUT_SCALE`], from the accumulators of the mover (with its
+    /// dense inputs already added) and of its rival, each clipped to `[0, QA]` and squared,
+    /// weighted by the two halves of the output unit of the material bucket of `pieces` (the pieces
+    /// on the board, kings included).
+    pub(in crate::eval) fn output_raw(&self, mover: &[i16], rival: &[i16], pieces: usize) -> i64 {
         let bucket = self.bucket(pieces);
-        let width = self.width();
+        let width = self.width;
         let weights = &self.columns[2 * width * bucket..2 * width * (bucket + 1)];
-        let mut lanes = [0.0f32; WIDTH_MULTIPLE];
-        add_clipped_lanes(&mut lanes, mover, &weights[..width]);
-        add_clipped_lanes(&mut lanes, rival, &weights[width..]);
-        self.output_bias[bucket] + lanes.iter().sum::<f32>()
+        self.output_bias_q[bucket]
+            + add_screlu_i16(mover, &weights[..width])
+            + add_screlu_i16(rival, &weights[width..])
     }
 }
 
-/// Adds to `lanes` the products of `acc`, each value clipped to `[0, 1]` and squared as it is
-/// read, with `weights`, [`WIDTH_MULTIPLE`] lanes at a time so that the compiler can use vector
-/// instructions (a single running sum would have to add the terms one after another). The length
-/// of both is a multiple of it (`Net::new` checks the width).
+/// The sum of `acc`, each value clipped to `[0, QA]` and squared, times `weights`. The length of
+/// both is a multiple of [`WIDTH_MULTIPLE`] (`Net::new` checks the width).
 #[inline(always)]
-fn add_clipped_lanes(lanes: &mut [f32; WIDTH_MULTIPLE], acc: &[f32], weights: &[f32]) {
-    let weights = &weights.as_chunks::<WIDTH_MULTIPLE>().0[..acc.len() / WIDTH_MULTIPLE];
-    for (x, w) in acc.as_chunks::<WIDTH_MULTIPLE>().0.iter().zip(weights) {
-        let x = x.map(|v| {
-            let c = v.clamp(0.0, 1.0);
-            c * c
-        });
-        for lane in 0..WIDTH_MULTIPLE {
-            lanes[lane] += x[lane] * w[lane];
-        }
+fn add_screlu_i16(acc: &[i16], weights: &[i16]) -> i64 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        add_screlu_avx2(acc, weights)
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    {
+        add_screlu_scalar(acc, weights)
     }
 }
 
-/// The weights of `layer` by unit: unit `u` is `[u * fan_in..(u + 1) * fan_in]`.
-fn transpose(layer: &Layer) -> Vec<f32> {
-    (0..layer.fan_out)
-        .flat_map(|u| (0..layer.fan_in).map(move |i| layer.weights[i * layer.fan_out + u]))
+/// Portable version of [`add_screlu_i16`]; the reference of the AVX2 one.
+#[cfg_attr(all(target_arch = "x86_64", target_feature = "avx2"), allow(dead_code))]
+fn add_screlu_scalar(acc: &[i16], weights: &[i16]) -> i64 {
+    let mut total = 0i64;
+    for (&a, &w) in acc.iter().zip(weights) {
+        let v = a.clamp(0, QA);
+        let v2 = v * v;
+        total += i64::from(i32::from(v2) * i32::from(w));
+    }
+    total
+}
+
+/// AVX2 version of [`add_screlu_i16`]: 16 values per register, the squares (at most `181² = 32761`)
+/// exact in `i16`, `madd` pairs them with the weights into `i32` lanes.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+fn add_screlu_avx2(acc: &[i16], weights: &[i16]) -> i64 {
+    use std::arch::x86_64::*;
+    assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && weights.len() >= acc.len());
+    // SAFETY: AVX2 is enabled at compile time; every load reads 16 `i16` inside both slices (the
+    // length of `acc` is a multiple of 16 and `weights` is at least as long).
+    unsafe {
+        let zero = _mm256_setzero_si256();
+        let qa = _mm256_set1_epi16(QA);
+        let mut sum = zero;
+        for i in (0..acc.len()).step_by(WIDTH_MULTIPLE) {
+            let va = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
+            let vw = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
+            let clamped = _mm256_min_epi16(_mm256_max_epi16(va, zero), qa);
+            let squared = _mm256_mullo_epi16(clamped, clamped);
+            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(squared, vw));
+        }
+        let mut lanes = [0i32; 8];
+        _mm256_storeu_si256(lanes.as_mut_ptr().cast(), sum);
+        lanes.iter().map(|&l| i64::from(l)).sum()
+    }
+}
+
+/// The weights of a `(fan_in, fan_out)` row-major layer by unit: unit `u` is `[u * fan_in..(u + 1)
+/// * fan_in]`.
+fn transpose(weights: &[i16], fan_in: usize, fan_out: usize) -> Vec<i16> {
+    (0..fan_out)
+        .flat_map(|u| (0..fan_in).map(move |i| weights[i * fan_out + u]))
         .collect()
 }
 
@@ -222,9 +309,11 @@ mod tests {
     }
 
     #[test]
-    fn the_accumulator_width_is_a_multiple_of_8() {
-        assert!(net(8, 1).is_ok());
-        assert!(net(12, 1).is_err());
+    fn the_accumulator_width_is_a_multiple_of_16() {
+        assert!(net(16, 1).is_ok());
+        assert!(net(32, 1).is_ok());
+        assert!(net(8, 1).is_err());
+        assert!(net(24, 1).is_err());
     }
 
     #[test]
@@ -244,46 +333,97 @@ mod tests {
     #[test]
     fn weights_and_biases_must_be_finite() {
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let mut accumulator = layer(INPUTS, 8, 1);
+            let mut accumulator = layer(INPUTS, 16, 1);
             accumulator.weights[3] = bad;
-            let error = Net::new(accumulator, layer(16, 1, 2)).err().unwrap();
+            let error = Net::new(accumulator, layer(32, 1, 2)).err().unwrap();
             assert!(error.contains("not finite"), "{error}");
-            let mut output = layer(16, 1, 2);
+            let mut output = layer(32, 1, 2);
             output.bias[0] = bad;
-            assert!(Net::new(layer(INPUTS, 8, 1), output).is_err());
+            assert!(Net::new(layer(INPUTS, 16, 1), output).is_err());
         }
+    }
+
+    #[test]
+    fn a_quantized_weight_that_overflows_i16_is_an_error() {
+        // 181 * 200 = 36200 and 512 * 100 = 51200 do not fit; 181 * 180 = 32580 does.
+        let mut accumulator = layer(INPUTS, 16, 1);
+        accumulator.weights[5] = 200.0;
+        let error = Net::new(accumulator, layer(32, 1, 2)).err().unwrap();
+        assert!(error.contains("i16"), "{error}");
+        let mut accumulator = layer(INPUTS, 16, 1);
+        accumulator.bias[0] = -200.0;
+        assert!(Net::new(accumulator, layer(32, 1, 2)).is_err());
+        let mut output = layer(32, 1, 2);
+        output.weights[7] = 100.0;
+        assert!(Net::new(layer(INPUTS, 16, 1), output).is_err());
+        let mut fits = layer(INPUTS, 16, 1);
+        fits.weights[5] = 180.0;
+        assert!(Net::new(fits, layer(32, 1, 2)).is_ok());
     }
 
     #[test]
     fn the_output_has_one_to_32_buckets_of_four_piece_counts_each_with_8() {
-        assert!(net(8, 33).is_err());
-        let eight = net(8, 8).unwrap();
+        assert!(net(16, 33).is_err());
+        let eight = net(16, 8).unwrap();
         let buckets: Vec<usize> = [2, 4, 5, 8, 9, 28, 29, 32]
             .map(|p| eight.bucket(p))
             .to_vec();
         assert_eq!(buckets, [0, 0, 1, 1, 2, 6, 7, 7]);
-        assert_eq!(net(8, 1).unwrap().bucket(32), 0);
+        assert_eq!(net(16, 1).unwrap().bucket(32), 0);
+    }
+
+    #[test]
+    fn the_output_scale_is_qa_squared_times_qb() {
+        assert_eq!(OUTPUT_SCALE, 16_773_632.0);
+        assert!(i32::from(QA) * i32::from(QA) <= i32::from(i16::MAX));
+    }
+
+    /// Accumulator values below 0, inside `[0, QA]` and above `QA`.
+    fn values(width: usize, shift: usize) -> Vec<i16> {
+        (0..width)
+            .map(|i| (((i + shift) * 97) % 400) as i16 - 100)
+            .collect()
     }
 
     #[test]
     fn each_bucket_reads_its_column_of_the_row_major_output_layer() {
-        let output = layer(16, 8, 2);
+        let output = layer(32, 8, 2);
         let (weights, bias) = (output.weights.clone(), output.bias.clone());
-        let net = Net::new(layer(INPUTS, 8, 1), output).unwrap();
-        let mover: Vec<f32> = (0..8).map(|i| i as f32 / 7.0).collect();
-        let rival: Vec<f32> = (0..8).map(|i| 1.5 - i as f32 / 4.0).collect();
+        let net = Net::new(layer(INPUTS, 16, 1), output).unwrap();
+        let (mover, rival) = (values(16, 0), values(16, 5));
         for pieces in [3, 7, 12, 18, 21, 26, 30, 32] {
             let b = net.bucket(pieces);
-            let clipped = mover
-                .iter()
-                .chain(&rival)
-                .map(|x| x.clamp(0.0, 1.0).powi(2));
-            let expected: f32 = bias[b]
-                + clipped
-                    .enumerate()
-                    .map(|(i, x)| x * weights[i * 8 + b])
-                    .sum::<f32>();
-            assert!((net.output(&mover, &rival, pieces) - expected).abs() < 1e-5);
+            let q = |w: f32| (f64::from(w) * f64::from(QB)).round() as i64;
+            let mut expected = (f64::from(bias[b]) * f64::from(OUTPUT_SCALE)).round() as i64;
+            for (i, &a) in mover.iter().chain(&rival).enumerate() {
+                let c = i64::from(a.clamp(0, QA));
+                expected += c * c * q(weights[i * 8 + b]);
+            }
+            assert_eq!(net.output_raw(&mover, &rival, pieces), expected);
         }
+    }
+
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[test]
+    fn avx2_matches_scalar_bit_for_bit() {
+        for width in [16, 32, 64, 128] {
+            for shift in 0..40 {
+                let acc = values(width, shift);
+                let weights: Vec<i16> = (0..width)
+                    .map(|i| ((i * 31 + shift * 7) % 129) as i16 - 64)
+                    .collect();
+                assert_eq!(
+                    add_screlu_avx2(&acc, &weights),
+                    add_screlu_scalar(&acc, &weights)
+                );
+            }
+        }
+        let mut extremes = vec![0i16; 16];
+        extremes[..8].copy_from_slice(&[i16::MIN, i16::MAX, 0, QA, QA + 1, -1, 1, 90]);
+        let weights = vec![i16::MAX; 16];
+        assert_eq!(
+            add_screlu_avx2(&extremes, &weights),
+            add_screlu_scalar(&extremes, &weights)
+        );
     }
 }

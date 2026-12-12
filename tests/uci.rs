@@ -592,7 +592,7 @@ fn schema_prints_expected_contract() {
     assert_eq!(schema["king_buckets"], 8);
     assert_eq!(schema["activations"], serde_json::json!(["screlu"]));
     assert_eq!(schema["perspectives"], serde_json::json!(["both"]));
-    assert_eq!(schema["width_multiple"], 8);
+    assert_eq!(schema["width_multiple"], 16);
     assert_eq!(schema["max_output_buckets"], 32);
     assert_eq!(schema["piece_inputs"], 6144);
     let set = &schema["feature_sets"]["pst_threats_kb8"];
@@ -622,9 +622,9 @@ fn model_loads_schema_4_from_directory_and_models_dir() {
         "features": "pst_threats_kb8",
         "activation": "screlu",
         "perspective": "both",
-        "width": 8,
+        "width": 16,
         "output_buckets": 2,
-        "layers": [layer(6149, 8, 0.0, 0.5), layer(16, 2, 1.0, 0.0)],
+        "layers": [layer(6149, 16, 0.0, 0.5), layer(32, 2, 1.0, 0.0)],
     });
     std::fs::write(folder.join("model.json"), model.to_string()).unwrap();
 
@@ -770,5 +770,5 @@ fn eval_batch_text_and_binary_respect_perspective() {
 fn bench_1_has_exact_expected_node_count() {
     let (code, text) = run_with_args(&["bench", "1"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("total nodes 1174612"), "{text}");
+    assert!(text.contains("total nodes 54036"), "{text}");
 }

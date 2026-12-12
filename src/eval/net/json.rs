@@ -163,14 +163,14 @@ mod tests {
     use super::*;
     use crate::eval::INPUTS;
 
-    /// The file of a network of eight units in the accumulator, with `rows` inputs and an output
+    /// The file of a network of sixteen units in the accumulator, with `rows` inputs and an output
     /// layer of `last_in` inputs and `units` units, with the given `schema` and the `extra` fields
     /// before the layers.
     fn net_json_of(schema: u64, extra: &str, rows: usize, last_in: usize, units: usize) -> String {
         let first = format!(
-            r#"{{"fan_in":{rows},"fan_out":8,"weights":{:?},"bias":{:?}}}"#,
-            vec![0.0; rows * 8],
-            [0.5; 8]
+            r#"{{"fan_in":{rows},"fan_out":16,"weights":{:?},"bias":{:?}}}"#,
+            vec![0.0; rows * 16],
+            [0.5; 16]
         );
         let last = format!(
             r#"{{"fan_in":{last_in},"fan_out":{units},"weights":{:?},"bias":{:?}}}"#,
@@ -180,10 +180,10 @@ mod tests {
         format!(r#"{{"schema":{schema},"features":"{FEATURES}",{extra}"layers":[{first},{last}]}}"#)
     }
 
-    /// The fields that the file declares, consistent with a network of width 8 and one bucket.
-    const DECLARED: &str = r#""name":"m","activation":"screlu","perspective":"both","width":8,"output_buckets":1,"rep":{"k":0.5},"#;
+    /// The fields that the file declares, consistent with a network of width 16 and one bucket.
+    const DECLARED: &str = r#""name":"m","activation":"screlu","perspective":"both","width":16,"output_buckets":1,"rep":{"k":0.5},"#;
 
-    /// The declared fields of a network of width 8 and `buckets` output units.
+    /// The declared fields of a network of width 16 and `buckets` output units.
     fn declared(buckets: usize) -> String {
         DECLARED.replace(
             r#""output_buckets":1"#,
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn the_schema_is_required_and_exactly_the_reader_one() {
-        let file = net_json("", INPUTS, 16, 1);
+        let file = net_json("", INPUTS, 32, 1);
         assert!(loads(&file));
         let field = format!(r#""schema":{SCHEMA},"#);
         assert!(error(&file.replace(&field, "")).contains("no schema"));
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn the_file_declares_what_the_engine_reads() {
-        let file = net_json("", INPUTS, 16, 1);
+        let file = net_json("", INPUTS, 32, 1);
         for (from, to, word) in [
             (r#""activation":"screlu","#, "", "activation"),
             (
@@ -232,8 +232,8 @@ mod tests {
                 r#""perspective":"mover""#,
                 "perspective",
             ),
-            (r#""width":8"#, r#""width":16"#, "width"),
-            (r#""width":8,"#, "", "width"),
+            (r#""width":16"#, r#""width":24"#, "width"),
+            (r#""width":16,"#, "", "width"),
             (
                 r#""output_buckets":1"#,
                 r#""output_buckets":8"#,
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn only_the_features_of_the_engine_load() {
-        let file = net_json("", INPUTS, 16, 1);
+        let file = net_json("", INPUTS, 32, 1);
         assert!(!loads(&file.replace(FEATURES, "pst_slotted")));
         assert!(!loads(&file.replace(FEATURES, "pst_threats_kpz")));
         assert!(!loads(&file.replace(FEATURES, "pst_threats")));
@@ -266,15 +266,15 @@ mod tests {
     #[test]
     fn the_shapes_of_the_layers_are_checked() {
         let of = |rows, last_in, units| net_json_of(SCHEMA, &declared(units), rows, last_in, units);
-        assert!(loads(&of(INPUTS, 16, 8)));
-        assert!(!loads(&of(768, 16, 8)));
-        assert!(!loads(&of(INPUTS, 8, 8)));
-        assert!(!loads(&of(INPUTS, 16, 33)));
+        assert!(loads(&of(INPUTS, 32, 8)));
+        assert!(!loads(&of(768, 32, 8)));
+        assert!(!loads(&of(INPUTS, 16, 8)));
+        assert!(!loads(&of(INPUTS, 32, 33)));
     }
 
     #[test]
     fn a_weight_that_is_not_finite_as_f32_is_rejected() {
-        let file = net_json("", INPUTS, 16, 1);
+        let file = net_json("", INPUTS, 32, 1);
         // 1e40 fits an f64 but rounds to infinity as f32
         let big = file.replacen("0.0", "1e40", 1);
         assert!(error(&big).contains("not finite"));
@@ -284,15 +284,15 @@ mod tests {
 
     #[test]
     fn there_is_no_third_layer() {
-        let file = net_json("", INPUTS, 16, 1);
+        let file = net_json("", INPUTS, 32, 1);
         let head = r#"},{"fan_in":1,"fan_out":1,"weights":[1.0],"bias":[0.0]}]}"#;
         assert!(!loads(&file.replacen("}]}", head, 1)));
     }
 
     #[test]
     fn the_net_reports_its_width_and_buckets() {
-        let net = Net::from_json(&net_json("", INPUTS, 16, 1)).unwrap();
-        assert_eq!((net.width(), net.buckets()), (8, 1));
+        let net = Net::from_json(&net_json("", INPUTS, 32, 1)).unwrap();
+        assert_eq!((net.width(), net.buckets()), (16, 1));
     }
 
     /// A directory of the tests, empty and new, removed at the end of the test.
@@ -318,7 +318,7 @@ mod tests {
     fn a_model_is_found_by_file_directory_or_name() {
         let scratch = Scratch::new("resolve");
         let root = &scratch.0;
-        let json = net_json("", INPUTS, 16, 1);
+        let json = net_json("", INPUTS, 32, 1);
         let file = root.join("alone.json");
         std::fs::write(&file, &json).unwrap();
         let folder = root.join("folder");

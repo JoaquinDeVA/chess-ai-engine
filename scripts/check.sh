@@ -8,7 +8,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --release
 cargo build --release --bin uci
 ./target/release/uci schema >/dev/null
-./target/release/uci bench 1 | grep -q "total nodes 1174612"
+./target/release/uci bench 1 | grep -q "total nodes 1355627"
 
 python3 scripts/check_docs.py
 

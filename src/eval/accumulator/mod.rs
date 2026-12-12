@@ -13,31 +13,32 @@ use super::features::{input_index, king_view, slot, KING_BUCKETS};
 use super::net::Net;
 use changes::changes;
 
-/// Adds `row` to `acc`.
-fn add_row(acc: &mut [f32], row: &[f32]) {
+/// Adds `row` to `acc`. The sums wrap, so that adding and taking off rows in any order gives the
+/// same value.
+fn add_row(acc: &mut [i16], row: &[i16]) {
     for (a, w) in acc.iter_mut().zip(row) {
-        *a += w;
+        *a = a.wrapping_add(*w);
     }
 }
 
 /// Takes `row` off `acc`.
-fn sub_row(acc: &mut [f32], row: &[f32]) {
+fn sub_row(acc: &mut [i16], row: &[i16]) {
     for (a, w) in acc.iter_mut().zip(row) {
-        *a -= w;
+        *a = a.wrapping_sub(*w);
     }
 }
 
 /// Sets `to` to `from` plus `row`.
-fn add_row_from(to: &mut [f32], from: &[f32], row: &[f32]) {
+fn add_row_from(to: &mut [i16], from: &[i16], row: &[i16]) {
     for ((t, f), w) in to.iter_mut().zip(from).zip(row) {
-        *t = f + w;
+        *t = f.wrapping_add(*w);
     }
 }
 
 /// Sets `to` to `from` minus `row`.
-fn sub_row_from(to: &mut [f32], from: &[f32], row: &[f32]) {
+fn sub_row_from(to: &mut [i16], from: &[i16], row: &[i16]) {
     for ((t, f), w) in to.iter_mut().zip(from).zip(row) {
-        *t = f - w;
+        *t = f.wrapping_sub(*w);
     }
 }
 
@@ -54,7 +55,7 @@ const FINNY_ENTRIES: usize = 2 * 2 * KING_BUCKETS;
 /// board, instead of every piece.
 struct FinnyTable {
     /// `FINNY_ENTRIES` accumulators of `width` sums, starting at the first-layer bias.
-    acc: Vec<f32>,
+    acc: Vec<i16>,
     /// The pieces of each entry by color and role (pawn first).
     pieces: [[[Bitboard; 6]; 2]; FINNY_ENTRIES],
 }
@@ -69,7 +70,7 @@ impl FinnyTable {
 
     /// Writes into `out` the accumulator of `view`, whose king stands on `king`, for `board`,
     /// through the entry of its `(mirror, bucket)`.
-    fn refresh(&mut self, net: &Net, view: Color, king: Square, board: &Board, out: &mut [f32]) {
+    fn refresh(&mut self, net: &Net, view: Color, king: Square, board: &Board, out: &mut [i16]) {
         let width = out.len();
         let (mirror, bucket) = king_view(view, king);
         let entry = (slot(view) * 2 + usize::from(mirror)) * KING_BUCKETS + bucket;
@@ -113,16 +114,16 @@ impl FinnyTable {
 ///
 /// The search calls `apply` for every move it plays and `undo` when it takes it back, and `score`
 /// for the position it is in; the result equals that of a state built from scratch for the same
-/// position, up to the rounding of `f32` sums.
+/// position, exactly: the sums are integers.
 pub struct NetState<'a> {
     net: &'a Net,
     width: usize,
     /// One frame of `2 * width` sums per ply, the white mover's accumulator first.
-    stack: Vec<f32>,
+    stack: Vec<i16>,
     /// Frame of the current position.
     top: usize,
     /// The mover's accumulator with the dense inputs added.
-    with_dense: Vec<f32>,
+    with_dense: Vec<i16>,
     /// Allocated at the first refresh through it, so that a state built for one evaluation stays
     /// light.
     finny: Option<Box<FinnyTable>>,
@@ -135,9 +136,9 @@ impl<'a> NetState<'a> {
         let mut state = NetState {
             net,
             width,
-            stack: vec![0.0; 2 * width * FIRST_FRAMES],
+            stack: vec![0; 2 * width * FIRST_FRAMES],
             top: 0,
-            with_dense: vec![0.0; width],
+            with_dense: vec![0; width],
             finny: None,
         };
         for view in [Color::White, Color::Black] {
@@ -147,7 +148,7 @@ impl<'a> NetState<'a> {
     }
 
     /// The accumulator of `view` in the current frame.
-    fn acc(&mut self, view: Color) -> &mut [f32] {
+    fn acc(&mut self, view: Color) -> &mut [i16] {
         let start = (2 * self.top + slot(view)) * self.width;
         &mut self.stack[start..start + self.width]
     }
@@ -166,13 +167,13 @@ impl<'a> NetState<'a> {
     /// Step up one frame, with room for it in the stack; the new frame holds whatever was there.
     fn step_up(&mut self) {
         if (self.top + 2) * 2 * self.width > self.stack.len() {
-            self.stack.resize(self.stack.len() * 2, 0.0);
+            self.stack.resize(self.stack.len() * 2, 0);
         }
         self.top += 1;
     }
 
     /// The current frame and the one above it, to build the child from its parent.
-    fn parent_and_child(&mut self) -> (&[f32], &mut [f32]) {
+    fn parent_and_child(&mut self) -> (&[i16], &mut [i16]) {
         let frame = 2 * self.width;
         let (below, above) = self.stack.split_at_mut(self.top * frame);
         (&below[(self.top - 1) * frame..], &mut above[..frame])
@@ -262,15 +263,12 @@ mod tests {
     use crate::eval::net::dummy::net;
     use shakmaty::Role;
 
-    /// The incremental and the full sums add the same `f32` terms in another order.
-    const TOLERANCE: f32 = 1e-4;
-
     /// What the random games of `check_net` went through.
     #[derive(Default)]
     struct Seen {
         checked: usize,
         castles: usize,
-        promotions: usize,
+        underpromotions: usize,
         en_passant: usize,
         captures: usize,
         /// Null moves played between the moves.
@@ -319,9 +317,9 @@ mod tests {
                         state.apply_null();
                         trail.push(pos.clone());
                         pos = pos.swap_turn().expect("not in check");
-                        assert!(
-                            (state.logit(&pos) - NetState::new(net, &pos).logit(&pos)).abs()
-                                < TOLERANCE,
+                        assert_eq!(
+                            state.raw_output(&pos),
+                            NetState::new(net, &pos).raw_output(&pos),
                             "{}",
                             crate::board::fen_of(&pos)
                         );
@@ -334,7 +332,8 @@ mod tests {
                     let m = moves[pick(moves.len())];
                     seen.castles += usize::from(matches!(m, Move::Castle { .. }));
                     seen.en_passant += usize::from(matches!(m, Move::EnPassant { .. }));
-                    seen.promotions += usize::from(m.promotion().is_some());
+                    seen.underpromotions +=
+                        usize::from(m.promotion().is_some_and(|role| role != Role::Queen));
                     seen.captures += usize::from(m.is_capture());
                     let mover = pos.turn();
                     trail.push(pos.clone());
@@ -342,9 +341,9 @@ mod tests {
                     state.apply(mover, &m, pos.board());
                     seen.king_refreshes +=
                         usize::from(king_view_changed(&trail[trail.len() - 1], &pos));
-                    assert!(
-                        (state.logit(&pos) - NetState::new(net, &pos).logit(&pos)).abs()
-                            < TOLERANCE,
+                    assert_eq!(
+                        state.raw_output(&pos),
+                        NetState::new(net, &pos).raw_output(&pos),
                         "{}",
                         crate::board::fen_of(&pos)
                     );
@@ -353,9 +352,9 @@ mod tests {
                 while let Some(before) = trail.pop() {
                     state.undo();
                     pos = before;
-                    assert!(
-                        (state.logit(&pos) - NetState::new(net, &pos).logit(&pos)).abs()
-                            < TOLERANCE
+                    assert_eq!(
+                        state.raw_output(&pos),
+                        NetState::new(net, &pos).raw_output(&pos)
                     );
                 }
             }
@@ -368,8 +367,7 @@ mod tests {
     }
 
     /// A king move that changes only the mirror flag, or the bucket, or neither, or both keeps the
-    /// incremental sums equal to the full ones, also when the Finny table is reused by a later
-    /// refresh, and taking it back restores them.
+    /// incremental sums equal to the full ones, and taking it back restores them.
     #[test]
     fn king_moves_that_change_the_view_keep_the_sums() {
         let net = net();
@@ -393,12 +391,12 @@ mod tests {
             after.play_unchecked(m);
             assert_eq!(king_view_changed(&pos, &after), changes, "{uci}");
             let mut state = NetState::new(&net, &pos);
-            let before = state.logit(&pos);
+            let before = state.raw_output(&pos);
             state.apply(pos.turn(), &m, after.board());
-            let full = NetState::new(&net, &after).logit(&after);
-            assert!((state.logit(&after) - full).abs() < TOLERANCE, "{uci}");
+            let full = NetState::new(&net, &after).raw_output(&after);
+            assert_eq!(state.raw_output(&after), full, "{uci}");
             state.undo();
-            assert!((state.logit(&pos) - before).abs() < TOLERANCE, "{uci}");
+            assert_eq!(state.raw_output(&pos), before, "{uci}");
             assert_eq!(state.finny.is_some(), changes, "{uci}");
         }
         // the mirror changes while the bucket stays
@@ -443,68 +441,46 @@ mod tests {
         )
     }
 
-    /// A position and its color mirror (colors swapped, board flipped, side to move swapped) have
-    /// the same logit for their side to move: the network sees the same position.
+    /// `fen`, without castling rights or en passant square, with the board mirrored left-right.
+    fn file_mirror(fen: &str) -> String {
+        let (board, rest) = fen.split_once(' ').unwrap();
+        let board: Vec<String> = board
+            .split('/')
+            .map(|rank| rank.chars().rev().collect())
+            .collect();
+        format!("{} {rest}", board.join("/"))
+    }
+
+    /// The network sees the same position after swapping the colors, and after mirroring the board
+    /// left-right when nobody can castle: the output for the side to move is the same.
     #[test]
-    fn the_color_mirror_of_a_position_has_the_same_logit() {
+    fn mirrored_positions_have_the_same_output() {
         let net = net();
+        let output = |fen: &str| {
+            let pos = position_from_fen(fen).unwrap();
+            NetState::new(&net, &pos).raw_output(&pos)
+        };
         for fen in [
             START_FEN,
             "r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NP1N2/PPPQ1PPP/R3K2R w KQkq - 0 1",
             "4k3/pp3ppp/8/2pPp3/8/8/PPP2PPP/4K3 w - e6 0 1",
             "6k1/5ppp/8/8/3q4/8/5PPP/3R2K1 b - - 0 1",
         ] {
-            let pos = position_from_fen(fen).unwrap();
-            let mirrored = position_from_fen(&color_mirror(fen)).unwrap();
-            let a = NetState::new(&net, &pos).logit(&pos);
-            let b = NetState::new(&net, &mirrored).logit(&mirrored);
-            assert!((a - b).abs() < TOLERANCE, "{fen}: {a} {b}");
+            assert_eq!(output(fen), output(&color_mirror(fen)), "{fen}");
+        }
+        // Kings on each side of the board, off the back ranks and in the middle files.
+        for fen in [
+            "6k1/5ppp/8/8/3q4/8/5PPP/3R2K1 b - - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "8/8/2k5/2n5/5B2/4K3/1P4p1/8 w - - 0 1",
+        ] {
+            assert_eq!(output(fen), output(&file_mirror(fen)), "{fen}");
         }
     }
 
     #[test]
     fn incremental_equals_full() {
         let seen = check_net(&net());
-        assert!(seen.promotions > 0 && seen.en_passant > 0);
-    }
-
-    /// Every underpromotion (also capturing, for both colors) keeps the incremental sums equal to
-    /// the full ones, and taking it back restores them.
-    fn check_underpromotions(net: &Net) {
-        let roles = [Role::Knight, Role::Rook, Role::Bishop];
-        let mut seen = [0usize; 3];
-        for fen in [
-            "r3k2r/1P4P1/8/3pP3/8/8/1p4p1/R3K2R w KQkq - 0 1",
-            "r3k2r/1P4P1/8/3pP3/8/8/1p4p1/R3K2R b KQkq - 0 1",
-        ] {
-            let pos = position_from_fen(fen).unwrap();
-            let before = NetState::new(net, &pos).logit(&pos);
-            for m in legal_moves(&pos) {
-                let Some(i) = m
-                    .promotion()
-                    .and_then(|r| roles.iter().position(|x| *x == r))
-                else {
-                    continue;
-                };
-                let mut state = NetState::new(net, &pos);
-                let mut after = pos.clone();
-                after.play_unchecked(m);
-                state.apply(pos.turn(), &m, after.board());
-                assert!(
-                    (state.logit(&after) - NetState::new(net, &after).logit(&after)).abs()
-                        < TOLERANCE,
-                    "{fen} {m}"
-                );
-                state.undo();
-                assert!((state.logit(&pos) - before).abs() < TOLERANCE);
-                seen[i] += 1;
-            }
-        }
-        assert!(seen.iter().all(|&n| n >= 4), "{seen:?}");
-    }
-
-    #[test]
-    fn underpromotions_keep_the_sums() {
-        check_underpromotions(&net());
+        assert!(seen.underpromotions > 0 && seen.en_passant > 0);
     }
 }

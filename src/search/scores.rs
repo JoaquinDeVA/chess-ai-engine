@@ -15,17 +15,25 @@ pub const MATE_BOUND: i32 = MATE - 1_000;
 /// (`EVAL_LIMIT`) and below every mate, so a tablebase win is worth more than any position the
 /// search judges and less than a mate it found.
 pub const TB_WIN: i32 = 20_000;
+/// Values from here to `MATE_BOUND` are tablebase wins/losses (`±(TB_WIN - ply)`), so quicker
+/// tablebase wins and slower tablebase losses are preferred.
+pub const TB_BOUND: i32 = TB_WIN - 1_000;
 
 // The order of the scores: evaluations, tablebase wins, mates and the bound beyond them all.
-const _: () =
-    assert!(EVAL_LIMIT < TB_WIN && TB_WIN < MATE_BOUND && MATE_BOUND < MATE && MATE < INFINITE);
+const _: () = assert!(
+    EVAL_LIMIT < TB_BOUND
+        && TB_BOUND < TB_WIN
+        && TB_WIN < MATE_BOUND
+        && MATE_BOUND < MATE
+        && MATE < INFINITE
+);
 
-/// A value as the table keeps it: the distance to a mate counts from the node, not from the root.
-/// The map is increasing, so the bounds of the window can go through it as well.
+/// A value as the table keeps it: the distance to a mate or tablebase result counts from the node,
+/// not from the root. The map is increasing, so the bounds of the window can go through it as well.
 pub(super) fn for_table(value: i32, ply: i32) -> i32 {
-    if value >= MATE_BOUND {
+    if (TB_BOUND..INFINITE).contains(&value) {
         value + ply
-    } else if value <= -MATE_BOUND {
+    } else if (-INFINITE + 1..=-TB_BOUND).contains(&value) {
         value - ply
     } else {
         value
@@ -34,9 +42,9 @@ pub(super) fn for_table(value: i32, ply: i32) -> i32 {
 
 /// The inverse of [`for_table`] for a node at `ply`.
 pub(super) fn at_ply(value: i32, ply: i32) -> i32 {
-    if value >= MATE_BOUND {
+    if (TB_BOUND..INFINITE).contains(&value) {
         value - ply
-    } else if value <= -MATE_BOUND {
+    } else if (-INFINITE + 1..=-TB_BOUND).contains(&value) {
         value + ply
     } else {
         value

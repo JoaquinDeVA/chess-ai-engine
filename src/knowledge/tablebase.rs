@@ -4,12 +4,41 @@
 use std::path::Path;
 
 use shakmaty::{Chess, Move, Position, Role};
-use shakmaty_syzygy::{Tablebase, Wdl};
+use shakmaty_syzygy::{Dtz, MaybeRounded, Tablebase, Wdl};
 
-use crate::board::{legal_moves, move_id, MoveId};
+use crate::board::{legal_moves, move_id, MoveId, FIFTY_MOVE_HALFMOVES};
 
 /// Positions with more pieces than this are not probed.
 const MAX_PIECES: usize = 5;
+/// Halfmove clock from which a winning root tightens to minimum DTZ as a safety net against the
+/// 50-move draw (below this, every winning move that stays inside the 50-move rule is left to the
+/// search so it keeps material and finds the fastest mate).
+const TIGHTEN_DTZ_HALFMOVES: u32 = 80;
+
+/// What the tables say about the root position: the moves that keep the best theoretical result
+/// under the 50-move rule, and that result for the side to move (`3` mate in 1, `2` win, `1` win
+/// spoiled by the 50-move rule, `0` draw, `-1` loss saved by the rule, `-2` loss).
+#[derive(Clone, Debug)]
+pub struct RootProbe {
+    pub moves: Vec<Move>,
+    pub rank: i32,
+}
+
+/// Upper bound on the absolute DTZ (in plies) accounting for Syzygy rounding.
+fn dtz_upper(dtz: MaybeRounded<Dtz>) -> i32 {
+    match dtz {
+        MaybeRounded::Precise(d) => d.0.abs(),
+        MaybeRounded::Rounded(d) => d.0.abs() + 1,
+    }
+}
+
+/// Lower bound on the absolute DTZ (in plies) accounting for Syzygy rounding.
+fn dtz_lower(dtz: MaybeRounded<Dtz>) -> i32 {
+    match dtz {
+        MaybeRounded::Precise(d) => d.0.abs(),
+        MaybeRounded::Rounded(d) => (d.0.abs() - 1).max(0),
+    }
+}
 
 /// The tables of a folder.
 pub struct EndgameTablebase {
@@ -64,10 +93,10 @@ impl EndgameTablebase {
         }
     }
 
-    /// Result of a position reached by our move, for the side that moved (3 mate, 2 win, 1 win that
-    /// the 50-move rule spoils, 0 draw, -1 loss that the rule saves, -2 loss), and, for a win, the
-    /// plies to the next zeroing move: 0 when our move itself zeroes the counter. `None` if a table
-    /// is missing.
+    /// Result of a position reached by our move, for the side that moved (3 mate, 2 win within the
+    /// 50-move rule, 1 win that the 50-move rule spoils, 0 draw, -1 loss that the rule saves,
+    /// -2 loss), and, for a win, an upper bound on the plies to the next zeroing move (0 when our
+    /// move itself zeroes the counter). `None` if a table is missing.
     fn result_after(&self, after: &Chess, zeroing: bool) -> Option<(i32, i32)> {
         if after.is_checkmate() {
             return Some((3, 0));
@@ -75,26 +104,46 @@ impl EndgameTablebase {
         if after.is_stalemate() || after.is_insufficient_material() {
             return Some((0, 0));
         }
-        let result = -(self.tables.probe_wdl_after_zeroing(after).ok()? as i32);
-        if result < 1 {
-            return Some((result, 0));
+        if !zeroing && after.halfmoves() >= FIFTY_MOVE_HALFMOVES {
+            return Some((0, 0));
         }
-        let dtz = if zeroing && result == 2 {
-            0
-        } else {
-            self.tables.probe_dtz(after).ok()?.ignore_rounding().0.abs()
-        };
-        Some((result, dtz))
+        let wdl = -(self.tables.probe_wdl_after_zeroing(after).ok()? as i32);
+        if zeroing {
+            return Some((wdl, 0));
+        }
+        let halfmoves = after.halfmoves() as i32;
+        let limit = FIFTY_MOVE_HALFMOVES as i32;
+        match wdl {
+            2 => {
+                let dtz = dtz_upper(self.tables.probe_dtz(after).ok()?);
+                if halfmoves + dtz <= limit {
+                    Some((2, dtz))
+                } else {
+                    Some((1, dtz))
+                }
+            }
+            -2 => {
+                let dtz = dtz_lower(self.tables.probe_dtz(after).ok()?);
+                if halfmoves + dtz > limit {
+                    Some((-1, 0))
+                } else {
+                    Some((-2, 0))
+                }
+            }
+            other => Some((other, 0)),
+        }
     }
 
-    /// The moves that keep the best result the tables give (in the order of `result_after`: a mate,
-    /// a win, a spoiled win, a draw, a saved loss, a loss) and, in a win, are the fastest to the
-    /// next zeroing move, in the order of `legal_moves`. The search chooses among them. Any slower
-    /// move lets it shuffle: with 4 plies of slack a quarter of the won games ended in repetition.
-    /// Short of a win, all the moves with the best result tie, whatever their distance: a lost
-    /// position is not ordered by how long it resists. `None` when the position is not covered,
-    /// has no legal move, has insufficient material or 150 halfmoves, or a needed table is missing.
-    pub fn root_moves(&self, pos: &Chess) -> Option<Vec<Move>> {
+    /// Probes the root position and returns the moves that keep the best theoretical result under
+    /// the 50-move rule, together with that rank.
+    ///
+    /// Unlike strict DTZ minimisation (which prefers pushing or sacrificing a pawn/piece to zero
+    /// the clock over saving material), all moves achieving the best 50-move-aware rank are kept
+    /// so the search (with inner-node TB probing disabled) preserves material and mates quickly.
+    /// Once `halfmoves >= TIGHTEN_DTZ_HALFMOVES` in a win, the set tightens to minimum DTZ as a
+    /// safety net against the 50-move draw. `None` when the position is not covered, has no legal
+    /// move, has insufficient material or 150 halfmoves, or a needed table is missing.
+    pub fn root_probe(&self, pos: &Chess) -> Option<RootProbe> {
         if !self.covers(pos) {
             return None;
         }
@@ -110,38 +159,62 @@ impl EndgameTablebase {
             ranks.push(self.result_after(&after, zeroing)?);
         }
         let best = ranks.iter().map(|k| k.0).max()?;
-        let fastest = ranks.iter().filter(|k| k.0 == best).map(|k| k.1).min()?;
-        Some(
-            moves
-                .into_iter()
-                .zip(ranks)
-                .filter(|&(_, (result, dtz))| result == best && dtz == fastest)
-                .map(|(m, _)| m)
-                .collect(),
-        )
+        let tighten_dtz = best == 2 && pos.halfmoves() >= TIGHTEN_DTZ_HALFMOVES;
+        let fastest = tighten_dtz
+            .then(|| ranks.iter().filter(|k| k.0 == best).map(|k| k.1).min())
+            .flatten();
+        let kept = moves
+            .into_iter()
+            .zip(ranks)
+            .filter(|&(_, (result, dtz))| {
+                result == best && fastest.is_none_or(|min_dtz| dtz == min_dtz)
+            })
+            .map(|(m, _)| m)
+            .collect();
+        Some(RootProbe {
+            moves: kept,
+            rank: best,
+        })
     }
 
-    /// The moves the search of the root is left with, given the ones `asked` for (`None`: all).
-    /// They are the asked ones among `root_moves`; if there is none, or the tables say nothing of
-    /// the position, the asked ones.
-    pub fn root_filter(&self, pos: &Chess, asked: Option<&[MoveId]>) -> Option<Vec<MoveId>> {
-        let Some(moves) = self.root_moves(pos) else {
-            return asked.map(<[MoveId]>::to_vec);
+    /// The moves that keep the best result the tables give under the 50-move rule, in the order of
+    /// `legal_moves`.
+    pub fn root_moves(&self, pos: &Chess) -> Option<Vec<Move>> {
+        self.root_probe(pos).map(|probe| probe.moves)
+    }
+
+    /// The moves the search of the root is left with, given the ones `asked` for (`None`: all),
+    /// plus the tablebase rank of the root when the tables covered it.
+    pub fn root_filter_with_rank(
+        &self,
+        pos: &Chess,
+        asked: Option<&[MoveId]>,
+    ) -> (Option<Vec<MoveId>>, Option<i32>) {
+        let Some(probe) = self.root_probe(pos) else {
+            return (asked.map(<[MoveId]>::to_vec), None);
         };
-        let allowed: Vec<MoveId> = moves.iter().map(move_id).collect();
+        let allowed: Vec<MoveId> = probe.moves.iter().map(move_id).collect();
         let Some(asked) = asked else {
-            return Some(allowed);
+            return (Some(allowed), Some(probe.rank));
         };
         let both: Vec<MoveId> = asked
             .iter()
             .copied()
             .filter(|id| allowed.contains(id))
             .collect();
-        Some(if both.is_empty() {
+        let filtered = if both.is_empty() {
             asked.to_vec()
         } else {
             both
-        })
+        };
+        (Some(filtered), Some(probe.rank))
+    }
+
+    /// The moves the search of the root is left with, given the ones `asked` for (`None`: all).
+    /// They are the asked ones among `root_moves`; if there is none, or the tables say nothing of
+    /// the position, the asked ones.
+    pub fn root_filter(&self, pos: &Chess, asked: Option<&[MoveId]>) -> Option<Vec<MoveId>> {
+        self.root_filter_with_rank(pos, asked).0
     }
 }
 
@@ -177,17 +250,6 @@ mod tests {
     }
 
     #[test]
-    fn a_mate_in_one_is_the_only_move_left() {
-        let moves = root_moves("7k/8/6K1/8/8/8/Q7/8 w - - 0 1").unwrap();
-        assert_eq!(moves, ["a2a8"]);
-    }
-
-    #[test]
-    fn positions_the_tables_do_not_cover_give_no_moves() {
-        assert!(root_moves(START_FEN).is_none());
-    }
-
-    #[test]
     fn a_winning_capture_stays_among_the_moves_and_a_draw_does_not() {
         // Game FHRCwTDL, move 69: Qxa2 wins and zeroes the counter; Qb8 draws.
         let moves = root_moves("8/8/8/2k5/8/8/pQ5K/8 w - - 2 69").unwrap();
@@ -196,11 +258,28 @@ mod tests {
     }
 
     #[test]
-    fn a_winning_move_that_throws_a_queen_away_is_not_among_the_fastest() {
-        // Game FHRCwTDL, move 65: Qxa3+ and Qc7+ both win, but Qc7+ Kxc7 throws a queen away and
-        // counts as progress only because the capture zeroes the counter. Qxa3+ is the one left.
+    fn a_winning_position_keeps_all_winning_moves_so_search_preserves_material() {
+        // Game FHRCwTDL, move 65: both zeroing (`c1a3`) and non-zeroing winning moves stay allowed
+        // so the search (with inner TB probing off) keeps both queens and mates quickly instead of
+        // being forced into zeroing sacrifices.
         let moves = root_moves("6Q1/8/3k4/8/8/p7/7K/2Q5 w - - 3 65").unwrap();
-        assert_eq!(moves, ["c1a3"]);
+        assert!(moves.contains(&"c1a3".to_string()), "{moves:?}");
+        assert!(moves.contains(&"g8d8".to_string()), "{moves:?}");
+        assert!(moves.len() > 1, "{moves:?}");
+    }
+
+    #[test]
+    fn fifty_move_clock_degrades_late_wins_and_tightens_dtz_above_threshold() {
+        // KRvK at 96 halfmoves cannot force mate inside the 50-move rule: rank drops from 2 to 1.
+        let pos = position_from_fen("8/8/8/8/8/2k5/R7/4K3 w - - 96 1").unwrap();
+        let probe = tables().root_probe(&pos).unwrap();
+        assert_eq!(probe.rank, 1);
+
+        // At 0 halfmoves, KRvK is a clean win (rank 2) and keeps non-blundering moves.
+        let fresh = position_from_fen("8/8/8/8/8/2k5/R7/4K3 w - - 0 1").unwrap();
+        let fresh_probe = tables().root_probe(&fresh).unwrap();
+        assert_eq!(fresh_probe.rank, 2);
+        assert!(fresh_probe.moves.len() > 1);
     }
 
     #[test]

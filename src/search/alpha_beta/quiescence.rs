@@ -17,6 +17,7 @@ impl Search<'_> {
         plies_left: u32,
         context: &NodeContext,
     ) -> i32 {
+        self.seldepth = self.seldepth.max(context.ply as usize);
         if context.in_check {
             let evasions = legal_moves(self.position.pos());
             if let Some(value) = self.finished_game_value(&evasions, context.ply) {

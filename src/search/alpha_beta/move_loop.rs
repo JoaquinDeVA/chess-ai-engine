@@ -179,6 +179,7 @@ mod tests {
             },
             root_rotation: 0,
             tablebase_hits: 0,
+            seldepth: 0,
             root_nodes: Vec::new(),
             pv: PrincipalVariation::new(),
         };

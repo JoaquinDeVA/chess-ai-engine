@@ -181,6 +181,8 @@ struct Search<'a> {
     root_rotation: usize,
     /// Nodes the endgame tables answered.
     tablebase_hits: u64,
+    /// Deepest ply reached in this search (including quiescence).
+    seldepth: usize,
     /// Nodes spent under each root move, by move id (the clock reads how settled the best one is).
     root_nodes: Vec<(MoveId, u64)>,
     /// The line each node found best, the one of the root being the answer.
@@ -229,6 +231,8 @@ pub struct SearchResult {
     /// Best move of the root, `None` if the root itself was cut.
     pub best: Option<Move>,
     pub nodes: u64,
+    /// Deepest ply reached in this search (including quiescence).
+    pub seldepth: usize,
     /// Nodes of the search that the endgame tables answered.
     pub tablebase_hits: u64,
     /// Whether the clock or the stop flag cut the search.
@@ -279,6 +283,7 @@ pub(in crate::search) fn rotated_alpha_beta(
         },
         root_rotation: rotation,
         tablebase_hits: 0,
+        seldepth: 0,
         root_nodes: Vec::new(),
         pv: PrincipalVariation::new(),
     };
@@ -301,6 +306,7 @@ pub(in crate::search) fn rotated_alpha_beta(
         value,
         best,
         nodes: search.budget.nodes,
+        seldepth: search.seldepth,
         tablebase_hits: search.tablebase_hits,
         truncated: search.budget.truncated,
         best_share,

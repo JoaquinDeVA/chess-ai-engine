@@ -80,6 +80,7 @@ pub(super) fn deepen(
         if let Some(report) = control.report {
             report(&Progress {
                 depth,
+                seldepth: result.seldepth,
                 value: result.value,
                 nodes: total_nodes,
                 tablebase_hits: total_tablebase_hits,

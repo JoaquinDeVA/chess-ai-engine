@@ -313,7 +313,9 @@ fn every_iteration_reports_a_legal_line_that_ends_in_the_best_move() {
     for (index, report) in reports.iter().enumerate() {
         let words: Vec<&str> = report.split_whitespace().collect();
         assert_eq!(words[2], (index + 1).to_string());
-        for field in ["score", "nodes", "nps", "hashfull", "time", "pv"] {
+        for field in [
+            "seldepth", "score", "nodes", "nps", "hashfull", "time", "pv",
+        ] {
             assert!(words.contains(&field), "{report}");
         }
         let line = &words[words.iter().position(|w| *w == "pv").unwrap() + 1..];
@@ -397,10 +399,67 @@ fn the_uci_handshake_names_the_engine_and_lists_its_options() {
         }
     }
     assert!(lines.iter().any(|l| l.starts_with("id name ")));
-    for option in ["Hash", "Threads", "Ponder", "Book", "Tablebase", "Model"] {
+    assert!(lines.iter().any(|l| l.starts_with("id author ")));
+    for option in [
+        "Hash",
+        "Threads",
+        "Ponder",
+        "Move Overhead",
+        "Clear Hash",
+        "UCI_ShowWDL",
+        "OwnBook",
+        "Book",
+        "SyzygyPath",
+        "Tablebase",
+        "Model",
+    ] {
         let prefix = format!("option name {option} type ");
         assert!(lines.iter().any(|l| l.starts_with(&prefix)), "{option}");
     }
+}
+
+#[test]
+fn standard_uci_options_and_wdl_info_work() {
+    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
+    let book = TempFile::new(
+        "ownbook_off.json",
+        r#"{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": "a2a3"}"#,
+    );
+    let mut engine = Engine::start();
+    engine.send("debug on");
+    assert_eq!(engine.wait_for("info string"), "info string debug on");
+    engine.send("debug off");
+    engine.send("setoption name Move Overhead value 100");
+    engine.send("setoption name Clear Hash");
+    engine.send("setoption name UCI_ShowWDL value true");
+    engine.send(&format!("setoption name Book value {}", book.path()));
+    engine.send("setoption name OwnBook value false");
+    engine.send("position startpos");
+    engine.send("go depth 2");
+    let info = engine.wait_for("info depth 2 ");
+    let words: Vec<&str> = info.split_whitespace().collect();
+    let wdl_pos = words
+        .iter()
+        .position(|w| *w == "wdl")
+        .unwrap_or_else(|| panic!("missing wdl in {info}"));
+    let w: u32 = words[wdl_pos + 1].parse().unwrap();
+    let d: u32 = words[wdl_pos + 2].parse().unwrap();
+    let l: u32 = words[wdl_pos + 3].parse().unwrap();
+    assert_eq!(w + d + l, 1000, "{info}");
+    let best = engine.wait_for("bestmove");
+    assert!(!best.starts_with("bestmove a2a3"), "OwnBook=false ignored");
+
+    // SyzygyPath alias works and emits an info line with score and wdl on direct TB replies.
+    engine.send(&format!(
+        "setoption name SyzygyPath value {}",
+        tables.display()
+    ));
+    engine.send("position fen 7k/8/6K1/8/8/8/Q7/8 w - - 0 1");
+    engine.send("go movetime 100");
+    let tb_info = engine.wait_for("info depth 1 ");
+    assert!(tb_info.contains("score mate 1"), "{tb_info}");
+    assert!(tb_info.contains("wdl 1000 0 0"), "{tb_info}");
+    assert_eq!(engine.wait_for("bestmove"), "bestmove a2a8");
 }
 
 #[test]

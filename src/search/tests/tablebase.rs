@@ -44,8 +44,9 @@ fn a_capture_into_a_won_ending_is_worth_a_tablebase_win_at_any_depth() {
             "{fen}: {}",
             without.value
         );
+        assert_eq!(without.tablebase_hits, 0, "{fen}");
         let (with, memory) = two_plies(fen, true);
-        assert_eq!(with.value, TB_WIN, "{fen}");
+        assert_eq!(with.value, TB_WIN - 1, "{fen}");
         assert_eq!(
             with.best.map(|m| crate::board::uci_string(&m)).as_deref(),
             Some(capture)
@@ -60,6 +61,30 @@ fn a_capture_into_a_won_ending_is_worth_a_tablebase_win_at_any_depth() {
     }
 }
 
+/// When the root is already filtered by the tables (`probe_tablebase = false`), inner nodes skip
+/// tablebase cuts and stale TB entries in the transposition table so the search distinguishes
+/// material instead of returning a flat `TB_WIN`.
+#[test]
+fn disabling_inner_tablebase_probe_ignores_tb_cuts_and_stale_tt_entries() {
+    let fen = "4k3/8/8/8/3b4/8/8/3QK3 w - - 0 1";
+    let (_, mut memory) = two_plies(fen, true);
+    // The transposition table now holds `-TB_WIN` for the position after Qxd4.
+    let result = alpha_beta(
+        &mut state(fen),
+        &material(),
+        &mut memory,
+        &Options::default().with_tablebase_probe(false),
+        2,
+        &Control::new(&limits(f64::INFINITY), &no_time),
+    );
+    assert_eq!(result.tablebase_hits, 0);
+    assert!(
+        result.value.abs() <= crate::eval::EVAL_LIMIT,
+        "expected NNUE/material score, got {}",
+        result.value
+    );
+}
+
 /// Qxg7 mates and leaves a covered position: the mate is worth more than the tablebase win.
 #[test]
 fn a_mate_in_a_covered_ending_is_worth_a_mate() {
@@ -69,10 +94,4 @@ fn a_mate_in_a_covered_ending_is_worth_a_mate() {
         result.best.map(|m| crate::board::uci_string(&m)).as_deref(),
         Some("g1g7")
     );
-}
-
-#[test]
-fn without_tables_nothing_is_counted() {
-    let (result, _) = two_plies("4k3/8/8/8/3b4/8/8/3QK3 w - - 0 1", false);
-    assert_eq!(result.tablebase_hits, 0);
 }

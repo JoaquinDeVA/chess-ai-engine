@@ -8,14 +8,14 @@ use chess_core::board::{legal_moves, move_id, uci_string, MoveId, START_FEN};
 use chess_core::eval::{resolve_model_path, Net, NetState};
 use chess_core::knowledge::book::OpeningBook;
 use chess_core::knowledge::tablebase::EndgameTablebase;
-use chess_core::search::{Memory, DEFAULT_HASH_MB};
+use chess_core::search::{Memory, DEFAULT_HASH_MB, MATE, TB_WIN};
 use shakmaty::Color;
 
-use crate::limits::parse_go;
+use crate::limits::parse_go_with_overhead;
 use crate::position::{self, UciPosition};
-use crate::search_job::RunningSearch;
+use crate::search_job::{format_score_and_wdl, RunningSearch, SearchConfig};
 
-/// The network compiled in: `rust/models/<name>.json`.
+/// The network compiled in: `models/<name>/model.json`.
 macro_rules! model_name {
     () => {
         "net_pst_threats_kb8_w128_ob8_both@e100"
@@ -23,9 +23,11 @@ macro_rules! model_name {
 }
 pub const MODEL_NAME: &str = model_name!();
 const MODEL_JSON: &str = include_str!(concat!("../../../models/", model_name!(), "/model.json"));
-/// The values the `Hash` (megabytes) and `Threads` options accept; `uci` announces them too.
+/// The values numeric UCI options accept; `uci` announces them too.
 const HASH_MB: RangeInclusive<usize> = 1..=65536;
 const THREADS: RangeInclusive<usize> = 1..=64;
+const MOVE_OVERHEAD_MS: RangeInclusive<usize> = 0..=5000;
+const DEFAULT_MOVE_OVERHEAD_MS: usize = 50;
 
 /// The number of an option that takes one, within its range.
 fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<usize, String> {
@@ -44,6 +46,14 @@ struct EngineSettings {
     threads: usize,
     /// The `Ponder` option: the client will ponder, so each move may take longer.
     ponder: bool,
+    /// Milliseconds kept back on every clock move (`Move Overhead`).
+    move_overhead_ms: usize,
+    /// Whether `info` lines include the `wdl` field (`UCI_ShowWDL`).
+    show_wdl: bool,
+    /// Whether `debug on` was requested.
+    debug: bool,
+    /// Whether the engine may play from its loaded opening book (`OwnBook`).
+    own_book: bool,
     /// Where `Model` names are resolved: the `ModelsDir` option or `CHESS_MODELS_DIR`.
     models_dir: Option<PathBuf>,
     net: Arc<Net>,
@@ -72,6 +82,10 @@ impl UciEngine {
         let settings = EngineSettings {
             threads: 1,
             ponder: false,
+            move_overhead_ms: DEFAULT_MOVE_OVERHEAD_MS,
+            show_wdl: false,
+            debug: false,
+            own_book: true,
             models_dir: std::env::var_os("CHESS_MODELS_DIR")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
@@ -109,6 +123,7 @@ impl UciEngine {
     fn handle_command(&mut self, command: &str, args: &[&str]) -> bool {
         match command {
             "uci" => self.identify(),
+            "debug" => self.set_debug(args),
             "isready" => println!("readyok"),
             "ucinewgame" => self.new_game(),
             "setoption" => self.set_option(args),
@@ -129,6 +144,7 @@ impl UciEngine {
 
     fn identify(&self) {
         println!("id name chess_core");
+        println!("id author JoaquinDeVA");
         println!(
             "option name Hash type spin default {DEFAULT_HASH_MB} min {} max {}",
             HASH_MB.start(),
@@ -140,7 +156,16 @@ impl UciEngine {
             THREADS.end()
         );
         println!("option name Ponder type check default false");
+        println!(
+            "option name Move Overhead type spin default {DEFAULT_MOVE_OVERHEAD_MS} min {} max {}",
+            MOVE_OVERHEAD_MS.start(),
+            MOVE_OVERHEAD_MS.end()
+        );
+        println!("option name Clear Hash type button");
+        println!("option name UCI_ShowWDL type check default false");
+        println!("option name OwnBook type check default true");
         println!("option name Book type string default");
+        println!("option name SyzygyPath type string default");
         println!("option name Tablebase type string default");
         println!("option name ModelsDir type string default");
         println!("option name Model type string default {MODEL_NAME}");
@@ -152,6 +177,17 @@ impl UciEngine {
             );
         }
         println!("uciok");
+    }
+
+    fn set_debug(&mut self, args: &[&str]) {
+        match args.first().copied() {
+            Some("on") => {
+                self.settings.debug = true;
+                println!("info string debug on");
+            }
+            Some("off") => self.settings.debug = false,
+            _ => {}
+        }
     }
 
     fn new_game(&mut self) {
@@ -181,17 +217,35 @@ impl UciEngine {
         match name.to_ascii_lowercase().as_str() {
             // The table is built again with the new size.
             "hash" => self.memory = Some(Memory::new(in_range("Hash", &HASH_MB, value)?)),
+            "clear hash" => {
+                if let Some(memory) = self.memory.as_mut() {
+                    memory.clear();
+                }
+            }
             "threads" => self.settings.threads = in_range("Threads", &THREADS, value)?,
             "ponder" => {
                 self.settings.ponder = value
                     .parse::<bool>()
                     .map_err(|_| "Ponder needs true or false")?;
             }
+            "move overhead" => {
+                self.settings.move_overhead_ms =
+                    in_range("Move Overhead", &MOVE_OVERHEAD_MS, value)?;
+            }
+            "uci_showwdl" => {
+                self.settings.show_wdl = value
+                    .parse::<bool>()
+                    .map_err(|_| "UCI_ShowWDL needs true or false")?;
+            }
+            "ownbook" => {
+                self.settings.own_book = value
+                    .parse::<bool>()
+                    .map_err(|_| "OwnBook needs true or false")?;
+            }
             "modelsdir" => {
-                self.settings.models_dir = if value.is_empty() {
-                    None
-                } else {
-                    Some(PathBuf::from(value))
+                self.settings.models_dir = match value {
+                    "" | "<empty>" => None,
+                    path => Some(PathBuf::from(path)),
                 };
             }
             "model" => {
@@ -208,14 +262,14 @@ impl UciEngine {
             }
             "book" => {
                 self.settings.book = match value {
-                    "" => None,
+                    "" | "<empty>" => None,
                     path => Some(OpeningBook::load(Path::new(path))?),
                 };
                 self.settings.in_book = self.settings.book.is_some();
             }
-            "tablebase" => {
+            "syzygypath" | "tablebase" => {
                 self.settings.tablebase = match value {
-                    "" => None,
+                    "" | "<empty>" => None,
                     path => Some(Arc::new(EndgameTablebase::open(Path::new(path))?)),
                 };
             }
@@ -263,7 +317,12 @@ impl UciEngine {
             .position
             .state()
             .map_or(true, |state| state.turn() == Color::White);
-        let mut limits = match parse_go(args, white_to_move, self.position.move_number()) {
+        let mut limits = match parse_go_with_overhead(
+            args,
+            white_to_move,
+            self.position.move_number(),
+            self.settings.move_overhead_ms as f64 / 1000.0,
+        ) {
             Ok(limits) => limits,
             Err(error) => return Self::refuse_go(&error),
         };
@@ -285,29 +344,48 @@ impl UciEngine {
             Ok(asked) => asked,
             Err(error) => return Self::refuse_go(&error),
         };
-        let root_moves = match (&self.settings.tablebase, self.position.state()) {
-            (Some(tables), Ok(state)) => tables.root_filter(state.pos(), asked.as_deref()),
-            _ => asked,
+        let (root_moves, tb_rank) = match (&self.settings.tablebase, self.position.state()) {
+            (Some(tables), Ok(state)) => {
+                tables.root_filter_with_rank(state.pos(), asked.as_deref())
+            }
+            _ => (asked, None),
         };
         // A direct search asks for no moves, so a single one left is the answer of the tables.
         if direct {
-            if let (Some([only]), Ok(state)) = (root_moves.as_deref(), self.position.state()) {
+            if let (Some([only]), Some(rank), Ok(state)) =
+                (root_moves.as_deref(), tb_rank, self.position.state())
+            {
                 let moves = legal_moves(state.pos());
                 if let Some(best) = moves.iter().find(|m| move_id(m) == *only) {
-                    println!("info string tablebase\nbestmove {}", uci_string(best));
+                    let best_uci = uci_string(best);
+                    let value = match rank {
+                        3 => MATE - 1,
+                        2 => TB_WIN,
+                        -2 => -TB_WIN,
+                        _ => 0,
+                    };
+                    let score = format_score_and_wdl(value, self.settings.show_wdl);
+                    println!(
+                        "info depth 1 seldepth 1{score} nodes 1 nps 1000 tbhits 1 time 0 pv {best_uci}\ninfo string tablebase\nbestmove {best_uci}"
+                    );
                     return;
                 }
             }
         }
         let mut memory = self.memory.take().expect("memory is back after abandon");
         memory.set_tablebase(self.settings.tablebase.clone());
+        let config = SearchConfig {
+            threads: self.settings.threads,
+            root_moves,
+            probe_tablebase: tb_rank.is_none(),
+            show_wdl: self.settings.show_wdl,
+        };
         self.running = Some(RunningSearch::start(
             memory,
             self.settings.net.clone(),
             self.position.clone(),
             limits,
-            self.settings.threads,
-            root_moves,
+            config,
             origin,
         ));
     }
@@ -368,6 +446,9 @@ impl UciEngine {
     }
 
     fn book_move(&mut self) -> Option<String> {
+        if !self.settings.own_book {
+            return None;
+        }
         let state = self.position.state().ok()?;
         if self.settings.in_book {
             match self

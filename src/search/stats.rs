@@ -21,6 +21,8 @@ pub struct IterationInfo {
 #[derive(Clone, Debug)]
 pub struct Progress {
     pub depth: usize,
+    /// Deepest ply reached during the iteration (including quiescence).
+    pub seldepth: usize,
     /// Value of the root for the side to move (see `SearchResult::value`).
     pub value: i32,
     /// Nodes of the main thread so far, all iterations together.

@@ -44,13 +44,31 @@ impl TimeLimits {
         moves_to_go: Option<u32>,
         move_number: u32,
     ) -> TimeLimits {
+        Self::for_clock_with_overhead(
+            time_left,
+            increment,
+            moves_to_go,
+            move_number,
+            MOVE_OVERHEAD,
+        )
+    }
+
+    /// Like [`TimeLimits::for_clock`], using a caller-supplied `overhead` (in seconds) kept back
+    /// for GUI and pipe latency (`Move Overhead` UCI option).
+    pub fn for_clock_with_overhead(
+        time_left: f64,
+        increment: f64,
+        moves_to_go: Option<u32>,
+        move_number: u32,
+        overhead: f64,
+    ) -> TimeLimits {
         let horizon = moves_to_go.map_or(game_horizon(move_number), |n| {
             f64::from(n.max(1)).min(game_horizon(move_number))
         });
-        let base = (time_left / horizon + increment * 0.75 - MOVE_OVERHEAD).max(0.01);
+        let base = (time_left / horizon + increment * 0.75 - overhead).max(0.01);
         let hard = (base * 3.0)
             .min(time_left * 0.4)
-            .min((time_left - MOVE_OVERHEAD).max(0.01));
+            .min((time_left - overhead).max(0.01));
         TimeLimits::new((base * SOFT_SHARE).min(hard), hard)
     }
 

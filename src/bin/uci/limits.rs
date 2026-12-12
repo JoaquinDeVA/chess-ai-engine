@@ -42,12 +42,24 @@ impl SearchLimits {
     }
 }
 
-/// Parses the UCI `go` arguments for the side to move. A value that is not a number, or a key
-/// without its value, is an error: the search would otherwise run with no limit at all.
+/// Parses the UCI `go` arguments for the side to move with the default move overhead (50 ms).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn parse_go(
     args: &[&str],
     white_to_move: bool,
     move_number: u32,
+) -> Result<SearchLimits, String> {
+    parse_go_with_overhead(args, white_to_move, move_number, 0.05)
+}
+
+/// Parses the UCI `go` arguments for the side to move, keeping `move_overhead` seconds back on
+/// clock moves (`Move Overhead` UCI option). A value that is not a number, or a key without its
+/// value, is an error: the search would otherwise run with no limit at all.
+pub fn parse_go_with_overhead(
+    args: &[&str],
+    white_to_move: bool,
+    move_number: u32,
+    move_overhead: f64,
 ) -> Result<SearchLimits, String> {
     let (mut depth, mut nodes, mut mate, mut ponder) = (None::<usize>, None, None, false);
     let mut infinite = false;
@@ -98,9 +110,13 @@ pub fn parse_go(
     let time = match (move_time, time_left) {
         // UCI: search exactly this long. No soft limit, so the search uses all of it.
         (Some(seconds), _) => TimeLimits::new(f64::INFINITY, seconds),
-        (None, Some(seconds)) => {
-            TimeLimits::for_clock(seconds, increment, moves_to_go, move_number)
-        }
+        (None, Some(seconds)) => TimeLimits::for_clock_with_overhead(
+            seconds,
+            increment,
+            moves_to_go,
+            move_number,
+            move_overhead,
+        ),
         (None, None) => TimeLimits::new(f64::INFINITY, f64::INFINITY),
     };
     // `mate n` looks for a mate in n moves: at most 2n plies.

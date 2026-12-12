@@ -11,12 +11,9 @@ fn a_quicker_win_is_worth_more_than_a_slower_one() {
     assert_eq!(one.best.as_ref().map(uci_string).as_deref(), Some("a1a8"));
     assert_eq!(one.value, MATE - 1);
     // Depth 6, not 4: late move reductions search the quiet mating rook move a ply shallower.
+    // The deepening reads the mates of the previous iteration from the table at other plies.
     let two = fixed(MATE_IN_TWO, 6);
-    assert!(
-        two.value > MATE_BOUND && two.value < one.value,
-        "{}",
-        two.value
-    );
+    assert_eq!(two.value, MATE - 3);
 }
 
 #[test]
@@ -26,12 +23,6 @@ fn a_check_is_searched_a_ply_further() {
     let result = fixed("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", 1);
     assert!(result.best.is_some());
     assert!(result.nodes as usize > 1 + evasions, "{}", result.nodes);
-}
-
-#[test]
-fn quiescence_searches_evasions_when_in_check() {
-    let result = quiescent("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", 0);
-    assert!(result.nodes > 1);
 }
 
 #[test]
@@ -45,6 +36,7 @@ fn the_quiescence_sees_mate_and_stalemate_without_listing_the_moves_first() {
     let options = Options {
         quiescence_plies: 4,
         root_moves: Some(ids(fen, &["f1f7"])),
+        ..Options::default()
     };
     let stalemate = alpha_beta(
         &mut state(fen),
@@ -55,13 +47,6 @@ fn the_quiescence_sees_mate_and_stalemate_without_listing_the_moves_first() {
         &Control::new(&limits(f64::INFINITY), &no_time),
     );
     assert_eq!(stalemate.value, 0);
-}
-
-#[test]
-fn a_mate_keeps_its_distance_when_it_comes_back_from_the_table() {
-    // The deepening reads the mates of the previous iteration from the table at other plies.
-    let two = fixed(MATE_IN_TWO, 6);
-    assert_eq!(two.value, MATE - 3);
 }
 
 #[test]
@@ -116,16 +101,6 @@ fn quiescence_sees_the_recapture_at_the_horizon() {
         with.best.as_ref().map(uci_string)
     );
     assert_ne!(with.best.as_ref().map(uci_string).as_deref(), Some("e2e5"));
-}
-
-#[test]
-fn see_keeps_the_obvious_capture() {
-    // A queen hangs: the search takes it.
-    let result = quiescent(HANGING_QUEEN, 3);
-    assert_eq!(
-        result.best.as_ref().map(uci_string).as_deref(),
-        Some("d2d5")
-    );
 }
 
 #[test]

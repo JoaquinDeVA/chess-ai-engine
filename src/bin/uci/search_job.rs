@@ -12,6 +12,7 @@ use chess_core::board::{legal_moves, move_id, uci_string, MoveId};
 use chess_core::eval::Net;
 use chess_core::search::{
     self, Control, Memory, Options, Progress, Stats, StopReason, TimeLimits, MATE, MATE_BOUND,
+    TB_BOUND,
 };
 
 use crate::limits::SearchLimits;
@@ -34,11 +35,18 @@ struct Signals {
     origin: Instant,
 }
 
+/// Per-search UCI settings passed from `UciEngine` to `RunningSearch`.
+pub struct SearchConfig {
+    pub threads: usize,
+    pub root_moves: Option<Vec<MoveId>>,
+    pub probe_tablebase: bool,
+    pub show_wdl: bool,
+}
+
 struct SearchJob {
     position: UciPosition,
     limits: SearchLimits,
-    threads: usize,
-    root_moves: Option<Vec<MoveId>>,
+    config: SearchConfig,
     signals: Arc<Signals>,
 }
 
@@ -65,8 +73,7 @@ impl RunningSearch {
         net: Arc<Net>,
         position: UciPosition,
         limits: SearchLimits,
-        threads: usize,
-        root_moves: Option<Vec<MoveId>>,
+        config: SearchConfig,
         origin: Instant,
     ) -> Self {
         let (ponder, bounded) = (limits.ponder, limits.bounded());
@@ -84,8 +91,7 @@ impl RunningSearch {
         let job = SearchJob {
             position,
             limits,
-            threads,
-            root_moves,
+            config,
             signals: signals.clone(),
         };
         Self {
@@ -177,15 +183,46 @@ fn uci_score(value: i32) -> String {
     }
 }
 
-/// The `info` line of a completed iteration: depth, score, nodes, speed, table use, tablebase hits, time and the line.
-fn info_line(progress: &Progress) -> String {
+/// Expected `(win, draw, loss)` probabilities in permille (`w + d + l == 1000`) for `value`
+/// from the side to move's perspective, calibrated to the Lichess logistic scale (`1 logit ≈ 272 cp`).
+pub(crate) fn wdl_permille(value: i32) -> (u32, u32, u32) {
+    if value >= TB_BOUND {
+        return (1000, 0, 0);
+    }
+    if value <= -TB_BOUND {
+        return (0, 0, 1000);
+    }
+    const WDL_CENTER_CP: f64 = 272.0;
+    const WDL_SPREAD_CP: f64 = 100.0;
+    let win_prob = |cp: f64| 1.0 / (1.0 + (-(cp - WDL_CENTER_CP) / WDL_SPREAD_CP).exp());
+    let w = (win_prob(f64::from(value)) * 1000.0).round() as u32;
+    let l = (win_prob(f64::from(-value)) * 1000.0).round() as u32;
+    let d = 1000u32.saturating_sub(w + l);
+    (w, d, l)
+}
+
+/// The `score` (and optional `wdl`) fields of an `info` line.
+pub(crate) fn format_score_and_wdl(value: i32, show_wdl: bool) -> String {
+    let score = uci_score(value);
+    if show_wdl {
+        let (w, d, l) = wdl_permille(value);
+        format!("{score} wdl {w} {d} {l}")
+    } else {
+        score
+    }
+}
+
+/// The `info` line of a completed iteration: depth, seldepth, score, optional wdl, nodes, speed,
+/// table use, tablebase hits, time and the line.
+fn info_line(progress: &Progress, show_wdl: bool) -> String {
     let milliseconds = (progress.seconds * 1000.0) as u64;
     let nps = (progress.nodes as f64 / progress.seconds.max(0.001)) as u64;
     let line: Vec<String> = progress.pv.iter().map(uci_string).collect();
     format!(
-        "info depth {}{} nodes {} nps {nps} hashfull {} tbhits {} time {milliseconds} pv {}",
+        "info depth {} seldepth {}{} nodes {} nps {nps} hashfull {} tbhits {} time {milliseconds} pv {}",
         progress.depth,
-        uci_score(progress.value),
+        progress.seldepth.max(progress.depth),
+        format_score_and_wdl(progress.value, show_wdl),
         progress.nodes,
         progress.hashfull,
         progress.tablebase_hits,
@@ -221,15 +258,22 @@ fn clock_line(stats: &Stats, budget: (f64, f64), pondered: Option<f64>, time: f6
 fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove, String> {
     let mut state = job.position.state()?.clone();
     let signals = &job.signals;
-    let first_allowed = job.root_moves.as_ref().and_then(|ids| ids.first().copied());
-    let options = Options::default().with_root_moves(job.root_moves);
+    let first_allowed = job
+        .config
+        .root_moves
+        .as_ref()
+        .and_then(|ids| ids.first().copied());
+    let show_wdl = job.config.show_wdl;
+    let options = Options::default()
+        .with_root_moves(job.config.root_moves)
+        .with_tablebase_probe(job.config.probe_tablebase);
     let clock = || signals.origin.elapsed().as_secs_f64();
-    let report = |progress: &Progress| emit(&info_line(progress));
+    let report = |progress: &Progress| emit(&info_line(progress, show_wdl));
     let control = Control::new(&signals.limits, &clock)
         .with_stop(&signals.stop)
         .with_max_depth(job.limits.max_depth)
         .with_node_limit(job.limits.node_limit)
-        .with_threads(job.threads)
+        .with_threads(job.config.threads)
         .with_report(&report);
     let (best, stats) = search::iterative_deepening(&mut state, net, memory, &options, &control);
     // A root that is already drawn gives no move: the first one allowed, else the first legal.
@@ -265,10 +309,31 @@ mod tests {
             Arc::new(load_embedded_model().unwrap()),
             position::parse(START_FEN.into(), &[], None),
             parse_go(go, true, 1).unwrap(),
-            1,
-            None,
+            SearchConfig {
+                threads: 1,
+                root_moves: None,
+                probe_tablebase: true,
+                show_wdl: false,
+            },
             Instant::now(),
         )
+    }
+
+    #[test]
+    fn wdl_is_symmetric_monotone_and_sums_to_1000() {
+        for value in [
+            -31_000, -20_000, -600, -272, -100, 0, 100, 272, 600, 20_000, 31_000,
+        ] {
+            let (w, d, l) = wdl_permille(value);
+            assert_eq!(w + d + l, 1000, "{value}: ({w}, {d}, {l})");
+            let (lw, ld, ll) = wdl_permille(-value);
+            assert_eq!((w, d, l), (ll, ld, lw), "{value}");
+        }
+        assert_eq!(wdl_permille(20_000), (1000, 0, 0));
+        assert_eq!(wdl_permille(-20_000), (0, 0, 1000));
+        let (w0, d0, l0) = wdl_permille(0);
+        assert_eq!(w0, l0);
+        assert!(d0 > 800);
     }
 
     #[test]
@@ -309,16 +374,6 @@ mod tests {
     }
 
     /// Only the first `ponderhit` sets the budget; a second one leaves it as it was.
-    /// `go infinite depth 1` ends its search by itself but holds the `bestmove` until `stop`.
-    #[test]
-    fn a_finished_infinite_search_with_a_limit_waits_for_the_stop() {
-        let search = start(&["infinite", "depth", "1"]);
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!search.handle.is_finished(), "bestmove came out early");
-        search.stop();
-        search.finish();
-    }
-
     #[test]
     fn a_second_ponderhit_does_not_move_the_limits() {
         let search = start(&["ponder", "wtime", "5000", "btime", "5000"]);

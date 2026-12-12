@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 396" role="img" aria-labelledby="t d">
   <title id="t">NNUE evaluation network architecture</title>
-  <desc id="d">Dataflow diagram of the embedded schema 3 NNUE network (net_pst_threats_w128_ob8_both, 101,128 parameters). 768 sparse piece-square inputs incrementally update two shared-weight 128-unit accumulators (side to move and opponent). Five dense threat inputs computed at each leaf are added only to the side-to-move accumulator. Both 128-unit accumulators pass through CReLU [0, 1] and are concatenated into 256 units, which feed one of eight material-bucketed linear outputs selected by piece count to produce a scalar logit, read as integer centipawns (±798) in search or sigmoid expected score [0.01, 0.99] in eval.</desc>
+  <desc id="d">Dataflow diagram of the schema 4 NNUE network (net_pst_threats_kb8_w128_ob8_both, 789,256 parameters). 6,144 sparse piece-square inputs, for 8 king buckets with the board mirrored by the king's side, incrementally update two shared-weight 128-unit accumulators (side to move and opponent). Five dense threat inputs computed at each leaf are added only to the side-to-move accumulator. Both 128-unit accumulators pass through SCReLU (clipped to [0, 1] and squared) and are concatenated into 256 units, which feed one of eight material-bucketed linear outputs selected by piece count to produce a scalar logit, read as integer centipawns (±1248) in search or sigmoid expected score [0.01, 0.99] in eval.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#5a7a3c"/>
@@ -27,13 +27,13 @@
   </style>
 
   <rect x="1" y="1" width="858" height="394" rx="12" fill="#eeeed2" stroke="#769656" stroke-width="2"/>
-  <text x="28" y="36" class="title">Evaluation network (NNUE, schema 3)</text>
-  <text x="28" y="56" class="sub">net_pst_threats_w128_ob8_both · 773 inputs · 128 × 2 accumulator · 8 output buckets · 101,128 parameters</text>
+  <text x="28" y="36" class="title">Evaluation network (NNUE, schema 4)</text>
+  <text x="28" y="56" class="sub">pst_threats_kb8 · 6,149 inputs · 128 × 2 accumulator · 8 output buckets · 789,256 parameters</text>
 
   <!-- Stage 1: Inputs -->
   <rect x="28" y="84" width="194" height="106" rx="8" class="step"/>
   <text x="125" y="110" text-anchor="middle" class="label bold">Piece-square (sparse)</text>
-  <text x="125" y="131" text-anchor="middle" class="small">768 inputs (2 × 6 × 64)</text>
+  <text x="125" y="131" text-anchor="middle" class="small">6,144 (8 × 2 × 6 × 64)</text>
   <text x="125" y="155" text-anchor="middle" class="small muted">Incremental update on</text>
   <text x="125" y="173" text-anchor="middle" class="small muted">every make / unmake</text>
 
@@ -46,12 +46,12 @@
   <!-- Stage 2: Shared Accumulators -->
   <rect x="272" y="84" width="186" height="96" rx="8" class="step"/>
   <text x="365" y="111" text-anchor="middle" class="label bold">Side-to-move acc.</text>
-  <text x="365" y="133" text-anchor="middle" class="small">128 f32 units + threats</text>
-  <text x="365" y="158" text-anchor="middle" class="small muted">shared 773 × 128 weights</text>
+  <text x="365" y="133" text-anchor="middle" class="small">128 i16 units + threats</text>
+  <text x="365" y="158" text-anchor="middle" class="small muted">shared 6,149 × 128 weights</text>
 
   <rect x="272" y="218" width="186" height="82" rx="8" class="step"/>
   <text x="365" y="246" text-anchor="middle" class="label bold">Opponent acc.</text>
-  <text x="365" y="268" text-anchor="middle" class="small">128 f32 units</text>
+  <text x="365" y="268" text-anchor="middle" class="small">128 i16 units</text>
   <text x="365" y="287" text-anchor="middle" class="small muted">piece-square only</text>
 
   <!-- Edges 1 -> 2 -->
@@ -59,10 +59,10 @@
   <path class="edge" d="M 222 148 L 246 148 L 246 259 L 268 259"/>
   <path class="edge-blue" d="M 222 271 L 236 271 L 236 164 L 268 164"/>
 
-  <!-- Stage 3: CReLU + Concat -->
+  <!-- Stage 3: SCReLU + Concat -->
   <rect x="494" y="134" width="132" height="108" rx="8" class="step"/>
-  <text x="560" y="164" text-anchor="middle" class="label bold">CReLU</text>
-  <text x="560" y="185" text-anchor="middle" class="small muted">clamp(x, 0, 1)</text>
+  <text x="560" y="164" text-anchor="middle" class="label bold">SCReLU</text>
+  <text x="560" y="185" text-anchor="middle" class="small muted">clamp(x, 0, 1)²</text>
   <text x="560" y="210" text-anchor="middle" class="label bold">Concatenate</text>
   <text x="560" y="229" text-anchor="middle" class="small muted">256 units</text>
 
@@ -82,7 +82,7 @@
 
   <rect x="662" y="228" width="170" height="96" rx="8" class="step"/>
   <text x="747" y="255" text-anchor="middle" class="label bold">Score readout</text>
-  <text x="747" y="279" text-anchor="middle" class="small">Search: cp (±798)</text>
+  <text x="747" y="279" text-anchor="middle" class="small">Search: cp (±1248)</text>
   <text x="747" y="301" text-anchor="middle" class="small muted">eval: sigmoid [0.01, 0.99]</text>
 
   <!-- Footer -->

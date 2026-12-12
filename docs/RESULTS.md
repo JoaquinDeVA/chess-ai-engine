@@ -8,8 +8,9 @@ All measurements were produced by the Rust UCI engine unless noted otherwise. Un
 
 ## Current engine and model
 
-- **Engine:** Single Rust UCI binary (`uci`) with integer search scores, a lock-free shared transposition table (16-byte slots), Lazy SMP multithreading, Syzygy endgame tablebases (root and in-tree probing), optional opening book, and an `f32` neural network with an incremental accumulator. All search techniques are fixed in the binary (no runtime technique switches).
-- **Default embedded model:** `net_pst_threats_w128_ob8_both@e100-lr1e-3` (default since `14493f6`) — `773` inputs (768 piece-square features plus 5 threat features), a `128×2` CReLU accumulator reading both sides over shared weights, and `8` output buckets indexed by piece count (`101,128` parameters). Trained on 195.2 M quiet positions (best epoch 49 of 50 run, validation loss `0.62689`, learning rate decayed to `3.1e-5`).
+- **Engine:** Single Rust UCI binary (`uci`) with integer search scores, a lock-free shared transposition table (16-byte slots), Lazy SMP multithreading, Syzygy endgame tablebases (root and in-tree probing), optional opening book, and a neural network with an incremental accumulator (`f32` up to v5.0.0, `i16` on `main`). All search techniques are fixed in the binary (no runtime technique switches).
+- **Embedded on `main` (unreleased, `schema 4`):** `net_pst_threats_kb8_w128_ob8_both@e100` — `6,149` inputs (8 king buckets × 768 mirrored piece-square features plus 5 threat features), `128×2` SCReLU accumulator quantized to `i16` (`QA=181, QB=64`), `8` output buckets (`789,256` parameters). Trained on 195.2 M quiet positions (best epoch 25, validation loss `0.62563`, test excess `0.0638`, Spearman `0.7714`); Elo SPRT against v5.0.0 not yet measured.
+- **Released model (v5.0.0):** `net_pst_threats_w128_ob8_both@e100-lr1e-3` (default since `14493f6`) — `773` inputs (768 piece-square features plus 5 threat features), a `128×2` CReLU accumulator reading both sides over shared weights, and `8` output buckets indexed by piece count (`101,128` parameters). Trained on 195.2 M quiet positions (best epoch 49 of 50 run, validation loss `0.62689`, learning rate decayed to `3.1e-5`).
 - **Headline gain over the previous default:** Against `net_pst_threats_w64_both@e100`, `net_pst_threats_w128_ob8_both@e100-lr1e-3` scored **+166.7 ± 29.0 Elo** in 464 games at 10 s + 0.2 s (279 wins, 72 losses, 113 draws; LLR +2.95, SPRT [0, 5] H1). Because estimates taken when an SPRT crosses a bound tend to be inflated—and this match changed width, output buckets, and training recipe together—it measures the combined step rather than each factor alone.
 - **Instrument calibration:** Three A/A matches of 400–500 games showed no bias (+3.5 ± 26.8 to +9.0 ± 25.0 Elo; see [The A/A check](MEASUREMENT.md#the-aa-check)). Fixed-node network screening uses `nodes=190000`, matching the median 192,302 nodes per move measured over 9,199 non-mate moves in 56 self-play games at 10 s + 0.2 s (quartiles 128,876 and 298,489; median 0.214 s/move).
 
@@ -102,6 +103,21 @@ Single-thread speed milestones measured with `uci bench` and `uci ttd` on `bench
 | `7083b63` (inlined accumulator updates, in-place quiescence picker) | `uci ttd 12 bench/middlegame.epd 30` (Ryzen 5 4500U, 7 alternated runs) | 2.38 M → 2.48 M nodes/s | +3.9 % | Identical (11,258,294 nodes) |
 
 Relative network throughput (`uci bench 5`, median of 3 alternated passes on the same pre-v5.0.0 binary): `net_pst_threats_w128_ob8_both@e100-lr1e-3` runs at `1,437,260` nodes/s (−8 % compared to `net_pst_threats_w64_both@e100` at `1,557,648` nodes/s). Lazy SMP multithreading reduces time to depth 8 on 60 positions (4 threads: `0.638 s`, 6 threads: `0.627 s`); multithreaded Elo scaling has not been measured via SPRT.
+
+### `schema 4` inference: `f32` against `i16` (preliminary network)
+
+Measured on 2026-12-12 on a Ryzen 5 4500U with a preliminary `net_pst_threats_kb8_w128_ob8_both` (epoch 13 of a training run; the file is not in the repository), comparing `0a5f826` (`f32`) with `72beb22` (`i16`). `<model>` is that file. The portable binary is built with `RUSTFLAGS="-C target-cpu=x86-64"`, the other with the repository default (`x86-64-v3`). The machine was not idle, so only the alternated comparisons are meaningful.
+
+| Measure | Command | `f32` | `i16` | Δ |
+|---|---|---:|---:|---:|
+| Speed, `x86-64-v3` | `uci ttd 12 bench/middlegame.epd 120 <model>`, median of 9 alternated rounds | 2,018,024 nodes/s | 2,130,282 nodes/s | +5.6 % |
+| Speed, portable | same | 1,682,293 nodes/s | 1,372,881 nodes/s | −18.4 % |
+| Evaluation, `x86-64-v3` | `uci eval-batch <model>` on 100,000 positions, median of 7 alternated runs | 2.863 µs | 2.444 µs | −14.6 % |
+| Evaluation, portable | same | 3.282 µs | 2.864 µs | −12.7 % |
+
+The two trees differ (14,702,791 against 13,828,071 nodes to depth 12) because the quantized scores differ, so only nodes/s compare.
+
+Over 1,999,998 positions of the training data (`data/results/cuantizacion/medir.txt`, written by `medir.py` beside it), the quantized expected score differs from the `f32` one by 0.00252 on average, 0.01309 at the 99.9th percentile and 0.02630 at most. The largest accumulator value seen was 117.7, against the `i16` limit of 181.0 (32,767 / 181). Weights are not bounded by training, so this headroom has to be measured again for each new network.
 
 ## Historical model comparison (pre-v5.0.0)
 

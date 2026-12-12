@@ -9,35 +9,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  rust:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --release
-      - run: cargo build --release --bin uci
-      - name: Smoke checks
-        run: |
-          ./target/release/uci schema
-          ./target/release/uci bench 1 | grep -q "total nodes 58087"
-
-  docs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Validate docs, links, anchors and SVGs
-        run: python3 scripts/check_docs.py
-      - name: Smoke check Lichess stats updater
-        run: |
-          tmp=$(mktemp)
-          trap 'rm -f "$tmp"' EXIT
-          cat > "$tmp" <<'JSON'
-          {"username": "JdVA-CI", "count": {"all": 10, "win": 5, "draw": 2, "loss": 3, "rated": 8},
-           "perfs": {"bullet": {"games": 0, "rating": 1500, "prog": 0, "prov": true},
-                     "blitz": {"games": 6, "rating": 2150, "prog": 12, "prov": false},
-                     "rapid": {"games": 4, "rating": 1800, "prog": -3, "prov": true}}}
-          JSON
-          python3 scripts/update_lichess_stats.py --dry-run --input "$tmp" | grep -q '"badge": "2150"'
+      - run: bash scripts/check.sh

@@ -133,11 +133,11 @@ For historical context, the initial `63cace7` baseline with the lock-free table 
 
 ## Loading models and screening networks
 
-`uci` embeds `net_pst_threats_w128_ob8_both@e100-lr1e-3` as its default fallback and loads external `schema 3` networks at runtime without recompiling:
+`uci` embeds `net_pst_threats_kb8_w128_ob8_both@e100` as its default fallback and loads external `schema 4` networks at runtime without recompiling:
 
 - **Package directory (`ModelsDir` / `CHESS_MODELS_DIR`):** Set `setoption name ModelsDir value <dir>` (or export `CHESS_MODELS_DIR=<dir>`) and select a model package by folder name with `setoption name Model value <spec>`. The engine loads `<dir>/<spec>/model.json`.
-- **Direct file path:** `setoption name Model value /path/to/model.json` loads a `schema 3` JSON file directly. Setting `Model` back to `net_pst_threats_w128_ob8_both@e100-lr1e-3` restores the embedded network.
-- **Verification:** The UCI command `eval` prints the static evaluation of the current position. Every network uses the incremental accumulator; the 5 threat inputs are computed at each leaf and account for most of the evaluation cost. The engine reads networks matching the current input family (768 piece-square + 5 threat inputs); accumulator width and output-bucket count are read from the file.
+- **Direct file path:** `setoption name Model value /path/to/model.json` loads a `schema 4` JSON file directly. Setting `Model` back to `net_pst_threats_kb8_w128_ob8_both@e100` restores the embedded network.
+- **Verification:** The UCI command `eval` prints the static evaluation of the current position. Every network uses the incremental accumulator; the 5 threat inputs are computed at each leaf and account for most of the evaluation cost. The engine reads networks matching the current input family (6,144 piece-square king-bucket + 5 threat inputs); accumulator width and output-bucket count are read from the file.
 
 **Screening a candidate network.** Lower validation loss does not guarantee stronger play: `net_ctx_mpk_w128_both@e15` beat its baseline on validation loss yet lost −104.9 ± 23.7 Elo at `10+0.2` ([Results](RESULTS.md#evaluation-progression)). Candidates are therefore screened with quality and speed separated:
 

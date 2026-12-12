@@ -1,7 +1,7 @@
 <h1 align="center">Chess AI Engine</h1>
 
 <p align="center">A pure-Rust UCI chess engine with integer alpha-beta search and an incremental NNUE evaluation network.<br>
-Plug it into any UCI interface, load external <code>schema 3</code> networks, or reproduce every benchmark.</p>
+Plug it into any UCI interface, load external <code>schema 4</code> networks, or reproduce every benchmark.</p>
 
 <p align="center">
   <a href="https://github.com/JoaquinDeVA/chess-ai-engine/actions/workflows/ci.yml"><img src="https://github.com/JoaquinDeVA/chess-ai-engine/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -14,11 +14,15 @@ Plug it into any UCI interface, load external <code>schema 3</code> networks, or
   <a href="https://lichess.org/@/JdVA-CI"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FJoaquinDeVA%2Fchess-ai-engine%2Fmain%2Fdocs%2Flichess_stats.json&query=%24.perfs.rapid.badge&label=Lichess%20Rapid&color=blue" alt="Lichess Rapid"></a>
 </p>
 
-`chess_core` v5.0.0 is a standalone UCI chess engine written in pure Rust. It pairs an integer alpha-beta search with a
-compact NNUE evaluation network: **773 inputs** (`768` piece-square features plus `5` dense threat inputs), an
-incremental **`128 × 2` accumulator** (both perspectives sharing the same first-layer weights with `CReLU` activation),
-and **8 output buckets** selected by piece count (`101,128` parameters), trained on Stockfish evaluations from the
-[Lichess evaluation database](https://database.lichess.org) (CC0).
+`chess_core` is a standalone UCI chess engine written in pure Rust (latest release: v5.0.0). It pairs an integer
+alpha-beta search with a compact NNUE evaluation network: **6,149 inputs** (piece-square features for 8 king buckets
+plus `5` dense threat inputs), an incremental **`128 × 2` accumulator** (both perspectives sharing the same first-layer
+weights, `SCReLU` activation, `i16` with AVX2), and **8 output buckets** selected by piece count (`789,256`
+parameters), trained on Stockfish evaluations from the [Lichess evaluation database](https://database.lichess.org)
+(CC0).
+
+> **Note:** `main` is ahead of v5.0.0 (`schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network; Elo SPRT
+> against v5.0.0 pending). For the last tagged release, see [v5.0.0](https://github.com/JoaquinDeVA/chess-ai-engine/releases).
 
 This repository holds only the engine: board representation and move generation, search, NNUE evaluation, opening book,
 Syzygy endgame tablebases, and the `uci` binary.
@@ -43,10 +47,8 @@ above are refreshed weekly from the Lichess API by the `lichess-stats.yml` workf
 
 ### Prebuilt binaries
 
-Each [GitHub Release](https://github.com/JoaquinDeVA/chess-ai-engine/releases) ships two Linux binaries:
-
-- `uci-linux-x86_64-v3`: built for `x86-64-v3` (requires AVX2/BMI2; fastest on x86-64 CPUs from ~2015 onward).
-- `uci-linux-x86_64`: portable `x86-64` baseline for older processors.
+[GitHub Releases](https://github.com/JoaquinDeVA/chess-ai-engine/releases) ship `uci-linux-x86_64-v3`, built for
+`x86-64-v3` (requires AVX2/BMI2: x86-64 CPUs from ~2015 onward). On older processors, build from source.
 
 ### Build from source
 
@@ -56,6 +58,12 @@ Only a Rust toolchain ([`rustup`](https://rustup.rs)) is required:
 git clone https://github.com/JoaquinDeVA/chess-ai-engine.git
 cd chess-ai-engine
 cargo build --release --bin uci
+```
+
+The build targets `x86-64-v3` (`.cargo/config.toml`). For a processor without AVX2, override it (slower):
+
+```bash
+RUSTFLAGS="-C target-cpu=x86-64" cargo build --release --bin uci
 ```
 
 ### Verify UCI output
@@ -74,7 +82,7 @@ option name Ponder type check default false
 option name Book type string default
 option name Tablebase type string default
 option name ModelsDir type string default
-option name Model type string default net_pst_threats_w128_ob8_both@e100-lr1e-3
+option name Model type string default net_pst_threats_kb8_w128_ob8_both@e100
 uciok
 readyok
 info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 tbhits 0 time 482 pv e2e4 c7c5 b1c3 b8c6 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 c1e3 f8b4
@@ -113,17 +121,20 @@ Active search components:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/nnue-architecture-dark.svg">
-  <img src="docs/img/nnue-architecture-light.svg" alt="NNUE architecture: 773 inputs (768 piece-square plus 5 dense threat inputs) into a shared 128 x 2 CReLU incremental accumulator and 8 piece-count output buckets">
+  <img src="docs/img/nnue-architecture-light.svg" alt="NNUE architecture: 6,149 inputs (piece-square features for 8 king buckets plus 5 dense threat inputs) into a shared 128 x 2 SCReLU incremental accumulator and 8 piece-count output buckets">
 </picture>
 
-The embedded default network is `net_pst_threats_w128_ob8_both@e100-lr1e-3`:
+The embedded default network is `net_pst_threats_kb8_w128_ob8_both@e100`:
 
-- **Inputs (773):** 768 sparse piece-square features (6 piece types × 2 colors × 64 squares) updated incrementally on
-  make/unmake, plus 5 dense threat inputs (best capture per side, en-prise count per side, in-check flag) computed at
-  each leaf and added to the side-to-move accumulator.
+- **Inputs (6,149):** 6,144 sparse piece-square features (8 king buckets × 6 piece types × 2 colors × 64 squares),
+  with the board mirrored left-right when the viewing side's king stands on files e–h, updated incrementally on
+  make/unmake (a king move that changes bucket or side refreshes through a Finny table), plus 5 dense threat inputs
+  (best capture per side, en-prise count per side, in-check flag) computed at each leaf and added to the side-to-move
+  accumulator.
 - **Hidden layer (`128 × 2`):** two 128-unit accumulators (side-to-move and opponent perspectives) sharing the same
-  first-layer weights, concatenated after `CReLU` activation (`256` features).
-- **Output (8 buckets):** eight linear output heads selected by total piece count (`101,128` parameters in total),
+  first-layer weights, concatenated after `SCReLU` activation, `clamp(x, 0, 1)²` (`256` features). Weights are
+  quantized to `i16` when a model is loaded.
+- **Output (8 buckets):** eight linear output heads selected by total piece count (`789,256` parameters in total),
   trained on Stockfish evaluations from the Lichess database (CC0).
 
 ## Key results
@@ -139,14 +150,14 @@ Every measurement, methodology detail, and command is documented in [Results](do
 | Dual-perspective accumulator & threat inputs | `w64_both` with threats vs single-perspective `w64`: +62.1 ± 18.5 Elo (1,092 games, H1); vs `w64_both`: +40.7 ± 18.5 Elo (1,200 games) | [Evaluation progression](docs/RESULTS.md#evaluation-progression) |
 | Width 128 + 8 output buckets (`w128_ob8_both`) | +166.7 ± 29.0 Elo vs `net_pst_threats_w64_both@e100` (464 games, SPRT H1) | [Evaluation progression](docs/RESULTS.md#evaluation-progression) |
 
-## Model loading frontier (`schema 3`)
+## Model loading frontier (`schema 4`)
 
 The engine exchanges networks with external training pipelines through a directory of self-contained model packages,
 each named after its spec:
 
 ```text
 <model-dir>/<spec>/
-  model.json    network weights and metadata ("schema": 3)
+  model.json    network weights and metadata ("schema": 4)
   card.json     training recipe and evaluation metrics
 ```
 
@@ -167,7 +178,7 @@ All utilities are subcommands of the single `target/release/uci` binary:
 | `uci bench [repetitions] [model]` | Measures total nodes and nodes/s across a fixed benchmark suite |
 | `uci ttd <depth> <positions> [limit_s] [model]` | Measures nodes and time-to-depth over an EPD suite (e.g. `bench/middlegame.epd`) |
 | `uci schema` | Prints the network feature schema supported by the binary |
-| `uci encode [--features pst_threats] [--stream]` | Encodes FENs from stdin into network input vectors (`--stream` processes line by line) |
+| `uci encode [--features pst_threats_kb8] [--stream]` | Encodes FENs from stdin into network input vectors (`--stream` processes line by line) |
 | `uci eval-batch <model> [--format bin\|text]` | Evaluates FENs with a network and reports median microseconds per position |
 | `uci spsa` | SPSA parameter tuning harness (requires `--features tune`) |
 
@@ -187,7 +198,7 @@ All utilities are subcommands of the single `target/release/uci` binary:
 src/
   board/        board representation, legal move generation, attack maps
   search/       alpha-beta search, move ordering, lock-free TT, Lazy SMP, time control
-  eval/         NNUE network, incremental accumulator, threat features, schema 3 loader
+  eval/         NNUE network, incremental accumulator, threat features, schema 4 loader
   knowledge/    opening book and Syzygy endgame tablebases
   bin/uci/      UCI protocol handler and CLI subcommands
 models/         embedded default network (`model.json`)
@@ -200,7 +211,7 @@ docs/           RESULTS.md, MEASUREMENT.md, Lichess stats JSON, and SVG diagrams
 ## Ecosystem
 
 - **Training lab** (sibling repository): dataset preparation, NNUE training, static evaluation, and fastchess SPRT
-  orchestration that produce the `schema 3` model packages loaded by this engine.
+  orchestration that produce the `schema 4` model packages loaded by this engine.
 - **[Search visualizer demo](https://github.com/JoaquinDeVA/chess-search-visualizer)**: interactive web visualizer for
   exploring search trees and evaluations (interface and README in Spanish).
 

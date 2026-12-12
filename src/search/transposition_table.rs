@@ -82,6 +82,35 @@ pub struct Table {
     age: AtomicU8,
 }
 
+/// Hints Linux to back a large transposition table with 2 MiB transparent huge pages, reducing
+/// TLB misses on random probes. Must run before the pages are faulted in by `clear`.
+#[cfg(target_os = "linux")]
+fn advise_hugepage(ptr: *const u8, len: usize) {
+    const MADV_HUGEPAGE: i32 = 14;
+    const HUGE_PAGE_MIN: usize = 2 * 1024 * 1024;
+    const PAGE_SIZE: usize = 4096;
+    if len < HUGE_PAGE_MIN {
+        return;
+    }
+    extern "C" {
+        fn madvise(addr: *mut std::ffi::c_void, length: usize, advice: i32) -> i32;
+    }
+    let addr = ptr as usize;
+    let aligned = (addr + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    let offset = aligned - addr;
+    if len > offset {
+        // SAFETY: `aligned..aligned + (len - offset)` lies strictly inside our owned allocation
+        // and `aligned` is page-aligned; `madvise` is advisory and errors are harmless.
+        unsafe {
+            let _ = madvise(
+                aligned as *mut std::ffi::c_void,
+                len - offset,
+                MADV_HUGEPAGE,
+            );
+        }
+    }
+}
+
 impl Table {
     /// A table of about `megabytes` MB.
     pub fn with_megabytes(megabytes: usize) -> Table {
@@ -93,6 +122,8 @@ impl Table {
         let count = count.max(1024);
         // SAFETY: a slot of zeros is two atomic words holding 0, a valid (empty) slot.
         let slots = unsafe { Box::<[Slot]>::new_zeroed_slice(count).assume_init() };
+        #[cfg(target_os = "linux")]
+        advise_hugepage(slots.as_ptr().cast::<u8>(), count * SLOT_BYTES);
         let table = Table {
             slots,
             age: AtomicU8::new(0),

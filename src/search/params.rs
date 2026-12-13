@@ -4,10 +4,10 @@
 //! engine has no switches. With it (`cargo build --profile tune --features tune`) each is read
 //! from an atomic that `setoption` writes, and `PARAMS` lists them.
 //!
-//! Only the constants of the tree that act with one thread are here: the clock
-//! (`deepening/clock_policy.rs`) is not, because the tuner plays at fixed nodes, and neither are
-//! `VOTE_MARGIN` and the skip tables of `deepening/`, which act only with `Threads > 1` while the
-//! tuner plays with one.
+//! Only the constants that act in single-thread timed games are here — both the tree search and
+//! the clock policy (`deepening/clock_policy.rs`). Fixed latency and ponder constants
+//! (`MOVE_OVERHEAD`, `PONDER_SOFT_BONUS`) stay out, and so do `VOTE_MARGIN` and the skip tables
+//! of `deepening/`, which act only with `Threads > 1` while the tuner plays with one.
 
 #[cfg(not(feature = "tune"))]
 use std::sync::LazyLock;
@@ -95,6 +95,38 @@ params! {
     history_bound = 16384, 4096..=65536, 2048;
     /// Value above which the continuation history scores are halved.
     continuation_halving_at = 16_777_216, 4_194_304..=67_108_864, 2_097_152;
+    /// Predicted time of the next iteration over the last one, in hundredths.
+    tm_next_iteration_cost = 350, 150..=600, 25;
+    /// Share of the base time budget used as the soft limit, in thousandths.
+    tm_soft_share = 400, 150..=800, 30;
+    /// Maximum predicted end time over the scaled soft limit to start another iteration, in hundredths.
+    tm_soft_overrun = 400, 150..=800, 30;
+    /// First completed depth whose best move scales the soft limit, in plies.
+    tm_scale_from_depth = 6, 3..=10, 1;
+    /// Soft-limit factor when the best move just changed (0 stable iterations), in hundredths.
+    tm_stability_0 = 250, 100..=400, 20;
+    /// Soft-limit factor after 1 consecutive iteration with the same best move, in hundredths.
+    tm_stability_1 = 120, 60..=250, 15;
+    /// Soft-limit factor after 2 consecutive iterations with the same best move, in hundredths.
+    tm_stability_2 = 90, 50..=180, 10;
+    /// Soft-limit factor after 3 consecutive iterations with the same best move, in hundredths.
+    tm_stability_3 = 80, 40..=150, 10;
+    /// Soft-limit factor after 4 or more consecutive iterations with the same best move, in hundredths.
+    tm_stability_4 = 75, 40..=140, 10;
+    /// Pivot of the best-move node-share factor `(pivot - share) * scale`, in hundredths (`>= 105` keeps `pivot - share > 0`).
+    tm_node_share_pivot = 150, 105..=250, 12;
+    /// Slope of the best-move node-share factor per unit of node share, in hundredths.
+    tm_node_share_scale = 135, 50..=250, 15;
+    /// Base horizon used to spread the remaining clock when `movestogo` is absent, in moves.
+    tm_horizon_base = 60, 35..=90, 4;
+    /// Minimum horizon used to spread the remaining clock, in moves.
+    tm_horizon_min = 20, 10..=40, 2;
+    /// Share of the per-move increment added to the base time budget, in hundredths.
+    tm_increment_share = 75, 30..=100, 6;
+    /// Multiple of the base time budget used as the hard limit, in hundredths.
+    tm_hard_mult = 300, 150..=600, 25;
+    /// Maximum fraction of the remaining clock allowed for the hard limit, in hundredths.
+    tm_hard_max_frac = 40, 20..=70, 5;
 }
 
 /// Depths and move indices whose late move reduction is looked up instead of computed.

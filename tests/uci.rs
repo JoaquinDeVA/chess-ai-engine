@@ -134,10 +134,13 @@ fn pondering_keeps_the_moves_of_the_endgame_tables() {
         "setoption name Tablebase value {}",
         tables.display()
     ));
+    engine.send("ucinewgame");
     engine.send("position fen 7k/8/8/8/8/8/R7/K7 w - - 0 1");
-    engine.send("go movetime 100");
+    engine.send("go depth 6");
     let direct = engine.wait_for("bestmove");
-    engine.send("go ponder movetime 300");
+    engine.send("ucinewgame");
+    engine.send("position fen 7k/8/8/8/8/8/R7/K7 w - - 0 1");
+    engine.send("go ponder depth 6");
     engine.send("ponderhit");
     let pondered = engine.wait_for("bestmove");
     assert_eq!(
@@ -536,6 +539,19 @@ fn spsa_without_the_tune_feature_says_it_needs_it() {
     let (code, text) = run_with_args(&["spsa"]);
     assert_eq!(code, Some(1));
     assert!(text.contains("--features tune"), "{text}");
+}
+
+#[cfg(feature = "tune")]
+#[test]
+fn spsa_with_the_tune_feature_lists_the_clock_parameters() {
+    let (code, text) = run_with_args(&["spsa"]);
+    assert_eq!(code, Some(0), "{text}");
+    let tm_names: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.split(',').next())
+        .filter(|name| name.starts_with("tm_"))
+        .collect();
+    assert_eq!(tm_names.len(), 16, "{tm_names:?}");
 }
 
 #[test]

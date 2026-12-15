@@ -9,6 +9,7 @@ How the numbers were measured (single thread unless noted; see `docs/MEASUREMENT
 - **Elo SPRT**: `fastchess` matches with a sequential probability ratio test; bounds, game counts, and time controls are noted per row, with full tables in `docs/RESULTS.md`. "No verdict" means the match was stopped before crossing ±2.94.
 - Rows measured on 2026-11-14 compare parent vs commit across 6 alternated runs (3 for `4039739` and `7366a6b`, which search without pruning); differences below ~2 % in nodes/s are within single-machine measurement noise.
 - "estimated" marks a single-run measurement; "not measured" means no benchmark or match was run for the change.
+- Git tags exist for v1.0.0–v3.1.0 and from v6.0.0 onward; versions 3.2.0–5.0.0 were listed here but never tagged.
 
 ## [Unreleased]
 
@@ -26,7 +27,7 @@ Version 6.0.0 pending release (schema 4 files and i16/AVX2 quantization are inco
 
 ## [5.0.0] - 2026-12-11
 
-The Rust UCI core is now a standalone repository (`chess_core` 5.0.0). The training laboratory and demo live in separate repositories and interact with the engine solely through the UCI binary and a model directory.
+The Rust UCI core is now a standalone repository (`chess_core` 5.0.0). The training laboratory and demo are kept outside it (the training code is not published) and interact with the engine solely through the UCI binary and a model directory.
 
 - **Separation.** PyO3/maturin bindings, the GUI, and the `pst_threats_kpz` feature set are removed. The search tree is unchanged (`uci bench 1` still searches 58,087 nodes).
 - **Model loading frontier.** A model package is a directory `<model-dir>/<spec>/` containing `model.json` (`schema 3`) and `card.json`. The UCI option `ModelsDir` (or `CHESS_MODELS_DIR`) sets the directory and `Model` selects a package by folder name or direct `.json` path; the embedded network remains the fallback.

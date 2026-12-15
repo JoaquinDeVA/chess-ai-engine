@@ -9,23 +9,23 @@ Plug it into any UCI interface, load external <code>schema 4</code> networks, or
   <img src="https://img.shields.io/badge/engine-Rust-b7410e" alt="Rust">
   <img src="https://img.shields.io/badge/protocol-UCI-769656" alt="UCI">
   <a href="https://lichess.org/@/JdVA-CI"><img src="https://img.shields.io/badge/Lichess%20Bot-JdVA--CI-black" alt="Lichess Bot JdVA-CI"></a>
-  <a href="https://lichess.org/@/JdVA-CI"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FJoaquinDeVA%2Fchess-ai-engine%2Fmain%2Fdocs%2Flichess_stats.json&query=%24.perfs.bullet.badge&label=Lichess%20Bullet&color=blue" alt="Lichess Bullet"></a>
   <a href="https://lichess.org/@/JdVA-CI"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FJoaquinDeVA%2Fchess-ai-engine%2Fmain%2Fdocs%2Flichess_stats.json&query=%24.perfs.blitz.badge&label=Lichess%20Blitz&color=blue" alt="Lichess Blitz"></a>
-  <a href="https://lichess.org/@/JdVA-CI"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FJoaquinDeVA%2Fchess-ai-engine%2Fmain%2Fdocs%2Flichess_stats.json&query=%24.perfs.rapid.badge&label=Lichess%20Rapid&color=blue" alt="Lichess Rapid"></a>
 </p>
 
-`chess_core` is a standalone UCI chess engine written in pure Rust (latest release: v5.0.0). It pairs an integer
+`chess_core` is a standalone UCI chess engine written in pure Rust. It began as a university coursework project and is
+now an independent engine that plays live on Lichess as [`JdVA-CI`](#lichess-bot-jdva-ci) (about 2500 blitz). It pairs an integer
 alpha-beta search with a compact NNUE evaluation network: **6,149 inputs** (piece-square features for 8 king buckets
 plus `5` dense threat inputs), an incremental **`128 × 2` accumulator** (both perspectives sharing the same first-layer
 weights, `SCReLU` activation, `i16` with AVX2), and **8 output buckets** selected by piece count (`789,256`
 parameters), trained on Stockfish evaluations from the [Lichess evaluation database](https://database.lichess.org)
 (CC0).
 
-> **Note:** `main` is ahead of v5.0.0 (version `6.0.0`, pending release; `schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network; Elo SPRT
-> against v5.0.0 pending). For the last tagged release, see [v5.0.0](https://github.com/JoaquinDeVA/chess-ai-engine/releases).
+> **Version:** `6.0.0` (`schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network). The Elo SPRT against v5.0.0
+> has not been run yet; see the [Changelog](CHANGELOG.md).
 
-This repository holds only the engine: board representation and move generation, search, NNUE evaluation, opening book,
-Syzygy endgame tablebases, and the `uci` binary.
+This repository holds only the engine: board representation and move generation, search, NNUE evaluation, an optional
+opening-book loader, Syzygy endgame tablebases, and the `uci` binary. The training code that produces the network
+packages is not published.
 
 ## Lichess Bot (`JdVA-CI`)
 
@@ -35,10 +35,8 @@ above are refreshed weekly from the Lichess API by the `lichess-stats.yml` workf
 <!-- BEGIN LICHESS STATS -->
 | Time control | Rating | Games | Recent trend |
 |---|---:|---:|---:|
-| Bullet | — | 0 | — |
 | Blitz | 2513 | 958 | -1 |
 | Rapid | 2300? | 1 | 0 |
-| Classical | — | 0 | — |
 
 *Updated 2026-12-15 · 424W / 229D / 321L in 974 games · [JdVA-CI on Lichess](https://lichess.org/@/JdVA-CI)*
 <!-- END LICHESS STATS -->
@@ -100,7 +98,8 @@ Any UCI-compatible GUI or tournament manager (fastchess, Cute Chess, Arena, En C
   <img src="docs/img/path-of-a-move-light.svg" alt="From the board to a move: opening book, Syzygy endgame tablebases, and iterative-deepening alpha-beta search with NNUE">
 </picture>
 
-When asked for a move, the engine checks the opening book first, then filters root moves through Syzygy endgame
+When asked for a move, the engine checks the opening book first (only if one is configured with the `Book` option; none
+is bundled), then filters root moves through Syzygy endgame
 tablebases whenever five or fewer pieces remain (playing immediately if a single optimal move is left). Otherwise it
 runs iterative-deepening alpha-beta search and returns the best move from the deepest completed iteration when time
 expires.
@@ -199,7 +198,7 @@ src/
   board/        board representation, legal move generation, attack maps
   search/       alpha-beta search, move ordering, lock-free TT, Lazy SMP, time control
   eval/         NNUE network, incremental accumulator, threat features, schema 4 loader
-  knowledge/    opening book and Syzygy endgame tablebases
+  knowledge/    opening-book loader and Syzygy endgame tablebases
   bin/uci/      UCI protocol handler and CLI subcommands
 models/         embedded default network (`model.json`)
 bench/          middlegame EPD positions used by `uci ttd`
@@ -207,13 +206,6 @@ tests/          unit and integration test suite
 scripts/        local verification (`check.sh`), doc validator (`check_docs.py`), and Lichess stats updater
 docs/           RESULTS.md, MEASUREMENT.md, Lichess stats JSON, and SVG diagrams
 ```
-
-## Ecosystem
-
-- **Training lab** (sibling repository): dataset preparation, NNUE training, static evaluation, and fastchess SPRT
-  orchestration that produce the `schema 4` model packages loaded by this engine.
-- **[Search visualizer demo](https://github.com/JoaquinDeVA/chess-search-visualizer)**: interactive web visualizer for
-  exploring search trees and evaluations (interface and README in Spanish).
 
 ## Glossary
 

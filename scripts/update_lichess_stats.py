@@ -73,6 +73,8 @@ def render_table(s):
     ]
     for mode in MODES:
         p = s["perfs"][mode]
+        if p["games"] == 0:
+            continue
         lines.append(
             f"| {mode.capitalize()} | {p['badge']} | {p['games']} | {trend(p['prog'], p['games'])} |"
         )

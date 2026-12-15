@@ -12,3 +12,22 @@ desktop.ini
 # Logs and local scratch
 *.log
 .fuse_hidden*
+
+# Secrets and local environment
+.env
+.env.*
+*.pem
+*.key
+
+# Local agent notes and plans (never published)
+CLAUDE.md
+AGENTS.md
+.claude/
+.superpowers/
+.planes/
+vault/
+docs/superpowers/
+
+# Profiling and match output
+perf.data*
+*.pgn

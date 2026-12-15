@@ -121,7 +121,7 @@ Over 1,999,998 positions of the training data (`data/results/cuantizacion/medir.
 
 ## Historical model comparison (pre-v5.0.0)
 
-These static accuracy and evaluation-time measurements were frozen before the training laboratory moved to its own repository and are not regenerated here. Models were evaluated on 200,000 test positions (seed 42) scored by the Rust core (clipped to `0.01–0.99`), with µs per evaluation measured as the median over 1,000 FENs (`net_pst_threats_w128_ob8_both` was re-timed on 2026-12-05 with `773b8cc`; earlier rows keep their 2026-11-27 timings). Since `00804c8`, `core` supports only the `net_pst_threats_*` input schema; older architectures remain here as historical reference.
+These static accuracy and evaluation-time measurements were frozen before the training laboratory was split from this repository (it is not published) and are not regenerated here. Models were evaluated on 200,000 test positions (seed 42) scored by the Rust core (clipped to `0.01–0.99`), with µs per evaluation measured as the median over 1,000 FENs (`net_pst_threats_w128_ob8_both` was re-timed on 2026-12-05 with `773b8cc`; earlier rows keep their 2026-11-27 timings). Since `00804c8`, `core` supports only the `net_pst_threats_*` input schema; older architectures remain here as historical reference.
 
 | Model | Params | Representation | Effort | Positions (M) | Max epochs | Spearman | MAE | Excess (nats) | Best move, all / non-quiet | µs per eval |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|

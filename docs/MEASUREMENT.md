@@ -112,7 +112,7 @@ cargo build --release --bin uci && ./target/release/uci ttd 9 bench/middlegame.e
 
 Detailed diagnostic counters beyond nodes and depth are compiled out by default; enable them with `--features search-diagnostics`. In an alternated 12-run check on `uci ttd 9 bench/middlegame.epd 30`, node counts were identical (`3,989,480`) and throughput showed no measurable overhead (`1,010,980` nodes/s before gating, `1,007,256` default [−0.4 % ± 0.6 %], `1,014,098` with diagnostics [+0.3 % ± 0.5 %]).
 
-For historical context, the initial `63cace7` baseline with the lock-free table (only table since `345c3ff`, retired width-32 network) completed depth 9 on 20/20 positions in `118,614,205` nodes (median `4.58 s`, `974,990` nodes/s; compared to `122,806,437` nodes, `4.30 s`, `1,006,294` nodes/s, branching factor `2.70`, quiescence `22.0 %`, TT hits `3.9 %` before the lock-free rewrite).
+For historical context, the initial `0f1fff3` baseline with the lock-free table (only table since `621d0c2`, retired width-32 network) completed depth 9 on 20/20 positions in `118,614,205` nodes (median `4.58 s`, `974,990` nodes/s; compared to `122,806,437` nodes, `4.30 s`, `1,006,294` nodes/s, branching factor `2.70`, quiescence `22.0 %`, TT hits `3.9 %` before the lock-free rewrite).
 
 ## How to measure a change
 
@@ -145,4 +145,4 @@ For historical context, the initial `63cace7` baseline with the lock-free table 
 2. **Quality at fixed nodes:** Play a fixed-node match at `nodes=190000` (with a generous safety clock such as `tc=60+1` solely to prevent hung games). The 190,000-node budget matches the empirical median nodes per move of `net_pst_threats_w128_ob8_both@e100-lr1e-3` at `10+0.2`: `192,302` nodes over `9,199` non-mate moves across 56 self-play games (`Hash=16`, quartiles `128,876` and `298,489`, median `0.214 s/move`).
 3. **Timed SPRT:** Only candidates whose fixed-node interval is not below 0 and whose speed cost is justified advance to a timed `fastchess` SPRT.
 
-Since `6694ea2` (2026-12-05), `go nodes N` bounds the total nodes of the entire move (single-threaded; with multiple threads, helper threads add theirs). Earlier fixed-node matches (such as the 135,000-node runs in [Results](RESULTS.md)) bounded each deepening iteration individually and are not directly comparable on node budget.
+Since `e91f436` (2026-12-05), `go nodes N` bounds the total nodes of the entire move (single-threaded; with multiple threads, helper threads add theirs). Earlier fixed-node matches (such as the 135,000-node runs in [Results](RESULTS.md)) bounded each deepening iteration individually and are not directly comparable on node budget.

@@ -10,7 +10,7 @@ All measurements were produced by the Rust UCI engine unless noted otherwise. Un
 
 - **Engine:** Single Rust UCI binary (`uci`) with integer search scores, a lock-free shared transposition table (16-byte slots), Lazy SMP multithreading, Syzygy endgame tablebases (root and in-tree probing), optional opening book, and a neural network with an incremental accumulator (`f32` up to v5.0.0, `i16` on `main`). All search techniques are fixed in the binary (no runtime technique switches).
 - **Embedded on `main` (unreleased, `schema 4`):** `net_pst_threats_kb8_w128_ob8_both@e100` — `6,149` inputs (8 king buckets × 768 mirrored piece-square features plus 5 threat features), `128×2` SCReLU accumulator quantized to `i16` (`QA=181, QB=512`), `8` output buckets (`789,256` parameters). Trained on 195.2 M quiet positions (best epoch 25, validation loss `0.62563`, test excess `0.0638`, Spearman `0.7714`); Elo SPRT against v5.0.0 not yet measured.
-- **Released model (v5.0.0):** `net_pst_threats_w128_ob8_both@e100-lr1e-3` (default since `14493f6`) — `773` inputs (768 piece-square features plus 5 threat features), a `128×2` CReLU accumulator reading both sides over shared weights, and `8` output buckets indexed by piece count (`101,128` parameters). Trained on 195.2 M quiet positions (best epoch 49 of 50 run, validation loss `0.62689`, learning rate decayed to `3.1e-5`).
+- **Released model (v5.0.0):** `net_pst_threats_w128_ob8_both@e100-lr1e-3` (default since `7b44e32`) — `773` inputs (768 piece-square features plus 5 threat features), a `128×2` CReLU accumulator reading both sides over shared weights, and `8` output buckets indexed by piece count (`101,128` parameters). Trained on 195.2 M quiet positions (best epoch 49 of 50 run, validation loss `0.62689`, learning rate decayed to `3.1e-5`).
 - **Headline gain over the previous default:** Against `net_pst_threats_w64_both@e100`, `net_pst_threats_w128_ob8_both@e100-lr1e-3` scored **+166.7 ± 29.0 Elo** in 464 games at 10 s + 0.2 s (279 wins, 72 losses, 113 draws; LLR +2.95, SPRT [0, 5] H1). Because estimates taken when an SPRT crosses a bound tend to be inflated—and this match changed width, output buckets, and training recipe together—it measures the combined step rather than each factor alone.
 - **Instrument calibration:** Three A/A matches of 400–500 games showed no bias (+3.5 ± 26.8 to +9.0 ± 25.0 Elo; see [The A/A check](MEASUREMENT.md#the-aa-check)). Fixed-node network screening uses `nodes=190000`, matching the median 192,302 nodes per move measured over 9,199 non-mate moves in 56 self-play games at 10 s + 0.2 s (quartiles 128,876 and 298,489; median 0.214 s/move).
 
@@ -28,12 +28,12 @@ Active search techniques fall into two groups: those confirmed by an SPRT reachi
 | `abl_incremental` | default vs without `incremental` | 10 s + 0.1 s, [−5, 0] | 1,690 | +35.5 ± 14.7 | +2.96 | H1: keep |
 | `abl_pvs` | default vs without `pvs` | 10 s + 0.1 s, [−5, 0] | 2,424 | +22.8 ± 11.6 | +2.98 | H1: keep |
 | `abl_history` | default vs without `history` | 10 s + 0.1 s, [−5, 0] | 2,778 | +20.0 ± 11.1 | +2.97 | H1: keep |
-| `rust_cleanup_vs_v4` | integer search + lock-free TT (`345c3ff`) vs `v4.0.0` | 10 s + 0.1 s, [−5, 0] | 896 | +73.6 ± 21.0 | +2.97 | H1: keep |
-| `lmr_null_window` | LMR in null-window nodes (`953501b`) vs without | 10 s + 0.2 s, [0, 5] | 970 | +73.1 ± 20.6 | +2.95 | H1: keep |
-| `history_gravity` | history gravity + quiet-move malus (`2055295`) vs `0f1ac06` | 10 s + 0.2 s, [0, 5] | 1,336 | +50.5 ± 16.6 | +2.95 | H1: keep |
-| `check_extension` | 1-ply check extension (`6f23616`) vs `0fbd5a5` | 10 s + 0.2 s, [0, 5] | 2,376 | +29.2 ± 12.5 | +2.96 | H1: keep |
-| `qs_evasions` | check evasions at horizon (`6f23616`) vs extension alone | 10 s + 0.2 s, [0, 5] | 2,616 | +27.2 ± 12.1 | +2.97 | H1: keep |
-| `legal_after_prune` | legal moves after RFP & null move (`82b4f28`) vs `7104df4` | 10 s + 0.2 s, [0, 5] | 4,664 | +13.8 ± 7.7 | +2.96 | H1: keep |
+| `rust_cleanup_vs_v4` | integer search + lock-free TT (`621d0c2`) vs `v4.0.0` | 10 s + 0.1 s, [−5, 0] | 896 | +73.6 ± 21.0 | +2.97 | H1: keep |
+| `lmr_null_window` | LMR in null-window nodes (`5ccbdee`) vs without | 10 s + 0.2 s, [0, 5] | 970 | +73.1 ± 20.6 | +2.95 | H1: keep |
+| `history_gravity` | history gravity + quiet-move malus (`b8be380`) vs `fdc9b36` | 10 s + 0.2 s, [0, 5] | 1,336 | +50.5 ± 16.6 | +2.95 | H1: keep |
+| `check_extension` | 1-ply check extension (`43962c0`) vs `f25ef2a` | 10 s + 0.2 s, [0, 5] | 2,376 | +29.2 ± 12.5 | +2.96 | H1: keep |
+| `qs_evasions` | check evasions at horizon (`43962c0`) vs extension alone | 10 s + 0.2 s, [0, 5] | 2,616 | +27.2 ± 12.1 | +2.97 | H1: keep |
+| `legal_after_prune` | legal moves after RFP & null move (`e23d8f5`) vs `4dd5aa9` | 10 s + 0.2 s, [0, 5] | 4,664 | +13.8 ± 7.7 | +2.96 | H1: keep |
 
 Static exchange evaluation was also confirmed at fixed nodes (`see_nodes`, 20,000 nodes/move, SPRT [0, 5], 1,188 games, +56.4 ± 17.5 Elo, LLR +2.97, H1).
 
@@ -43,23 +43,23 @@ These techniques remain active after positive but unfinished tests (stopped befo
 
 - **Core pruning at 60 s + 1 s (SPRT [−5, 0]):** `lmr` (+42.6 ± 25.5, 644 games, LLR +1.25), `rfp` (+62.3 ± 31.4, 400 games, LLR +1.13), `iir` (+34.9 ± 30.8, 400 games, LLR +0.68), and `futility` (+44.5 ± 32.0, 400 games, LLR +0.82). Fixing these techniques cut `uci bench 5` nodes by 23.5 % (139,252 → 106,583).
 - **Move ordering, pruning refinements, and tablebases at 10 s + 0.2 s:**
-  - `killers_by_ply` (`6bf589a`): +9.3 ± 7.9 (5,900 games, LLR +1.94).
-  - `cont_history` (`0f1ac06`): +3.0 ± 10.4 (3,400 games, LLR +0.12).
-  - `futility_margin_90` (`940b6d9`): +12.9 ± 9.2 (4,010 games, LLR +2.09). *(Note: `cont_history`, `history_gravity`, and `futility_margin_90` were tested on top of countermove ordering and RFP margin 60, both later reverted in `c3ff94c`.)*
-  - SPSA-tuned pruning constants (`3cc861a`): +4.79 ± 6.65 (5,800 games, LLR +0.95).
-  - TT move ordering under repetition without cutting (`983dbba`): +8.27 ± 6.66 (5,378 games, LLR +2.01).
-  - In-tree Syzygy tablebase probing (`66c4cfb`): +5.08 ± 6.89 (5,200 games, LLR +0.96).
-  - Quiet-only killers and quiet promotions ordered with noisy moves (`3b58758`): +13.7 ± 9.8 (2,390 games, LLR +2.16).
-  - 16-byte transposition table slot (`d59a4bb`): +10.4 ± 12.2 (1,600 games, LLR +1.13).
-  - No futility pruning when all searched moves are mated (`48e9944`): +9.1 ± 11.6 (1,600 games, LLR +1.05).
+  - `killers_by_ply` (`fb6beb0`): +9.3 ± 7.9 (5,900 games, LLR +1.94).
+  - `cont_history` (`fdc9b36`): +3.0 ± 10.4 (3,400 games, LLR +0.12).
+  - `futility_margin_90` (`f161c5e`): +12.9 ± 9.2 (4,010 games, LLR +2.09). *(Note: `cont_history`, `history_gravity`, and `futility_margin_90` were tested on top of countermove ordering and RFP margin 60, both later reverted in `1a228e2`.)*
+  - SPSA-tuned pruning constants (`976c3ec`): +4.79 ± 6.65 (5,800 games, LLR +0.95).
+  - TT move ordering under repetition without cutting (`2b8b9ad`): +8.27 ± 6.66 (5,378 games, LLR +2.01).
+  - In-tree Syzygy tablebase probing (`49d77bc`): +5.08 ± 6.89 (5,200 games, LLR +0.96).
+  - Quiet-only killers and quiet promotions ordered with noisy moves (`13cfe05`): +13.7 ± 9.8 (2,390 games, LLR +2.16).
+  - 16-byte transposition table slot (`505ba26`): +10.4 ± 12.2 (1,600 games, LLR +1.13).
+  - No futility pruning when all searched moves are mated (`b3c0a25`): +9.1 ± 11.6 (1,600 games, LLR +1.05).
 - **Time manager (`tm_vs_legacy`):** Soft/hard limits scaled by best-move stability and node share scored +31.8 ± 17.3 Elo (1,020 games at 60 s + 1 s, LLR +1.53, 441-348-231, 0 time losses).
 
 ### Retired or discarded techniques
 
 - **Retired switches:** `lmp` (−19.1 ± 24.5 at 60 s + 1 s, 600 games, LLR −0.48), `aspiration` (+10.7 ± 12.5 at 10 s + 0.1 s, 2,200 games, LLR +1.37; −1.7 ± 23.9 at 60 s + 1 s, 600 games, LLR +0.01), and `qs_tt` (−0.3 ± 12.5 at 10 s + 0.1 s, 2,134 games, LLR +0.19; −8.7 ± 43.7 at 60 s + 1 s, 200 games, LLR −0.06; +0.7 ± 3.9 at 20,000 fixed nodes, 10,000 games, LLR +1.55).
-- **Standalone `history_malus` vs `history_gravity`:** The earlier standalone `history_malus` switch showed no verdict (+9.2 ± 12.0 at 10 s + 0.1 s, LLR +1.24; +4.4 ± 39.2 at 60 s + 1 s, LLR +0.07) and was retired in `d49298a`. Quiet-move history malus was subsequently reintroduced together with history gravity in `2055295`, where the combined change passed SPRT H1 (+50.5 ± 16.6, LLR +2.95).
-- **Earlier rejected implementations:** The 2026-11-04 switches for `lmr` and `qs_evasions` failed H0 at 20,000 fixed nodes (−8.6 ± 6.1 in 10,244 games, LLR −2.94; −21.3 ± 10.6 in 3,428 games, LLR −2.96) before their later rewrites (`953501b` and `6f23616`) passed H1.
-- **Reverted or discarded experiments (all stopped negative/flat):** `null_r_by_eval` (+1.5 ± 9.1, 4,300 games, LLR −0.15, reverted in `ec990da`), `countermove` (−2.9 ± 17.6, 1,200 games, LLR −0.28, `c3ff94c`), `rfp_margin_60` (−16.0 ± 14.1, 2,000 games, LLR −1.64, `c3ff94c`), continuation-history gravity (−2.23 ± 6.28, 5,600 games, LLR −1.33), TT bounds against narrowed window (−12.6 ± 10.3, 2,200 games, LLR −1.39), early forced-move stop (−1.5 ± 10.8, 1,800 games, LLR +0.02), partial-iteration move retention (−9.4 ± 10.3, 1,994 games, LLR −0.93), and ordered check evasions in quiescence (−13.2 ± 10.9, 2,000 games, LLR −1.33).
+- **Standalone `history_malus` vs `history_gravity`:** The earlier standalone `history_malus` switch showed no verdict (+9.2 ± 12.0 at 10 s + 0.1 s, LLR +1.24; +4.4 ± 39.2 at 60 s + 1 s, LLR +0.07) and was retired in `5019a11`. Quiet-move history malus was subsequently reintroduced together with history gravity in `b8be380`, where the combined change passed SPRT H1 (+50.5 ± 16.6, LLR +2.95).
+- **Earlier rejected implementations:** The 2026-11-04 switches for `lmr` and `qs_evasions` failed H0 at 20,000 fixed nodes (−8.6 ± 6.1 in 10,244 games, LLR −2.94; −21.3 ± 10.6 in 3,428 games, LLR −2.96) before their later rewrites (`5ccbdee` and `43962c0`) passed H1.
+- **Reverted or discarded experiments (all stopped negative/flat):** `null_r_by_eval` (+1.5 ± 9.1, 4,300 games, LLR −0.15, reverted in `c96bcfd`), `countermove` (−2.9 ± 17.6, 1,200 games, LLR −0.28, `1a228e2`), `rfp_margin_60` (−16.0 ± 14.1, 2,000 games, LLR −1.64, `1a228e2`), continuation-history gravity (−2.23 ± 6.28, 5,600 games, LLR −1.33), TT bounds against narrowed window (−12.6 ± 10.3, 2,200 games, LLR −1.39), early forced-move stop (−1.5 ± 10.8, 1,800 games, LLR +0.02), partial-iteration move retention (−9.4 ± 10.3, 1,994 games, LLR −0.93), and ordered check evasions in quiescence (−13.2 ± 10.9, 2,000 games, LLR −1.33).
 
 ## Evaluation progression
 
@@ -72,17 +72,17 @@ Training on quiet positions only was established early (`quiet_vs_actual`, `line
 | 3 | `sp_both_vs_w64` | `net_pst_w64_both` vs `net_pst_w64` | 10 s + 0.2 s | 1,486 | +45.1 ± 15.7 | +2.95 | H1 |
 | 4 | `sp_threats_both_vs_w64` | `net_pst_threats_w64_both` vs `net_pst_w64` | 10 s + 0.2 s | 1,092 | +62.1 ± 18.5 | +2.97 | H1 *(+112.5 ± 25.7 at 250k nodes, 652 games, H1)* |
 | 4b | `sp_threats_both_vs_both` | `net_pst_threats_w64_both` vs `net_pst_w64_both` | 10 s + 0.2 s | 4,300 | +12.1 ± 9.4 | +1.93 | No verdict (pre-speedup binary) |
-| 4c | `sp_threats_both_vs_both_opt` | `net_pst_threats_w64_both` vs `net_pst_w64_both` | 10 s + 0.2 s | 1,200 | +40.7 ± 18.5 | +2.02 | Interval at stop (after threat speedup `2272d51`) |
-| 5 | `sprt_threats_w128_ob8_e100_vs_threats_w64_e100` | `net_pst_threats_w128_ob8_both@e100-lr1e-3` vs `net_pst_threats_w64_both@e100` | 10 s + 0.2 s | 464 | +166.7 ± 29.0 | +2.95 | H1; current default (`14493f6`) |
+| 4c | `sp_threats_both_vs_both_opt` | `net_pst_threats_w64_both` vs `net_pst_w64_both` | 10 s + 0.2 s | 1,200 | +40.7 ± 18.5 | +2.02 | Interval at stop (after threat speedup `17d1fe7`) |
+| 5 | `sprt_threats_w128_ob8_e100_vs_threats_w64_e100` | `net_pst_threats_w128_ob8_both@e100-lr1e-3` vs `net_pst_threats_w64_both@e100` | 10 s + 0.2 s | 464 | +166.7 ± 29.0 | +2.95 | H1; current default (`7b44e32`) |
 
-Effort-100 weights for `net_pst_threats_w64_both` against effort-30 (`sp_threats_e100_vs_e30`) gave +10.0 ± 11.5 Elo in 2,722 games (LLR +1.00, no verdict) and were adopted in `4c59054`. Rows marked *interval at stop* were stopped manually before the peeking rule in [Measurement](MEASUREMENT.md#stopping-before-the-verdict) was adopted; they are reported as recorded and are not treated as 5 %-level verdicts.
+Effort-100 weights for `net_pst_threats_w64_both` against effort-30 (`sp_threats_e100_vs_e30`) gave +10.0 ± 11.5 Elo in 2,722 games (LLR +1.00, no verdict) and were adopted in `0ba6bc1`. Rows marked *interval at stop* were stopped manually before the peeking rule in [Measurement](MEASUREMENT.md#stopping-before-the-verdict) was adopted; they are reported as recorded and are not treated as 5 %-level verdicts.
 
 ### Discarded architectures and variants
 
 | Family / variant | Match evidence | Speed impact | Decision |
 |---|---|---|---|
 | Context inputs (`ctx_mpk`, `ctx_m`, `ctx_p`, `ctx_k` at width 128) | `ctx_mpk@e15` vs `pst_w128@e15`: −104.9 ± 23.7 (628 games, 10 s + 0.2 s, LLR −2.96, H0). At 135,000 fixed nodes (intervals at stop): `mpk` −75.9 ± 42.9 (200 g), `m` −86.4 ± 53.7 (176 g), `p` −30.7 ± 18.0 (1,000 g), `k` −53.7 ± 20.0 (920 g). Warm-started `ctx_k` (+1.9 ± 12.9) and `ctx_mpk` (+11.0 ± 12.8) gave no verdict at 2,000 games | −10 % nps (`ctx_mpk` vs `threats_w64`) | Discarded: loses per node (quality, not speed) |
-| Hidden head per bucket (`net_pst_threats_w128_ob8h16_both@e100-lr1e-3`, `256 → 16 → 1`) | −6.6 ± 12.0 Elo vs default at 190,000 fixed nodes (2,000 games, LLR −0.49, cap) | −28 % nps (`uci bench 5`: 1,160,000 → 831,000); eval 3.84 → 4.33 µs (+13 %) | Retired (`af92c9b`) for both quality and cost |
+| Hidden head per bucket (`net_pst_threats_w128_ob8h16_both@e100-lr1e-3`, `256 → 16 → 1`) | −6.6 ± 12.0 Elo vs default at 190,000 fixed nodes (2,000 games, LLR −0.49, cap) | −28 % nps (`uci bench 5`: 1,160,000 → 831,000); eval 3.84 → 4.33 µs (+13 %) | Retired (`48e23d5`) for both quality and cost |
 | King-pawn-zone threats (`net_pst_threats_kpz_w128_ob8_both@e100-lr0.001`) | −8.69 ± 11.57 Elo vs default at 190,000 fixed nodes (2,200 games) | −19.2 % nps (`uci ttd 7`: 1.426 M vs 1.764 M); `uci bench 5` −15.3 % (1.400 M vs 1.654 M); eval 3.283 vs 2.934 µs (+11.9 %) | Discarded for quality and cost |
 | Width 256 (`net_pst_w256_both@e15` vs `net_pst_w128_both@e15`) | +6.6 ± 8.3 Elo (4,800 games, 10 s + 0.2 s, LLR +1.06, no verdict) | −10 % nps vs `threats_w64` | Not adopted: gain too small for speed cost |
 | Earlier retired nets (pre-2026-11-13, orientative) | Hybrids (`net_hybrid_w64`) −105.5 ± 25.5 vs piece-square net (672 games, H0, without accumulator); king buckets (`net_pst_k4_w64`) −31.9 ± 21.5 vs `w64` (988 games); 3-layer (`net_pst_w64x16`) −38.8 ± 15.9 vs `w64` (1,600 games, LLR −2.91) | Slower than flat PST nets | Retired |
@@ -95,18 +95,18 @@ Single-thread speed milestones measured with `uci bench` and `uci ttd` on `bench
 
 | Milestone | Benchmark | Before → after | Δ | Tree |
 |---|---|---|---:|---|
-| `345c3ff` (integer search, `f32` accumulator stack, lock-free TT) | `uci ttd 11 bench/middlegame.epd 60` | 919,477 → 1,268,761 nodes/s (median 5.06 s → 4.19 s) | +38.0 % | Changed (confirmed H1 in `rust_cleanup_vs_v4`) |
-| `4121b47` vs `3eb70d2` (per-node & attack-bitboard optimizations) | `uci ttd 11 bench/middlegame.epd` (5 alternated runs)<br>`uci bench 20`<br>Single FEN eval | 1,414,209 → 1,873,643 nodes/s (total 7.42 s → 5.79 s)<br>1,407,437 → 1,885,405 nodes/s<br>4.3 µs → 2.9 µs | +32 %<br>+34 %<br>−33 % | Identical (10,608,770 nodes) |
-| `6160ba2` vs `66ff69d` (quiescence capture-only gen `c7f75b9` + accumulator updates `43461bd`) | `uci ttd 11 bench/middlegame.epd 60` (8 alternated rounds) | 1,760,186 → 1,956,540 nodes/s | +11.2 % | Identical (10,608,770 nodes) |
-| `ef5a58d` vs `c87be46` (move-ordering optimizations `f903256`..`ef5a58d`) | `uci ttd 12 bench/middlegame.epd 30` (Ryzen 5 4500U, 7 alternated runs) | 1.95 M → 2.19 M nodes/s | +12.2 % | Identical (11,258,294 nodes) |
-| `93e4ac3` (depth-1 capture-only generation, in-place move picker) | `uci ttd 12 bench/middlegame.epd 30` (Ryzen 5 4500U, 7 alternated runs) | 2.20 M → 2.39 M nodes/s | +8.6 % | Identical (11,258,294 nodes) |
-| `7083b63` (inlined accumulator updates, in-place quiescence picker) | `uci ttd 12 bench/middlegame.epd 30` (Ryzen 5 4500U, 7 alternated runs) | 2.38 M → 2.48 M nodes/s | +3.9 % | Identical (11,258,294 nodes) |
+| `621d0c2` (integer search, `f32` accumulator stack, lock-free TT) | `uci ttd 11 bench/middlegame.epd 60` | 919,477 → 1,268,761 nodes/s (median 5.06 s → 4.19 s) | +38.0 % | Changed (confirmed H1 in `rust_cleanup_vs_v4`) |
+| `c790799` vs `28a8b07` (per-node & attack-bitboard optimizations) | `uci ttd 11 bench/middlegame.epd` (5 alternated runs)<br>`uci bench 20`<br>Single FEN eval | 1,414,209 → 1,873,643 nodes/s (total 7.42 s → 5.79 s)<br>1,407,437 → 1,885,405 nodes/s<br>4.3 µs → 2.9 µs | +32 %<br>+34 %<br>−33 % | Identical (10,608,770 nodes) |
+| `763971d` vs `da1d5a5` (quiescence capture-only gen `4b30d36` + accumulator updates `b8110aa`) | `uci ttd 11 bench/middlegame.epd 60` (8 alternated rounds) | 1,760,186 → 1,956,540 nodes/s | +11.2 % | Identical (10,608,770 nodes) |
+| `0b109f0` vs `25e0f4e` (move-ordering optimizations `e09553b`..`0b109f0`) | `uci ttd 12 bench/middlegame.epd 30` (Ryzen 5 4500U, 7 alternated runs) | 1.95 M → 2.19 M nodes/s | +12.2 % | Identical (11,258,294 nodes) |
+| `e257883` (depth-1 capture-only generation, in-place move picker) | `uci ttd 12 bench/middlegame.epd 30` (Ryzen 5 4500U, 7 alternated runs) | 2.20 M → 2.39 M nodes/s | +8.6 % | Identical (11,258,294 nodes) |
+| `6a9e07a` (inlined accumulator updates, in-place quiescence picker) | `uci ttd 12 bench/middlegame.epd 30` (Ryzen 5 4500U, 7 alternated runs) | 2.38 M → 2.48 M nodes/s | +3.9 % | Identical (11,258,294 nodes) |
 
 Relative network throughput (`uci bench 5`, median of 3 alternated passes on the same pre-v5.0.0 binary): `net_pst_threats_w128_ob8_both@e100-lr1e-3` runs at `1,437,260` nodes/s (−8 % compared to `net_pst_threats_w64_both@e100` at `1,557,648` nodes/s). Lazy SMP multithreading reduces time to depth 8 on 60 positions (4 threads: `0.638 s`, 6 threads: `0.627 s`); multithreaded Elo scaling has not been measured via SPRT.
 
 ### `schema 4` inference: `f32` against `i16` (preliminary network)
 
-Measured on 2026-12-12 on a Ryzen 5 4500U with a preliminary `net_pst_threats_kb8_w128_ob8_both` (epoch 13 of a training run; the file is not in the repository), comparing `fbc97b1` (`f32`) with `38ca95f` (`i16`, measured with `QB=64`, before it was raised to 512). `<model>` is that file. The portable binary is built with `RUSTFLAGS="-C target-cpu=x86-64"`, the other with the repository default (`x86-64-v3`). The machine was not idle, so only the alternated comparisons are meaningful.
+Measured on 2026-12-12 on a Ryzen 5 4500U with a preliminary `net_pst_threats_kb8_w128_ob8_both` (epoch 13 of a training run; the file is not in the repository), comparing `410432a` (`f32`) with `cc7bcfb` (`i16`, measured with `QB=64`, before it was raised to 512). `<model>` is that file. The portable binary is built with `RUSTFLAGS="-C target-cpu=x86-64"`, the other with the repository default (`x86-64-v3`). The machine was not idle, so only the alternated comparisons are meaningful.
 
 | Measure | Command | `f32` | `i16` | Δ |
 |---|---|---:|---:|---:|
@@ -121,7 +121,7 @@ Over 1,999,998 positions of the training data (`data/results/cuantizacion/medir.
 
 ## Historical model comparison (pre-v5.0.0)
 
-These static accuracy and evaluation-time measurements were frozen before the training laboratory moved to its own repository and are not regenerated here. Models were evaluated on 200,000 test positions (seed 42) scored by the Rust core (clipped to `0.01–0.99`), with µs per evaluation measured as the median over 1,000 FENs (`net_pst_threats_w128_ob8_both` was re-timed on 2026-12-05 with `a8c9e18`; earlier rows keep their 2026-11-27 timings). Since `9aedf7d`, `core` supports only the `net_pst_threats_*` input schema; older architectures remain here as historical reference.
+These static accuracy and evaluation-time measurements were frozen before the training laboratory moved to its own repository and are not regenerated here. Models were evaluated on 200,000 test positions (seed 42) scored by the Rust core (clipped to `0.01–0.99`), with µs per evaluation measured as the median over 1,000 FENs (`net_pst_threats_w128_ob8_both` was re-timed on 2026-12-05 with `773b8cc`; earlier rows keep their 2026-11-27 timings). Since `00804c8`, `core` supports only the `net_pst_threats_*` input schema; older architectures remain here as historical reference.
 
 | Model | Params | Representation | Effort | Positions (M) | Max epochs | Spearman | MAE | Excess (nats) | Best move, all / non-quiet | µs per eval |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|

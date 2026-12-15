@@ -11,11 +11,11 @@ How the numbers were measured (single thread unless noted; see `docs/MEASUREMENT
 - "estimated" marks a single-run measurement; "not measured" means no benchmark or match was run for the change.
 - Git tags exist for v1.0.0–v3.1.0 and from v6.0.0 onward; versions 3.2.0–5.0.0 were listed here but never tagged.
 
-## [Unreleased]
+## [6.0.0] - 2026-12-15
 
-Model files move to `schema 4`; `schema 3` files are rejected. `main` embeds `net_pst_threats_kb8_w128_ob8_both@e100` (trained to epoch 25, validation loss `0.62563`, test excess `0.0638`; Elo SPRT against v5.0.0 not yet measured). Releases no longer publish the portable `x86-64` binary; processors without AVX2 need a build from source.
+Model files move to `schema 4`; `schema 3` files are rejected. This version embeds `net_pst_threats_kb8_w128_ob8_both@e100` (trained to epoch 25, validation loss `0.62563`, test excess `0.0638`; Elo SPRT against v5.0.0 not yet measured). Releases no longer publish the portable `x86-64` binary; processors without AVX2 need a build from source.
 
-Version 6.0.0 pending release (schema 4 files and i16/AVX2 quantization are incompatible with v5.0.0).
+Schema 4 files and i16/AVX2 quantization are incompatible with v5.0.0.
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|

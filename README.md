@@ -21,7 +21,7 @@ weights, `SCReLU` activation, `i16` with AVX2), and **8 output buckets** selecte
 parameters), trained on Stockfish evaluations from the [Lichess evaluation database](https://database.lichess.org)
 (CC0).
 
-> **Note:** `main` is ahead of v5.0.0 (`schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network; Elo SPRT
+> **Note:** `main` is ahead of v5.0.0 (version `6.0.0`, pending release; `schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network; Elo SPRT
 > against v5.0.0 pending). For the last tagged release, see [v5.0.0](https://github.com/JoaquinDeVA/chess-ai-engine/releases).
 
 This repository holds only the engine: board representation and move generation, search, NNUE evaluation, opening book,

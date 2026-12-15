@@ -14,14 +14,15 @@ How the numbers were measured (single thread unless noted; see `docs/MEASUREMENT
 
 Model files move to `schema 4`; `schema 3` files are rejected. `main` embeds `net_pst_threats_kb8_w128_ob8_both@e100` (trained to epoch 25, validation loss `0.62563`, test excess `0.0638`; Elo SPRT against v5.0.0 not yet measured). Releases no longer publish the portable `x86-64` binary; processors without AVX2 need a build from source.
 
+Version 6.0.0 pending release (schema 4 files and i16/AVX2 quantization are incompatible with v5.0.0).
+
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
-| 2026-12-12 | `7a375bc` | perf | Transposition table backed by Linux transparent huge pages (`MADV_HUGEPAGE`, zero new dependencies) | `uci ttd 10` (`Hash 64`, 4 alternated)<br>`depth 13` (`Hash 2048`, 3 alternated) | 2,371,704 → 2,398,368 nps<br>1,945,599 → 2,123,864 nps | +1.1 %<br>+9.2 % |
-| 2026-12-12 | `0dd1684` | perf | Search parameters updated from 625-pair timed SPSA (`tc=15+0.2`, 15 params: `null_move_reduction_base 2→3`, `rfp 81→82`, `futility 63→64`, `lmr_base 90→89`, `lmr_divisor 223→221`, `lmr_history_threshold 175→156`, `history_bound`, `continuation_halving_at`) | `uci ttd 9` nodes<br>Elo | 2,369,140 → 2,166,231<br>not measured | −8.6 %<br>— |
-| 2026-12-12 | `c0995f3` | feat | Embedded trained `net_pst_threats_kb8_w128_ob8_both@e100` (epoch 25, `val 0.62563`, test excess `0.0638`, Spearman `0.7714`) | `uci bench 5` nodes<br>Elo | placeholder → 51,643<br>not measured | —<br>— |
-| 2026-12-12 | `d7906ea` | feat | Standard UCI options (`Move Overhead`, `UCI_ShowWDL`, `SyzygyPath`/`SyzygyProbeDepth`), `seldepth` and WDL output, and 50-move-aware root tablebase probing with `TB_WIN` distance scores | Elo | not measured | — |
-| 2026-12-12 | `72beb22` | perf | Evaluation quantized to `i16` (accumulator ×181, output weights ×64) with an AVX2 SCReLU kernel; the accumulator width must be a multiple of 16; model files stay `f32` and are quantized on load | `uci ttd 12` nodes/s, `x86-64-v3`<br>`uci ttd 12` nodes/s, portable `x86-64`<br>`uci eval-batch`, `x86-64-v3`<br>Elo | 2,018,024 → 2,130,282<br>1,682,293 → 1,372,881<br>2.863 → 2.444 µs<br>not measured | +5.6 %<br>−18.4 %<br>−14.6 %<br>— |
-| 2026-12-12 | `0a5f826` | feat | `schema 4`: inputs `pst_threats_kb8` (6,149 with 8 king buckets, board mirrored by the king's side), SCReLU activation, Finny table for king refreshes, scores on the Lichess scale (logit × 271.59, clipped to ±1248) with pruning margins rescaled ×1.5634 pending re-tuning | Elo | not measured | — |
+| 2026-12-12 | `18983ed` | perf | Transposition table backed by Linux transparent huge pages (`MADV_HUGEPAGE`, zero new dependencies) | `uci ttd 10` (`Hash 64`, 4 alternated)<br>`depth 13` (`Hash 2048`, 3 alternated) | 2,371,704 → 2,398,368 nps<br>1,945,599 → 2,123,864 nps | +1.1 %<br>+9.2 % |
+| 2026-12-12 | `e0ebe5b` | feat | Embedded trained `net_pst_threats_kb8_w128_ob8_both@e100` (epoch 25, `val 0.62563`, test excess `0.0638`, Spearman `0.7714`) | `uci bench 5` nodes<br>Elo | placeholder → 51,643<br>not measured | —<br>— |
+| 2026-12-12 | `38ca95f` | perf | Evaluation quantized to `i16` (accumulator ×181, output weights ×512) with an AVX2 SCReLU kernel; the accumulator width must be a multiple of 16; model files stay `f32` and are quantized on load; speeds measured with output weights ×64 | `uci ttd 12` nodes/s, `x86-64-v3`<br>`uci ttd 12` nodes/s, portable `x86-64`<br>`uci eval-batch`, `x86-64-v3`<br>Elo | 2,018,024 → 2,130,282<br>1,682,293 → 1,372,881<br>2.863 → 2.444 µs<br>not measured | +5.6 %<br>−18.4 %<br>−14.6 %<br>— |
+| 2026-12-12 | `ab19884` | feat | Standard UCI options (`Move Overhead`, `UCI_ShowWDL`, `SyzygyPath`/`SyzygyProbeDepth`), `seldepth` and WDL output, and 50-move-aware root tablebase probing with `TB_WIN` distance scores | Elo | not measured | — |
+| 2026-12-12 | `fbc97b1` | feat | `schema 4`: inputs `pst_threats_kb8` (6,149 with 8 king buckets, board mirrored by the king's side), SCReLU activation, Finny table for king refreshes, scores on the Lichess scale (logit × 271.59, clipped to ±1248) with pruning margins rescaled ×1.5634 pending re-tuning | Elo | not measured | — |
 
 ## [5.0.0] - 2026-12-11
 

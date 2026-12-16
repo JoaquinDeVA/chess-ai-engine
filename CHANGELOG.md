@@ -17,7 +17,7 @@ How the numbers were measured (single thread unless noted; see `docs/MEASUREMENT
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
-| 2026-12-16 | — | feat | Embedded network widened to `256 × 2` (epoch 56, weights clipped during training, weight decay `2e-3`), replacing `net_pst_threats_kb8_w128_ob8_both@e100` | `uci bench` nodes<br>`uci bench 5` nodes/s (estimated)<br>Test excess<br>Spearman<br>Elo | 54,036 → 51,655<br>2.21M → 1.92M<br>0.0638 → 0.0583<br>0.7714 → 0.7965<br>not measured | —<br>−13 %<br>−0.0055<br>+0.0251<br>— |
+| 2026-12-16 | `064d0c6` | feat | Embedded network widened to `256 × 2` (epoch 56, weights clipped during training, weight decay `2e-3`), replacing `net_pst_threats_kb8_w128_ob8_both@e100` | `uci bench` nodes<br>`uci bench 5` nodes/s (estimated)<br>Test excess<br>Spearman<br>Elo | 54,036 → 51,655<br>2.21M → 1.92M<br>0.0638 → 0.0583<br>0.7714 → 0.7965<br>not measured | —<br>−13 %<br>−0.0055<br>+0.0251<br>— |
 
 ## [6.0.0] - 2026-12-15
 

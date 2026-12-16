@@ -11,6 +11,14 @@ How the numbers were measured (single thread unless noted; see `docs/MEASUREMENT
 - "estimated" marks a single-run measurement; "not measured" means no benchmark or match was run for the change.
 - Git tags exist for v1.0.0–v3.1.0 and from v6.0.0 onward; versions 3.2.0–5.0.0 were listed here but never tagged.
 
+## [Unreleased]
+
+`main` embeds `net_pst_threats_kb8_w256_ob8_both@e100` (trained to epoch 56, validation loss `0.62155`, test excess `0.0583`). This epoch has not been played in an Elo match; epoch 25 of the same recipe passed an SPRT `[0, 5]` against v5.0.0 at 10 s + 0.2 s.
+
+| Date | Commit | Type | Change | Metric | Before → after | Δ |
+|---|---|---|---|---|---|---|
+| 2026-12-16 | — | feat | Embedded network widened to `256 × 2` (epoch 56, weights clipped during training, weight decay `2e-3`), replacing `net_pst_threats_kb8_w128_ob8_both@e100` | `uci bench` nodes<br>`uci bench 5` nodes/s (estimated)<br>Test excess<br>Spearman<br>Elo | 54,036 → 51,655<br>2.21M → 1.92M<br>0.0638 → 0.0583<br>0.7714 → 0.7965<br>not measured | —<br>−13 %<br>−0.0055<br>+0.0251<br>— |
+
 ## [6.0.0] - 2026-12-15
 
 Model files move to `schema 4`; `schema 3` files are rejected. This version embeds `net_pst_threats_kb8_w128_ob8_both@e100` (trained to epoch 25, validation loss `0.62563`, test excess `0.0638`; Elo SPRT against v5.0.0 not yet measured). Releases no longer publish the portable `x86-64` binary; processors without AVX2 need a build from source.

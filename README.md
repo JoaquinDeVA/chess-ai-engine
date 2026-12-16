@@ -15,13 +15,13 @@ Plug it into any UCI interface, load external <code>schema 4</code> networks, or
 `chess_core` is a standalone UCI chess engine written in pure Rust. It began as a university coursework project and is
 now an independent engine that plays live on Lichess as [`JdVA-CI`](#lichess-bot-jdva-ci) (about 2500 blitz). It pairs an integer
 alpha-beta search with a compact NNUE evaluation network: **6,149 inputs** (piece-square features for 8 king buckets
-plus `5` dense threat inputs), an incremental **`128 × 2` accumulator** (both perspectives sharing the same first-layer
-weights, `SCReLU` activation, `i16` with AVX2), and **8 output buckets** selected by piece count (`789,256`
+plus `5` dense threat inputs), an incremental **`256 × 2` accumulator** (both perspectives sharing the same first-layer
+weights, `SCReLU` activation, `i16` with AVX2), and **8 output buckets** selected by piece count (`1,578,504`
 parameters), trained on Stockfish evaluations from the [Lichess evaluation database](https://database.lichess.org)
 (CC0).
 
-> **Version:** `6.0.0` (`schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network). The Elo SPRT against v5.0.0
-> has not been run yet; see the [Changelog](CHANGELOG.md).
+> **Version:** `6.0.0` (`schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network). `main` embeds a width-256
+> network (epoch 56) not yet released or played against v5.0.0; see the [Changelog](CHANGELOG.md).
 
 This repository holds only the engine: board representation and move generation, search, NNUE evaluation, an optional
 opening-book loader, Syzygy endgame tablebases, and the `uci` binary. The training code that produces the network
@@ -80,7 +80,7 @@ option name Ponder type check default false
 option name Book type string default
 option name Tablebase type string default
 option name ModelsDir type string default
-option name Model type string default net_pst_threats_kb8_w128_ob8_both@e100
+option name Model type string default net_pst_threats_kb8_w256_ob8_both@e100
 uciok
 readyok
 info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 tbhits 0 time 482 pv e2e4 c7c5 b1c3 b8c6 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 c1e3 f8b4
@@ -120,20 +120,20 @@ Active search components:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/nnue-architecture-dark.svg">
-  <img src="docs/img/nnue-architecture-light.svg" alt="NNUE architecture: 6,149 inputs (piece-square features for 8 king buckets plus 5 dense threat inputs) into a shared 128 x 2 SCReLU incremental accumulator and 8 piece-count output buckets">
+  <img src="docs/img/nnue-architecture-light.svg" alt="NNUE architecture: 6,149 inputs (piece-square features for 8 king buckets plus 5 dense threat inputs) into a shared 256 x 2 SCReLU incremental accumulator and 8 piece-count output buckets">
 </picture>
 
-The embedded default network is `net_pst_threats_kb8_w128_ob8_both@e100`:
+The embedded default network is `net_pst_threats_kb8_w256_ob8_both@e100`:
 
 - **Inputs (6,149):** 6,144 sparse piece-square features (8 king buckets × 6 piece types × 2 colors × 64 squares),
   with the board mirrored left-right when the viewing side's king stands on files e–h, updated incrementally on
   make/unmake (a king move that changes bucket or side refreshes through a Finny table), plus 5 dense threat inputs
   (best capture per side, en-prise count per side, in-check flag) computed at each leaf and added to the side-to-move
   accumulator.
-- **Hidden layer (`128 × 2`):** two 128-unit accumulators (side-to-move and opponent perspectives) sharing the same
-  first-layer weights, concatenated after `SCReLU` activation, `clamp(x, 0, 1)²` (`256` features). Weights are
+- **Hidden layer (`256 × 2`):** two 256-unit accumulators (side-to-move and opponent perspectives) sharing the same
+  first-layer weights, concatenated after `SCReLU` activation, `clamp(x, 0, 1)²` (`512` features). Weights are
   quantized to `i16` when a model is loaded.
-- **Output (8 buckets):** eight linear output heads selected by total piece count (`789,256` parameters in total),
+- **Output (8 buckets):** eight linear output heads selected by total piece count (`1,578,504` parameters in total),
   trained on Stockfish evaluations from the Lichess database (CC0).
 
 ## Key results

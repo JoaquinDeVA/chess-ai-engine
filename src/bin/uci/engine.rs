@@ -18,7 +18,7 @@ use crate::search_job::{format_score_and_wdl, RunningSearch, SearchConfig};
 /// The network compiled in: `models/<name>/model.json`.
 macro_rules! model_name {
     () => {
-        "net_pst_threats_kb8_w128_ob8_both@e100"
+        "net_pst_threats_kb8_w256_ob8_both@e100"
     };
 }
 pub const MODEL_NAME: &str = model_name!();

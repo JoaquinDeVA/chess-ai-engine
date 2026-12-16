@@ -742,7 +742,7 @@ fn encode_oneshot_and_stream_match_expected_layout() {
 
 #[test]
 fn eval_batch_text_and_binary_respect_perspective() {
-    const MODEL: &str = "net_pst_threats_kb8_w128_ob8_both@e100";
+    const MODEL: &str = "net_pst_threats_kb8_w256_ob8_both@e100";
     const FEN: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
     let input = format!("{FEN}\tw\n{FEN}\tb\n");
 
@@ -786,5 +786,5 @@ fn eval_batch_text_and_binary_respect_perspective() {
 fn bench_1_has_exact_expected_node_count() {
     let (code, text) = run_with_args(&["bench", "1"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("total nodes 54036"), "{text}");
+    assert!(text.contains("total nodes 51655"), "{text}");
 }

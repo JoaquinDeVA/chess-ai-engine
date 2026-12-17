@@ -1,6 +1,6 @@
 [package]
 name = "chess_core"
-version = "6.0.0"
+version = "7.0.0"
 edition = "2021"
 description = "Pure Rust UCI chess engine with alpha-beta search, incremental NNUE evaluation and opening book."
 license = "MIT"

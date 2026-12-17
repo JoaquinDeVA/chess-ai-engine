@@ -20,8 +20,8 @@ weights, `SCReLU` activation, `i16` with AVX2), and **8 output buckets** selecte
 parameters), trained on Stockfish evaluations from the [Lichess evaluation database](https://database.lichess.org)
 (CC0).
 
-> **Version:** `6.0.0` (`schema 4`, `i16` AVX2 evaluation, trained `kb8` epoch-25 network). `main` embeds a width-256
-> network (epoch 56) not yet released or played against v5.0.0; see the [Changelog](CHANGELOG.md).
+> **Version:** `7.0.0` (`schema 4`, `i16` AVX2 evaluation, width-256 `kb8` network trained to epoch 56, no endgame tablebases);
+> see the [Changelog](CHANGELOG.md).
 
 This repository holds only the engine: board representation and move generation, search, NNUE evaluation, an optional
 opening-book loader, and the `uci` binary. The training code that produces the network

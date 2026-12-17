@@ -534,7 +534,7 @@ fn schema_prints_expected_contract() {
     let (code, text) = run_with_args(&["schema"]);
     assert_eq!(code, Some(0), "{text}");
     let schema: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
-    assert_eq!(schema["core_version"], "6.0.0");
+    assert_eq!(schema["core_version"], "7.0.0");
     assert_eq!(schema["schema"], 4);
     assert_eq!(schema["features"], "pst_threats_kb8");
     assert_eq!(schema["king_buckets"], 8);

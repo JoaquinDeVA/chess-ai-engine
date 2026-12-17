@@ -11,12 +11,15 @@ How the numbers were measured (single thread unless noted; see `docs/MEASUREMENT
 - "estimated" marks a single-run measurement; "not measured" means no benchmark or match was run for the change.
 - Git tags exist for v1.0.0–v3.1.0 and from v6.0.0 onward; versions 3.2.0–5.0.0 were listed here but never tagged.
 
-## [Unreleased]
+## [7.0.0] - 2026-12-17
 
-`main` embeds `net_pst_threats_kb8_w256_ob8_both@e100` (trained to epoch 56, validation loss `0.62155`, test excess `0.0583`). This epoch has not been played in an Elo match; epoch 25 of the same recipe passed an SPRT `[0, 5]` against v5.0.0 at 10 s + 0.2 s.
+This version embeds `net_pst_threats_kb8_w256_ob8_both@e100` (trained to epoch 56, validation loss `0.62155`, test excess `0.0583`). This epoch has not been played in an Elo match; epoch 25 of the same recipe passed an SPRT `[0, 5]` against v5.0.0 at 10 s + 0.2 s.
+
+Endgame tablebases are removed. The UCI options `SyzygyPath` and `Tablebase` no longer exist (`setoption` answers `info string unknown option`), `info` lines no longer carry `tbhits`, and `chess_core::knowledge::tablebase`, `search::TB_WIN` and `search::TB_BOUND` are gone from the library API.
 
 | Date | Commit | Type | Change | Metric | Before → after | Δ |
 |---|---|---|---|---|---|---|
+| 2026-12-17 | `c439336` | retire | Syzygy endgame tablebases (root and in-tree probing, `SyzygyPath`/`Tablebase` options, `tbhits`, the `shakmaty-syzygy` dependency and the versioned test tables); removed by decision, not on Elo evidence | `uci bench` nodes<br>Elo | 51,655 → 51,655<br>not measured | 0<br>— |
 | 2026-12-16 | `064d0c6` | feat | Embedded network widened to `256 × 2` (epoch 56, weights clipped during training, weight decay `2e-3`), replacing `net_pst_threats_kb8_w128_ob8_both@e100` | `uci bench` nodes<br>`uci bench 5` nodes/s (estimated)<br>Test excess<br>Spearman<br>Elo | 54,036 → 51,655<br>2.21M → 1.92M<br>0.0638 → 0.0583<br>0.7714 → 0.7965<br>not measured | —<br>−13 %<br>−0.0055<br>+0.0251<br>— |
 
 ## [6.0.0] - 2026-12-15

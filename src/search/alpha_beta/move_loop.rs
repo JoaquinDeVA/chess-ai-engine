@@ -55,8 +55,8 @@ impl Search<'_> {
             } else {
                 Reducible::No
             };
-            // Never while every move searched so far is mated (or lost in the tables): skipping
-            // the rest would return that loss as the value of the node.
+            // Never while every move searched so far is mated: skipping the rest would return
+            // that loss as the value of the node.
             if index > 0 && ordinary && best_value >= -EVAL_LIMIT {
                 if let Some(value) = futility_value {
                     if self.is_futile(&m, value, depth_remaining, window.alpha) {
@@ -178,7 +178,6 @@ mod tests {
                 next_clock_check: 0,
             },
             root_rotation: 0,
-            tablebase_hits: 0,
             seldepth: 0,
             root_nodes: Vec::new(),
             pv: PrincipalVariation::new(),

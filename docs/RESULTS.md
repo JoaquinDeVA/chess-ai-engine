@@ -8,7 +8,7 @@ All measurements were produced by the Rust UCI engine unless noted otherwise. Un
 
 ## Current engine and model
 
-- **Engine:** Single Rust UCI binary (`uci`) with integer search scores, a lock-free shared transposition table (16-byte slots), Lazy SMP multithreading, Syzygy endgame tablebases (root and in-tree probing), optional opening book, and a neural network with an incremental accumulator (`f32` up to v5.0.0, `i16` on `main`). All search techniques are fixed in the binary (no runtime technique switches).
+- **Engine:** Single Rust UCI binary (`uci`) with integer search scores, a lock-free shared transposition table (16-byte slots), Lazy SMP multithreading, optional opening book, and a neural network with an incremental accumulator (`f32` up to v5.0.0, `i16` on `main`). All search techniques are fixed in the binary (no runtime technique switches).
 - **Embedded on `main` (v6.0.0, `schema 4`):** `net_pst_threats_kb8_w128_ob8_both@e100` — `6,149` inputs (8 king buckets × 768 mirrored piece-square features plus 5 threat features), `128×2` SCReLU accumulator quantized to `i16` (`QA=181, QB=512`), `8` output buckets (`789,256` parameters). Trained on 195.2 M quiet positions (best epoch 25, validation loss `0.62563`, test excess `0.0638`, Spearman `0.7714`); Elo SPRT against v5.0.0 not yet measured.
 - **Released model (v5.0.0):** `net_pst_threats_w128_ob8_both@e100-lr1e-3` (default since `7b44e32`) — `773` inputs (768 piece-square features plus 5 threat features), a `128×2` CReLU accumulator reading both sides over shared weights, and `8` output buckets indexed by piece count (`101,128` parameters). Trained on 195.2 M quiet positions (best epoch 49 of 50 run, validation loss `0.62689`, learning rate decayed to `3.1e-5`).
 - **Headline gain over the previous default:** Against `net_pst_threats_w64_both@e100`, `net_pst_threats_w128_ob8_both@e100-lr1e-3` scored **+166.7 ± 29.0 Elo** in 464 games at 10 s + 0.2 s (279 wins, 72 losses, 113 draws; LLR +2.95, SPRT [0, 5] H1). Because estimates taken when an SPRT crosses a bound tend to be inflated—and this match changed width, output buckets, and training recipe together—it measures the combined step rather than each factor alone.
@@ -42,13 +42,12 @@ Static exchange evaluation was also confirmed at fixed nodes (`see_nodes`, 20,00
 These techniques remain active after positive but unfinished tests (stopped before ±2.94):
 
 - **Core pruning at 60 s + 1 s (SPRT [−5, 0]):** `lmr` (+42.6 ± 25.5, 644 games, LLR +1.25), `rfp` (+62.3 ± 31.4, 400 games, LLR +1.13), `iir` (+34.9 ± 30.8, 400 games, LLR +0.68), and `futility` (+44.5 ± 32.0, 400 games, LLR +0.82). Fixing these techniques cut `uci bench 5` nodes by 23.5 % (139,252 → 106,583).
-- **Move ordering, pruning refinements, and tablebases at 10 s + 0.2 s:**
+- **Move ordering and pruning refinements at 10 s + 0.2 s:**
   - `killers_by_ply` (`fb6beb0`): +9.3 ± 7.9 (5,900 games, LLR +1.94).
   - `cont_history` (`fdc9b36`): +3.0 ± 10.4 (3,400 games, LLR +0.12).
   - `futility_margin_90` (`f161c5e`): +12.9 ± 9.2 (4,010 games, LLR +2.09). *(Note: `cont_history`, `history_gravity`, and `futility_margin_90` were tested on top of countermove ordering and RFP margin 60, both later reverted in `1a228e2`.)*
   - SPSA-tuned pruning constants (`976c3ec`): +4.79 ± 6.65 (5,800 games, LLR +0.95).
   - TT move ordering under repetition without cutting (`2b8b9ad`): +8.27 ± 6.66 (5,378 games, LLR +2.01).
-  - In-tree Syzygy tablebase probing (`49d77bc`): +5.08 ± 6.89 (5,200 games, LLR +0.96).
   - Quiet-only killers and quiet promotions ordered with noisy moves (`13cfe05`): +13.7 ± 9.8 (2,390 games, LLR +2.16).
   - 16-byte transposition table slot (`505ba26`): +10.4 ± 12.2 (1,600 games, LLR +1.13).
   - No futility pruning when all searched moves are mated (`b3c0a25`): +9.1 ± 11.6 (1,600 games, LLR +1.05).
@@ -56,6 +55,7 @@ These techniques remain active after positive but unfinished tests (stopped befo
 
 ### Retired or discarded techniques
 
+- **Syzygy tablebases (root and in-tree probing, removed in 7.0.0):** removed by decision, not on Elo evidence. In-tree probing (`49d77bc`) measured +5.08 ± 6.89 at 10 s + 0.2 s (5,200 games, LLR +0.96, no verdict).
 - **Retired switches:** `lmp` (−19.1 ± 24.5 at 60 s + 1 s, 600 games, LLR −0.48), `aspiration` (+10.7 ± 12.5 at 10 s + 0.1 s, 2,200 games, LLR +1.37; −1.7 ± 23.9 at 60 s + 1 s, 600 games, LLR +0.01), and `qs_tt` (−0.3 ± 12.5 at 10 s + 0.1 s, 2,134 games, LLR +0.19; −8.7 ± 43.7 at 60 s + 1 s, 200 games, LLR −0.06; +0.7 ± 3.9 at 20,000 fixed nodes, 10,000 games, LLR +1.55).
 - **Standalone `history_malus` vs `history_gravity`:** The earlier standalone `history_malus` switch showed no verdict (+9.2 ± 12.0 at 10 s + 0.1 s, LLR +1.24; +4.4 ± 39.2 at 60 s + 1 s, LLR +0.07) and was retired in `5019a11`. Quiet-move history malus was subsequently reintroduced together with history gravity in `b8be380`, where the combined change passed SPRT H1 (+50.5 ± 16.6, LLR +2.95).
 - **Earlier rejected implementations:** The 2026-11-04 switches for `lmr` and `qs_evasions` failed H0 at 20,000 fixed nodes (−8.6 ± 6.1 in 10,244 games, LLR −2.94; −21.3 ± 10.6 in 3,428 games, LLR −2.96) before their later rewrites (`5ccbdee` and `43962c0`) passed H1.

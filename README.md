@@ -24,7 +24,7 @@ parameters), trained on Stockfish evaluations from the [Lichess evaluation datab
 > network (epoch 56) not yet released or played against v5.0.0; see the [Changelog](CHANGELOG.md).
 
 This repository holds only the engine: board representation and move generation, search, NNUE evaluation, an optional
-opening-book loader, Syzygy endgame tablebases, and the `uci` binary. The training code that produces the network
+opening-book loader, and the `uci` binary. The training code that produces the network
 packages is not published.
 
 ## Lichess Bot (`JdVA-CI`)
@@ -79,12 +79,11 @@ option name Hash type spin default 64 min 1 max 65536
 option name Threads type spin default 1 min 1 max 64
 option name Ponder type check default false
 option name Book type string default
-option name Tablebase type string default
 option name ModelsDir type string default
 option name Model type string default net_pst_threats_kb8_w256_ob8_both@e100
 uciok
 readyok
-info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 tbhits 0 time 482 pv e2e4 c7c5 b1c3 b8c6 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 c1e3 f8b4
+info depth 12 score cp 20 nodes 996464 nps 2065750 hashfull 44 time 482 pv e2e4 c7c5 b1c3 b8c6 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 c1e3 f8b4
 bestmove e2e4 ponder c7c5
 ```
 
@@ -96,14 +95,12 @@ Any UCI-compatible GUI or tournament manager (fastchess, Cute Chess, Arena, En C
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/path-of-a-move-dark.svg">
-  <img src="docs/img/path-of-a-move-light.svg" alt="From the board to a move: opening book, Syzygy endgame tablebases, and iterative-deepening alpha-beta search with NNUE">
+  <img src="docs/img/path-of-a-move-light.svg" alt="From the board to a move: opening book and iterative-deepening alpha-beta search with NNUE">
 </picture>
 
 When asked for a move, the engine checks the opening book first (only if one is configured with the `Book` option; none
-is bundled), then filters root moves through Syzygy endgame
-tablebases whenever five or fewer pieces remain (playing immediately if a single optimal move is left). Otherwise it
-runs iterative-deepening alpha-beta search and returns the best move from the deepest completed iteration when time
-expires.
+is bundled). Otherwise it runs iterative-deepening alpha-beta search and returns the best move from the deepest
+completed iteration when time expires.
 
 Active search components:
 
@@ -112,8 +109,7 @@ Active search components:
   check evasions.
 - **Move ordering:** transposition-table move first, static exchange evaluation (SEE) for captures, killer moves,
   history heuristic with gravity and malus, and continuation history.
-- **Storage & endgames:** 16-byte lock-free transposition table; Syzygy tablebases (`shakmaty-syzygy`) for root move
-  filtering and in-tree WDL probing.
+- **Storage:** 16-byte lock-free transposition table.
 - **Parallelism:** Lazy SMP across `Threads` workers with root move rotation and depth/score voting among threads
   reaching the main thread's depth.
 
@@ -165,8 +161,8 @@ each named after its spec:
   default when the option is unset).
 - `setoption name Model value <spec>` loads `<model-dir>/<spec>/model.json`; passing a direct file path also works.
 - Without a directory (or with the embedded spec), the binary falls back to its compiled-in network.
-- Unsupported `schema` versions are rejected explicitly rather than guessed. Changing `Model` or `Tablebase` clears
-  the transposition table.
+- Unsupported `schema` versions are rejected explicitly rather than guessed. Changing `Model` clears the
+  transposition table.
 
 ## CLI tools
 
@@ -199,7 +195,7 @@ src/
   board/        board representation, legal move generation, attack maps
   search/       alpha-beta search, move ordering, lock-free TT, Lazy SMP, time control
   eval/         NNUE network, incremental accumulator, threat features, schema 4 loader
-  knowledge/    opening-book loader and Syzygy endgame tablebases
+  knowledge/    opening-book loader
   bin/uci/      UCI protocol handler and CLI subcommands
 models/         embedded default network (`model.json`)
 bench/          middlegame EPD positions used by `uci ttd`
@@ -224,8 +220,6 @@ docs/           RESULTS.md, MEASUREMENT.md, Lichess stats JSON, and SVG diagrams
 - **SEE (Static Exchange Evaluation):** fast estimate of the material outcome of a capture sequence on a single square.
 - **SPRT (Sequential Probability Ratio Test):** statistical test that stops a match as soon as the log-likelihood ratio
   (LLR) proves a change stronger (H1) or not stronger (H0).
-- **Syzygy tablebases:** precomputed exact endgame databases (up to 5 pieces here) used to filter root moves and probe
-  WDL outcomes during search.
 
 </details>
 
@@ -233,8 +227,7 @@ docs/           RESULTS.md, MEASUREMENT.md, Lichess stats JSON, and SVG diagrams
 
 Created by Joaquín De Vicente Abad. The search, UCI engine, NNUE implementation, and tooling are original work.
 
-This project builds on [shakmaty](https://github.com/niklasf/shakmaty) and
-[shakmaty-syzygy](https://github.com/niklasf/shakmaty-syzygy), trains on Stockfish evaluations from the
+This project builds on [shakmaty](https://github.com/niklasf/shakmaty), trains on Stockfish evaluations from the
 [Lichess evaluation database](https://database.lichess.org) (CC0), and measures engine strength with
 [fastchess](https://github.com/Disservin/fastchess) and [Stockfish](https://stockfishchess.org).
 

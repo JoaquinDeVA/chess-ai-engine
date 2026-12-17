@@ -4,7 +4,7 @@ use shakmaty::Position;
 
 use super::{NodeResult, Search, Window};
 use crate::board::{MoveId, FIFTY_MOVE_HALFMOVES};
-use crate::search::scores::{at_ply, for_table, MATE_BOUND, TB_BOUND};
+use crate::search::scores::{at_ply, for_table};
 use crate::search::transposition_table::Bound;
 
 /// What the table said about a node.
@@ -40,13 +40,8 @@ impl Search<'_> {
         if let Some(entry) = entry {
             self.memory.diagnostics.table_hit();
             // A restricted root is never cut by the table: its move may be one the list excludes.
-            // And when inner-node tablebase probing is disabled (root already filtered by TB),
-            // ignore stale TB entries left in the table from previous moves.
             let restricted_root = self.is_restricted_root(ply);
-            let stale_tb = !self.options.probe_tablebase
-                && entry.value.abs() >= TB_BOUND
-                && entry.value.abs() < MATE_BOUND;
-            if value_usable && entry.depth >= depth_remaining && !restricted_root && !stale_tb {
+            if value_usable && entry.depth >= depth_remaining && !restricted_root {
                 let value = at_ply(entry.value, ply);
                 match entry.flag {
                     Bound::Exact => {

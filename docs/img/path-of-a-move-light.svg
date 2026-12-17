@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 472" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 388" role="img" aria-labelledby="t d">
   <title id="t">From the board to a move</title>
-  <desc id="d">Flowchart of how chess_core chooses a move. First, on a direct search, if the game is still in the opening book and the position is found, it plays the book move. Otherwise, if Syzygy tablebases cover the position (5 pieces or fewer and no castling rights), they filter the root moves to those that preserve the best outcome; if a single move remains on a direct search, it is played immediately, otherwise search runs over the filtered moves. Finally, iterative deepening runs alpha-beta search with a 16-byte transposition table, in-tree Syzygy probing, quiescence, incremental NNUE evaluation and Lazy SMP voting, returning the move of the deepest completed iteration when a limit or stop is reached.</desc>
+  <desc id="d">Flowchart of how chess_core chooses a move. First, on a direct search, if the game is still in the opening book and the position is found, it plays the book move. Otherwise, iterative deepening runs alpha-beta search with a 16-byte transposition table, quiescence, incremental NNUE evaluation and Lazy SMP voting, returning the move of the deepest completed iteration when a limit or stop is reached.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#5a7a3c"/>
@@ -20,9 +20,9 @@
     .edge { stroke: #5a7a3c; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
   </style>
 
-  <rect x="1" y="1" width="858" height="470" rx="12" fill="#eeeed2" stroke="#769656" stroke-width="2"/>
+  <rect x="1" y="1" width="858" height="386" rx="12" fill="#eeeed2" stroke="#769656" stroke-width="2"/>
   <text x="36" y="36" class="title">From the board to a move</text>
-  <text x="36" y="56" class="sub">Opening book, Syzygy root filter, then iterative deepening search</text>
+  <text x="36" y="56" class="sub">Opening book, then iterative deepening search</text>
 
   <!-- Start -->
   <rect x="36" y="72" width="456" height="38" rx="8" class="step"/>
@@ -41,36 +41,23 @@
   <path class="edge" d="M 264 180 L 264 204"/>
   <text x="276" y="197" class="small muted">no</text>
 
-  <!-- 2. Syzygy tablebases -->
-  <rect x="36" y="208" width="456" height="54" rx="8" class="step"/>
-  <text x="264" y="231" text-anchor="middle" class="label bold">2. Syzygy tables cover it? (≤ 5 pieces, no castling)</text>
-  <text x="264" y="251" text-anchor="middle" class="small muted">Filter root moves to those preserving the best outcome</text>
-  <path class="edge" d="M 492 235 L 572 235"/>
-  <text x="534" y="226" text-anchor="middle" class="small muted">1 move left</text>
-  <rect x="576" y="208" width="248" height="54" rx="8" class="on"/>
-  <text x="700" y="231" text-anchor="middle" class="label bold t-green">Play tablebase move</text>
-  <text x="700" y="250" text-anchor="middle" class="small t-green">(direct search only)</text>
+  <!-- 2. Search -->
+  <rect x="36" y="208" width="456" height="104" rx="8" class="step"/>
+  <text x="264" y="233" text-anchor="middle" class="label bold">2. Iterative deepening (depth 1, 2, 3…)</text>
+  <text x="264" y="255" text-anchor="middle" class="small">Alpha-beta (PVS, LMR, null move, RFP, futility, IIR, SEE)</text>
+  <text x="264" y="275" text-anchor="middle" class="small">16 B transposition table · quiescence</text>
+  <text x="264" y="295" text-anchor="middle" class="small">Incremental NNUE leaves · Lazy SMP voting (&gt; 1 thread)</text>
 
-  <path class="edge" d="M 264 262 L 264 288"/>
-  <text x="276" y="280" class="small muted">no tables, or ≥ 2 moves</text>
-
-  <!-- 3. Search -->
-  <rect x="36" y="292" width="456" height="104" rx="8" class="step"/>
-  <text x="264" y="317" text-anchor="middle" class="label bold">3. Iterative deepening (depth 1, 2, 3…)</text>
-  <text x="264" y="339" text-anchor="middle" class="small">Alpha-beta (PVS, LMR, null move, RFP, futility, IIR, SEE)</text>
-  <text x="264" y="359" text-anchor="middle" class="small">16 B transposition table · Syzygy in tree · quiescence</text>
-  <text x="264" y="379" text-anchor="middle" class="small">Incremental NNUE leaves · Lazy SMP voting (&gt; 1 thread)</text>
-
-  <path class="edge" d="M 492 344 L 572 344"/>
-  <text x="534" y="335" text-anchor="middle" class="small muted">limit / stop</text>
-  <rect x="576" y="309" width="248" height="70" rx="8" class="on"/>
-  <text x="700" y="339" text-anchor="middle" class="label bold t-green">Play move of deepest</text>
-  <text x="700" y="360" text-anchor="middle" class="label bold t-green">completed iteration</text>
+  <path class="edge" d="M 492 260 L 572 260"/>
+  <text x="534" y="251" text-anchor="middle" class="small muted">limit / stop</text>
+  <rect x="576" y="225" width="248" height="70" rx="8" class="on"/>
+  <text x="700" y="255" text-anchor="middle" class="label bold t-green">Play move of deepest</text>
+  <text x="700" y="276" text-anchor="middle" class="label bold t-green">completed iteration</text>
 
   <!-- Legend & footer -->
-  <rect x="36" y="416" width="16" height="16" rx="4" class="on"/>
-  <text x="60" y="429" class="small">move returned</text>
-  <rect x="184" y="416" width="16" height="16" rx="4" class="step"/>
-  <text x="208" y="429" class="small">decision or search stage</text>
-  <text x="36" y="454" class="small muted">Direct search: bounded go without ponder or searchmoves. Multi-move Syzygy positions search only the filtered root moves.</text>
+  <rect x="36" y="332" width="16" height="16" rx="4" class="on"/>
+  <text x="60" y="345" class="small">move returned</text>
+  <rect x="184" y="332" width="16" height="16" rx="4" class="step"/>
+  <text x="208" y="345" class="small">decision or search stage</text>
+  <text x="36" y="370" class="small muted">Direct search: bounded go without ponder or searchmoves.</text>
 </svg>

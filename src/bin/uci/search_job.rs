@@ -12,7 +12,6 @@ use chess_core::board::{legal_moves, move_id, uci_string, MoveId};
 use chess_core::eval::Net;
 use chess_core::search::{
     self, Control, Memory, Options, Progress, Stats, StopReason, TimeLimits, MATE, MATE_BOUND,
-    TB_BOUND,
 };
 
 use crate::limits::SearchLimits;
@@ -39,7 +38,6 @@ struct Signals {
 pub struct SearchConfig {
     pub threads: usize,
     pub root_moves: Option<Vec<MoveId>>,
-    pub probe_tablebase: bool,
     pub show_wdl: bool,
 }
 
@@ -186,10 +184,10 @@ fn uci_score(value: i32) -> String {
 /// Expected `(win, draw, loss)` probabilities in permille (`w + d + l == 1000`) for `value`
 /// from the side to move's perspective, calibrated to the Lichess logistic scale (`1 logit ≈ 272 cp`).
 pub(crate) fn wdl_permille(value: i32) -> (u32, u32, u32) {
-    if value >= TB_BOUND {
+    if value >= MATE_BOUND {
         return (1000, 0, 0);
     }
-    if value <= -TB_BOUND {
+    if value <= -MATE_BOUND {
         return (0, 0, 1000);
     }
     const WDL_CENTER_CP: f64 = 272.0;
@@ -202,7 +200,7 @@ pub(crate) fn wdl_permille(value: i32) -> (u32, u32, u32) {
 }
 
 /// The `score` (and optional `wdl`) fields of an `info` line.
-pub(crate) fn format_score_and_wdl(value: i32, show_wdl: bool) -> String {
+fn format_score_and_wdl(value: i32, show_wdl: bool) -> String {
     let score = uci_score(value);
     if show_wdl {
         let (w, d, l) = wdl_permille(value);
@@ -213,19 +211,18 @@ pub(crate) fn format_score_and_wdl(value: i32, show_wdl: bool) -> String {
 }
 
 /// The `info` line of a completed iteration: depth, seldepth, score, optional wdl, nodes, speed,
-/// table use, tablebase hits, time and the line.
+/// table use, time and the line.
 fn info_line(progress: &Progress, show_wdl: bool) -> String {
     let milliseconds = (progress.seconds * 1000.0) as u64;
     let nps = (progress.nodes as f64 / progress.seconds.max(0.001)) as u64;
     let line: Vec<String> = progress.pv.iter().map(uci_string).collect();
     format!(
-        "info depth {} seldepth {}{} nodes {} nps {nps} hashfull {} tbhits {} time {milliseconds} pv {}",
+        "info depth {} seldepth {}{} nodes {} nps {nps} hashfull {} time {milliseconds} pv {}",
         progress.depth,
         progress.seldepth.max(progress.depth),
         format_score_and_wdl(progress.value, show_wdl),
         progress.nodes,
         progress.hashfull,
-        progress.tablebase_hits,
         line.join(" ")
     )
 }
@@ -264,9 +261,7 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
         .as_ref()
         .and_then(|ids| ids.first().copied());
     let show_wdl = job.config.show_wdl;
-    let options = Options::default()
-        .with_root_moves(job.config.root_moves)
-        .with_tablebase_probe(job.config.probe_tablebase);
+    let options = Options::default().with_root_moves(job.config.root_moves);
     let clock = || signals.origin.elapsed().as_secs_f64();
     let report = |progress: &Progress| emit(&info_line(progress, show_wdl));
     let control = Control::new(&signals.limits, &clock)
@@ -312,7 +307,6 @@ mod tests {
             SearchConfig {
                 threads: 1,
                 root_moves: None,
-                probe_tablebase: true,
                 show_wdl: false,
             },
             Instant::now(),

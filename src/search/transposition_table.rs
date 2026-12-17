@@ -287,7 +287,7 @@ fn decode(data: u64) -> (Entry, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::scores::{MATE, TB_WIN};
+    use crate::search::scores::MATE;
 
     fn key(n: u64) -> Key {
         n.wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn the_extreme_values_do_not_spill_into_the_other_fields() {
         let table = Table::with_slots(4096);
-        for value in [-INFINITE, -MATE, -TB_WIN, -1, 0, TB_WIN, MATE, INFINITE] {
+        for value in [-INFINITE, -MATE, -1, 0, MATE, INFINITE] {
             let best = Some(MoveId::MAX);
             table.store(key(1), value, best, 255, (-INFINITE - 1, INFINITE + 1));
             let entry = table.probe(&key(1)).unwrap();

@@ -5,7 +5,7 @@
 //!
 //! `Search` holds the state of one search, with the position and its evaluation in `position.rs`;
 //! the stages of a node live in one file each: `node.rs` (the order of the stages),
-//! `table_access.rs`, `tablebase_probe.rs`, `move_list.rs`, `pruning.rs` and `reductions.rs` (the
+//! `table_access.rs`, `move_list.rs`, `pruning.rs` and `reductions.rs` (the
 //! techniques), `move_loop.rs` and `child_search.rs` (the moves of the node), and `quiescence.rs`
 //! (the horizon).
 
@@ -19,7 +19,6 @@ mod pruning;
 mod quiescence;
 mod reductions;
 mod table_access;
-mod tablebase_probe;
 
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -179,8 +178,6 @@ struct Search<'a> {
     budget: Budget<'a>,
     /// How many places a helper thread of Lazy SMP turns the moves of the root (0: the main thread).
     root_rotation: usize,
-    /// Nodes the endgame tables answered.
-    tablebase_hits: u64,
     /// Deepest ply reached in this search (including quiescence).
     seldepth: usize,
     /// Nodes spent under each root move, by move id (the clock reads how settled the best one is).
@@ -233,8 +230,6 @@ pub struct SearchResult {
     pub nodes: u64,
     /// Deepest ply reached in this search (including quiescence).
     pub seldepth: usize,
-    /// Nodes of the search that the endgame tables answered.
-    pub tablebase_hits: u64,
     /// Whether the clock or the stop flag cut the search.
     pub truncated: bool,
     /// Share of the nodes spent under the best move of the root (0 without one).
@@ -282,7 +277,6 @@ pub(in crate::search) fn rotated_alpha_beta(
             next_clock_check: 0,
         },
         root_rotation: rotation,
-        tablebase_hits: 0,
         seldepth: 0,
         root_nodes: Vec::new(),
         pv: PrincipalVariation::new(),
@@ -307,7 +301,6 @@ pub(in crate::search) fn rotated_alpha_beta(
         best,
         nodes: search.budget.nodes,
         seldepth: search.seldepth,
-        tablebase_hits: search.tablebase_hits,
         truncated: search.budget.truncated,
         best_share,
         pv,

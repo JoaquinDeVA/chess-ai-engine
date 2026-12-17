@@ -21,7 +21,7 @@ const PROBABILITY_CLIP: f64 = 1e-2;
 const SCORE_FACTOR: i64 = 69_541;
 
 /// Highest score of an evaluation, so that a mate is always beyond it. Matches the `±4.595` logit
-/// bound of `PROBABILITY_CLIP` on `SCORE_FACTOR` (`1248`), well below `TB_WIN` and `MATE_BOUND`.
+/// bound of `PROBABILITY_CLIP` on `SCORE_FACTOR` (`1248`), well below `MATE_BOUND`.
 pub(crate) const EVAL_LIMIT: i32 = 1248;
 
 /// The raw output in centipawns, clipped to `±EVAL_LIMIT`, in integer arithmetic: the product with

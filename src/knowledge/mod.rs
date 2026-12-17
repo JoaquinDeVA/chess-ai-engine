@@ -1,4 +1,3 @@
-//! Knowledge that the search does not have: the opening book and the endgame tables.
+//! Knowledge that the search does not have: the opening book.
 
 pub mod book;
-pub mod tablebase;

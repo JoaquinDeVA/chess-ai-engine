@@ -2,7 +2,7 @@
 name = "chess_core"
 version = "6.0.0"
 edition = "2021"
-description = "Pure Rust UCI chess engine with alpha-beta search, incremental NNUE evaluation, opening book and Syzygy tablebases."
+description = "Pure Rust UCI chess engine with alpha-beta search, incremental NNUE evaluation and opening book."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/JoaquinDeVA/chess-ai-engine"
@@ -22,7 +22,6 @@ tune = []
 [dependencies]
 arrayvec = "0.7"
 shakmaty = "0.30"
-shakmaty-syzygy = "0.28"
 serde_json = "1"
 
 [profile.release]

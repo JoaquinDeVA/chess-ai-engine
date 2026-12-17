@@ -1,5 +1,4 @@
-//! The UCI binary as a process: it never waits for an order that cannot come, and pondering keeps
-//! the endgame tables.
+//! The UCI binary as a process: it never waits for an order that cannot come.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -126,29 +125,6 @@ fn a_bounded_search_still_finishes_after_the_end_of_the_input() {
     engine.wait_for("info depth 4 ");
 }
 
-#[test]
-fn pondering_keeps_the_moves_of_the_endgame_tables() {
-    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
-    let mut engine = Engine::start();
-    engine.send(&format!(
-        "setoption name Tablebase value {}",
-        tables.display()
-    ));
-    engine.send("ucinewgame");
-    engine.send("position fen 7k/8/8/8/8/8/R7/K7 w - - 0 1");
-    engine.send("go depth 6");
-    let direct = engine.wait_for("bestmove");
-    engine.send("ucinewgame");
-    engine.send("position fen 7k/8/8/8/8/8/R7/K7 w - - 0 1");
-    engine.send("go ponder depth 6");
-    engine.send("ponderhit");
-    let pondered = engine.wait_for("bestmove");
-    assert_eq!(
-        pondered.split_whitespace().nth(1),
-        direct.split_whitespace().nth(1)
-    );
-}
-
 /// `stop` reaches every thread of a search with helper threads, and the `bestmove` comes at once.
 #[test]
 fn a_stop_ends_a_search_with_four_threads_at_once() {
@@ -205,38 +181,23 @@ fn searchmoves_holds_in_a_drawn_root() {
 }
 
 #[test]
-fn an_empty_value_turns_the_tables_and_the_book_off() {
-    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
+fn an_empty_value_turns_the_book_off() {
     let book = TempFile::new(
         "book_off.json",
         r#"{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": "a2a3"}"#,
     );
     let mut engine = Engine::start();
-    engine.send(&format!(
-        "setoption name Tablebase value {}",
-        tables.display()
-    ));
     engine.send(&format!("setoption name Book value {}", book.path()));
-    // With and without the space after `value`.
-    engine.send("setoption name Tablebase value ");
     engine.send("setoption name Book value");
     engine.send("isready");
     assert_eq!(engine.wait_for(""), "readyok");
-    for (position, source) in [
-        ("position startpos", "info string book"),
-        (
-            "position fen 7k/8/6K1/8/8/8/Q7/8 w - - 0 1",
-            "info string tablebase",
-        ),
-    ] {
-        engine.send(position);
-        engine.send("go depth 1");
-        loop {
-            let line = engine.wait_for("");
-            assert_ne!(line, source);
-            if line.starts_with("bestmove") {
-                break;
-            }
+    engine.send("position startpos");
+    engine.send("go depth 1");
+    loop {
+        let line = engine.wait_for("");
+        assert_ne!(line, "info string book");
+        if line.starts_with("bestmove") {
+            break;
         }
     }
 }
@@ -257,28 +218,6 @@ fn a_position_that_cannot_be_read_does_not_leave_the_one_before() {
     engine.send("position fen 8/8/8 w");
     engine.send("go depth 2");
     assert_eq!(engine.wait_for("bestmove"), "bestmove 0000");
-}
-
-#[test]
-fn the_tables_do_not_answer_an_infinite_search_before_the_stop() {
-    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
-    let mut engine = Engine::start();
-    engine.send(&format!(
-        "setoption name Tablebase value {}",
-        tables.display()
-    ));
-    engine.send("position fen 7k/8/8/8/8/8/R7/K7 w - - 0 1");
-    engine.send("go infinite");
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        engine
-            .lines
-            .try_iter()
-            .all(|line| !line.starts_with("bestmove")),
-        "bestmove before stop"
-    );
-    engine.send("stop");
-    engine.wait_for("bestmove");
 }
 
 /// A pondering search names its own reply as the `ponder` move, like any other search, so the GUI
@@ -412,8 +351,6 @@ fn the_uci_handshake_names_the_engine_and_lists_its_options() {
         "UCI_ShowWDL",
         "OwnBook",
         "Book",
-        "SyzygyPath",
-        "Tablebase",
         "Model",
     ] {
         let prefix = format!("option name {option} type ");
@@ -423,7 +360,6 @@ fn the_uci_handshake_names_the_engine_and_lists_its_options() {
 
 #[test]
 fn standard_uci_options_and_wdl_info_work() {
-    let tables = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/syzygy");
     let book = TempFile::new(
         "ownbook_off.json",
         r#"{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": "a2a3"}"#,
@@ -452,16 +388,12 @@ fn standard_uci_options_and_wdl_info_work() {
     let best = engine.wait_for("bestmove");
     assert!(!best.starts_with("bestmove a2a3"), "OwnBook=false ignored");
 
-    // SyzygyPath alias works and emits an info line with score and wdl on direct TB replies.
-    engine.send(&format!(
-        "setoption name SyzygyPath value {}",
-        tables.display()
-    ));
+    // A mate shows its score and a certain win.
     engine.send("position fen 7k/8/6K1/8/8/8/Q7/8 w - - 0 1");
-    engine.send("go movetime 100");
-    let tb_info = engine.wait_for("info depth 1 ");
-    assert!(tb_info.contains("score mate 1"), "{tb_info}");
-    assert!(tb_info.contains("wdl 1000 0 0"), "{tb_info}");
+    engine.send("go depth 3");
+    let mate_info = engine.wait_for("info depth 3 ");
+    assert!(mate_info.contains("score mate 1"), "{mate_info}");
+    assert!(mate_info.contains("wdl 1000 0 0"), "{mate_info}");
     assert_eq!(engine.wait_for("bestmove"), "bestmove a2a8");
 }
 

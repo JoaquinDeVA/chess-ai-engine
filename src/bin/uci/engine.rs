@@ -7,13 +7,12 @@ use std::time::Instant;
 use chess_core::board::{legal_moves, move_id, uci_string, MoveId, START_FEN};
 use chess_core::eval::{resolve_model_path, Net, NetState};
 use chess_core::knowledge::book::OpeningBook;
-use chess_core::knowledge::tablebase::EndgameTablebase;
-use chess_core::search::{Memory, DEFAULT_HASH_MB, MATE, TB_WIN};
+use chess_core::search::{Memory, DEFAULT_HASH_MB};
 use shakmaty::Color;
 
 use crate::limits::parse_go_with_overhead;
 use crate::position::{self, UciPosition};
-use crate::search_job::{format_score_and_wdl, RunningSearch, SearchConfig};
+use crate::search_job::{RunningSearch, SearchConfig};
 
 /// The network compiled in: `models/<name>/model.json`.
 macro_rules! model_name {
@@ -61,7 +60,6 @@ struct EngineSettings {
     embedded: Arc<Net>,
     book: Option<OpeningBook>,
     in_book: bool,
-    tablebase: Option<Arc<EndgameTablebase>>,
 }
 
 pub fn load_embedded_model() -> Result<Net, String> {
@@ -93,7 +91,6 @@ impl UciEngine {
             net,
             book: None,
             in_book: false,
-            tablebase: None,
         };
         Self {
             settings,
@@ -165,8 +162,6 @@ impl UciEngine {
         println!("option name UCI_ShowWDL type check default false");
         println!("option name OwnBook type check default true");
         println!("option name Book type string default");
-        println!("option name SyzygyPath type string default");
-        println!("option name Tablebase type string default");
         println!("option name ModelsDir type string default");
         println!("option name Model type string default {MODEL_NAME}");
         #[cfg(feature = "tune")]
@@ -267,12 +262,6 @@ impl UciEngine {
                 };
                 self.settings.in_book = self.settings.book.is_some();
             }
-            "syzygypath" | "tablebase" => {
-                self.settings.tablebase = match value {
-                    "" | "<empty>" => None,
-                    path => Some(Arc::new(EndgameTablebase::open(Path::new(path))?)),
-                };
-            }
             #[cfg(feature = "tune")]
             _ => chess_core::search::set_param(name, value)?,
             #[cfg(not(feature = "tune"))]
@@ -311,7 +300,7 @@ impl UciEngine {
 
     fn start_search(&mut self, args: &[&str]) {
         self.abandon_search();
-        // The clock of the search starts here, before the book, the tables and the copies.
+        // The clock of the search starts here, before the book and the copies.
         let origin = Instant::now();
         let white_to_move = self
             .position
@@ -329,9 +318,9 @@ impl UciEngine {
         if self.settings.ponder {
             limits.time = limits.time.with_ponder_bonus();
         }
-        // Every `go` has its `bestmove`; the book and the tables answer at once only when the
-        // search would end by itself and nothing restricts its moves. A pondering or unbounded
-        // search keeps them and waits for `ponderhit` or `stop`.
+        // Every `go` has its `bestmove`; the book answers at once only when the search would end
+        // by itself and nothing restricts its moves. A pondering or unbounded search skips it and
+        // waits for `ponderhit` or `stop`.
         let restricted = !limits.search_moves.is_empty();
         let direct = !limits.ponder && limits.bounded() && !restricted;
         if direct {
@@ -344,40 +333,10 @@ impl UciEngine {
             Ok(asked) => asked,
             Err(error) => return Self::refuse_go(&error),
         };
-        let (root_moves, tb_rank) = match (&self.settings.tablebase, self.position.state()) {
-            (Some(tables), Ok(state)) => {
-                tables.root_filter_with_rank(state.pos(), asked.as_deref())
-            }
-            _ => (asked, None),
-        };
-        // A direct search asks for no moves, so a single one left is the answer of the tables.
-        if direct {
-            if let (Some([only]), Some(rank), Ok(state)) =
-                (root_moves.as_deref(), tb_rank, self.position.state())
-            {
-                let moves = legal_moves(state.pos());
-                if let Some(best) = moves.iter().find(|m| move_id(m) == *only) {
-                    let best_uci = uci_string(best);
-                    let value = match rank {
-                        3 => MATE - 1,
-                        2 => TB_WIN,
-                        -2 => -TB_WIN,
-                        _ => 0,
-                    };
-                    let score = format_score_and_wdl(value, self.settings.show_wdl);
-                    println!(
-                        "info depth 1 seldepth 1{score} nodes 1 nps 1000 tbhits 1 time 0 pv {best_uci}\ninfo string tablebase\nbestmove {best_uci}"
-                    );
-                    return;
-                }
-            }
-        }
-        let mut memory = self.memory.take().expect("memory is back after abandon");
-        memory.set_tablebase(self.settings.tablebase.clone());
+        let memory = self.memory.take().expect("memory is back after abandon");
         let config = SearchConfig {
             threads: self.settings.threads,
-            root_moves,
-            probe_tablebase: tb_rank.is_none(),
+            root_moves: asked,
             show_wdl: self.settings.show_wdl,
         };
         self.running = Some(RunningSearch::start(

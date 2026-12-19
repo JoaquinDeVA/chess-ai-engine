@@ -10,6 +10,7 @@ use crate::search::alpha_beta::{rotated_alpha_beta_with_scratch, SearchScratch};
 use crate::search::control::Control;
 use crate::search::memory::Memory;
 use crate::search::options::*;
+use crate::search::scores::INFINITE;
 
 /// How many consecutive depths a helper skips and searches in turn, and where its pattern starts
 /// (the first six rows of Stockfish's tables), so that the helpers do not all search the same
@@ -66,6 +67,7 @@ pub(super) fn helper(
             control,
             role.number,
             !first,
+            (-INFINITE, INFINITE),
         );
         first = false;
         nodes += result.nodes;

@@ -63,6 +63,19 @@ impl MovePicker {
         }
     }
 
+    /// Reset the picker to an empty state for reuse without reallocating its backing buffers.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.moves.clear();
+        self.keys.clear();
+        self.captures_end = 0;
+        self.killers_end = 0;
+        self.cursor = 0;
+        self.stage = Stage::TableMove;
+        self.table_move = None;
+        self.quiets_later = false;
+    }
+
     /// The picker of `moves`, see [`MovePicker::fill`].
     #[cfg(test)]
     pub fn new(

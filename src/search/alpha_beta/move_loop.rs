@@ -18,6 +18,7 @@ impl Search<'_, '_> {
         &mut self,
         context: &mut NodeContext,
         node_moves: &mut NodeMoves,
+        failed: &mut MoveList,
         mut window: Window,
         depth_remaining: i32,
         allow_futility: bool,
@@ -25,8 +26,6 @@ impl Search<'_, '_> {
         let (ply, mover) = (context.ply, context.mover);
         let mut best_value = -INFINITE;
         let mut best_move = None;
-        // Quiet moves searched without a cut, to be penalized when a later move cuts.
-        let mut failed = MoveList::new();
         let mut tried = 0;
         loop {
             let Some(m) = node_moves.picker.next(self.position.pos()) else {
@@ -102,7 +101,7 @@ impl Search<'_, '_> {
                     context.table_move,
                     &node_moves.killers,
                 );
-                self.reward_cutoff(context, &m, depth_remaining, &failed);
+                self.reward_cutoff(context, &m, depth_remaining, failed);
                 break;
             }
             if quiet {
@@ -182,6 +181,7 @@ mod tests {
 
         let mut net_state = crate::eval::NetState::new(&net, state.pos());
         let mut pv = PrincipalVariation::new();
+        let mut ply_pool = Vec::new();
         let mut search = Search {
             position: EvaluatedPosition::from_net_state(&mut state, &mut net_state),
             memory: &mut memory,
@@ -196,6 +196,7 @@ mod tests {
             seldepth: 0,
             root_nodes: None,
             pv: Some(&mut pv),
+            ply_pool: &mut ply_pool,
         };
         // A window far above any material value: every quiet move looks futile.
         let window = Window {

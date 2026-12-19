@@ -22,14 +22,17 @@ mod table_access;
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use shakmaty::{Chess, Color, Move, Position};
+use shakmaty::{Chess, Color, Move, MoveList, Position};
 
 use super::control::Control;
 use super::memory::Memory;
 use super::options::Options;
-use super::scores::{INFINITE, MATE};
+#[cfg(test)]
+use super::scores::INFINITE;
+use super::scores::MATE;
 use crate::board::{legal_moves, move_id, GameState, MoveId, Outcome};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
+use move_list::NodeMoves;
 use position::EvaluatedPosition;
 use principal_variation::PrincipalVariation;
 
@@ -48,11 +51,6 @@ struct Window {
 }
 
 impl Window {
-    const FULL: Window = Window {
-        alpha: -INFINITE,
-        beta: INFINITE,
-    };
-
     /// The window of the child, for the side that moves there.
     fn child(self) -> Window {
         Window {
@@ -184,6 +182,8 @@ struct Search<'a, 'b> {
     root_nodes: Option<&'a mut Vec<(MoveId, u64)>>,
     /// The line each node found best, the one of the root being the answer (`None` for helpers).
     pv: Option<&'a mut PrincipalVariation>,
+    /// Reusable off-stack per-ply move and picker buffers.
+    ply_pool: &'a mut Vec<Box<PlyScratch>>,
 }
 
 impl Search<'_, '_> {
@@ -239,11 +239,38 @@ pub struct SearchResult {
     pub pv: Vec<Move>,
 }
 
+/// Off-stack reusable move and picker buffers borrowed by a single active ply.
+pub(super) struct PlyScratch {
+    pub(in crate::search::alpha_beta) moves: MoveList,
+    pub(in crate::search::alpha_beta) node_moves: NodeMoves,
+    pub(in crate::search::alpha_beta) failed: MoveList,
+}
+
+impl PlyScratch {
+    #[cold]
+    #[inline(never)]
+    pub(in crate::search::alpha_beta) fn new_boxed() -> Box<PlyScratch> {
+        Box::new(PlyScratch {
+            moves: MoveList::new(),
+            node_moves: NodeMoves::empty(),
+            failed: MoveList::new(),
+        })
+    }
+
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.moves.clear();
+        self.node_moves.clear();
+        self.failed.clear();
+    }
+}
+
 /// Reusable per-thread scratch storage kept across iterative-deepening iterations.
 pub(in crate::search) struct SearchScratch<'a> {
     net: NetState<'a>,
     pv: Option<PrincipalVariation>,
     root_nodes: Option<Vec<(MoveId, u64)>>,
+    ply_pool: Vec<Box<PlyScratch>>,
 }
 
 impl<'a> SearchScratch<'a> {
@@ -253,6 +280,7 @@ impl<'a> SearchScratch<'a> {
             net: NetState::for_search(net, pos),
             pv: track_pv.then(PrincipalVariation::new),
             root_nodes: track_pv.then(Vec::new),
+            ply_pool: (0..16).map(|_| PlyScratch::new_boxed()).collect(),
         }
     }
 }
@@ -280,6 +308,7 @@ pub fn alpha_beta(
         control,
         0,
         false,
+        (-INFINITE, INFINITE),
     )
 }
 
@@ -294,6 +323,7 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
     control: &Control,
     rotation: usize,
     reset_net: bool,
+    window: (i32, i32),
 ) -> SearchResult {
     let root: Chess = state.pos().clone();
     if reset_net {
@@ -320,9 +350,17 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
             seldepth: 0,
             root_nodes: scratch.root_nodes.as_mut(),
             pv: scratch.pv.as_mut(),
+            ply_pool: &mut scratch.ply_pool,
         };
         let context = NodeContext::new(&search.position, 0, root.is_check());
-        let outcome = search.node(Window::FULL, max_depth, context);
+        let outcome = search.node(
+            Window {
+                alpha: window.0,
+                beta: window.1,
+            },
+            max_depth,
+            context,
+        );
         (
             outcome,
             search.budget.nodes,

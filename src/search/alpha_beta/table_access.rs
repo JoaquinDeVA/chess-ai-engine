@@ -114,6 +114,7 @@ mod tests {
         let options = Options::default();
         let time = limits(f64::INFINITY);
         let control = Control::new(&time, &no_time);
+        let mut ply_pool = Vec::new();
         let mut search = Search {
             position: EvaluatedPosition::from_net_state(&mut game, &mut net_state),
             memory: &mut memory,
@@ -128,6 +129,7 @@ mod tests {
             seldepth: 0,
             root_nodes: None,
             pv: None,
+            ply_pool: &mut ply_pool,
         };
         let window = Window {
             alpha: 50,

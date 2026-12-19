@@ -2,11 +2,10 @@
 
 use shakmaty::{MoveList, Position};
 
-use super::move_list::NodeMoves;
 use super::principal_variation::MAX_PLY;
 use super::reductions::internal_iterative_reduction;
-use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
-use crate::board::{legal_moves, noisy_moves, Outcome, FIFTY_MOVE_HALFMOVES};
+use super::{NodeContext, NodeResult, PlyScratch, Search, Window, NULL_WINDOW_WIDTH};
+use crate::board::{legal_moves_into, noisy_moves, Outcome, FIFTY_MOVE_HALFMOVES};
 
 impl Search<'_, '_> {
     /// Value of the node, searching `depth_remaining` more plies inside `window`.
@@ -43,13 +42,39 @@ impl Search<'_, '_> {
         }
         context.table_move = probe.table_move;
         let repetitions_before = self.memory.diagnostics.repetition_draws;
+        let mut buf = self.ply_pool.pop().unwrap_or_else(PlyScratch::new_boxed);
+        buf.clear();
+        let result = self.node_with_scratch(
+            window,
+            original_window,
+            depth_remaining,
+            context,
+            probe.fifty_move_safe,
+            repetitions_before,
+            &mut buf,
+        );
+        self.ply_pool.push(buf);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn node_with_scratch(
+        &mut self,
+        window: Window,
+        original_window: Window,
+        depth_remaining: i32,
+        mut context: NodeContext,
+        fifty_move_safe: bool,
+        repetitions_before: u64,
+        buf: &mut PlyScratch,
+    ) -> NodeResult {
+        let (ply, in_check) = (context.ply, context.in_check);
 
         // Inner nodes out of check with no repetition: the draws that need no moves now, the
         // legal moves (and stalemate) only after reverse futility and the null move.
         let deferred = depth_remaining > 0 && ply > 0 && !in_check && !self.position.has_repeated();
-        let mut moves = MoveList::new();
         if let Some(value) =
-            self.value_before_moves(deferred, window, depth_remaining, &context, &mut moves)
+            self.value_before_moves(deferred, window, depth_remaining, &context, &mut buf.moves)
         {
             return (value, None);
         }
@@ -58,7 +83,7 @@ impl Search<'_, '_> {
             return (value, None);
         }
         if let Some(cut) = self.null_move_cut(&mut context, depth_remaining, window.beta) {
-            if !self.budget.truncated && probe.fifty_move_safe && !self.is_restricted_root(ply) {
+            if !self.budget.truncated && fifty_move_safe && !self.is_restricted_root(ply) {
                 self.store_result(
                     cut,
                     depth_remaining,
@@ -80,33 +105,33 @@ impl Search<'_, '_> {
         // history. With `Threads > 1` it is only approximate, since the history is shared and
         // the other threads write it meanwhile.
         let captures_first = deferred && depth_remaining == 1 && context.table_move.is_none() && {
-            noisy_moves(self.position.pos(), &mut moves);
-            !moves.is_empty()
+            noisy_moves(self.position.pos(), &mut buf.moves);
+            !buf.moves.is_empty()
         };
         if deferred && !captures_first {
-            moves = legal_moves(self.position.pos());
-            if moves.is_empty() {
+            legal_moves_into(self.position.pos(), &mut buf.moves);
+            if buf.moves.is_empty() {
                 return (self.terminal_value(Outcome::Drawn, ply), None);
             }
         }
-        let mut node_moves = NodeMoves::empty();
-        self.node_moves(&context, &moves, &mut node_moves);
+        self.node_moves(&context, &buf.moves, &mut buf.node_moves);
         if captures_first {
-            node_moves.picker.expect_quiets();
+            buf.node_moves.picker.expect_quiets();
         }
         let depth_remaining =
             internal_iterative_reduction(depth_remaining, ply, context.table_move);
         let allow_futility = self.can_futility(&context, depth_remaining, window);
         let result = self.search_moves(
             &mut context,
-            &mut node_moves,
+            &mut buf.node_moves,
+            &mut buf.failed,
             window,
             depth_remaining,
             allow_futility,
         );
         // A cut search has partial values, so it must not be stored as if it were exact; nor
         // does a restricted root, whose value is that of a subset of the moves.
-        if !self.budget.truncated && probe.fifty_move_safe && !self.is_restricted_root(ply) {
+        if !self.budget.truncated && fifty_move_safe && !self.is_restricted_root(ply) {
             self.store_result(
                 result,
                 depth_remaining,
@@ -137,7 +162,7 @@ impl Search<'_, '_> {
             let plies = self.options.quiescence_plies;
             return Some(self.quiescence(window, plies, context));
         } else {
-            *moves = legal_moves(self.position.pos());
+            legal_moves_into(self.position.pos(), moves);
             if let Some(value) = self.finished_game_value(moves, context.ply) {
                 return Some(value);
             }

@@ -10,6 +10,13 @@ pub fn legal_moves(pos: &Chess) -> MoveList {
     pos.legal_moves()
 }
 
+/// Fill `out` with the legal moves of `pos`, kept out-of-line so callers do not keep a temporary
+/// `MoveList` on a recursive stack frame.
+#[inline(never)]
+pub(crate) fn legal_moves_into(pos: &Chess, out: &mut MoveList) {
+    *out = pos.legal_moves();
+}
+
 /// Whether the side to move, which must not be in check, has some legal move. Most positions are
 /// settled by a pawn push, a knight move or a king step, without generating the moves.
 pub(crate) fn has_legal_move(pos: &Chess) -> bool {

@@ -15,7 +15,7 @@ impl Search<'_, '_> {
     /// end and horizon, then the clock, and only then the techniques that cost a search.
     pub(super) fn node(
         &mut self,
-        mut window: Window,
+        window: Window,
         depth_remaining: i32,
         mut context: NodeContext,
     ) -> NodeResult {
@@ -37,7 +37,7 @@ impl Search<'_, '_> {
         } else {
             depth_remaining
         };
-        let probe = self.probe_table(depth_remaining, ply, &mut window);
+        let probe = self.probe_table(depth_remaining, ply, window);
         if let Some(cut) = probe.cut {
             return cut;
         }

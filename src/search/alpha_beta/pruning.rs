@@ -5,6 +5,7 @@ use shakmaty::{Chess, Color, Move, Position};
 use super::reductions::null_move_reduction;
 use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
 use crate::board::gives_check;
+use crate::eval::EVAL_LIMIT;
 use crate::search::params;
 
 impl Search<'_, '_> {
@@ -45,6 +46,8 @@ impl Search<'_, '_> {
             && context.ply > 0
             && depth_remaining >= params::null_move_from_depth()
             && !context.in_check
+            && beta > -EVAL_LIMIT
+            && beta < EVAL_LIMIT
             && has_pieces(self.position.pos(), context.mover))
         {
             return None;

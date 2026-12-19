@@ -18,12 +18,13 @@ pub(super) struct TableProbe {
 }
 
 impl Search<'_, '_> {
-    /// Ask the table about the node, narrowing `window` with a bound it gives.
+    /// Ask the table about the node without mutating `window`: cutting only when the stored bound
+    /// already proves a cutoff keeps `original_window` valid for classifying stored bounds.
     pub(super) fn probe_table(
         &mut self,
         depth_remaining: i32,
         ply: i32,
-        window: &mut Window,
+        window: Window,
     ) -> TableProbe {
         // A value searched `depth_remaining` plies deep can depend on the fifty-move clock only if
         // the clock can reach 100 inside that search; then the entry gives its move and nothing
@@ -48,12 +49,15 @@ impl Search<'_, '_> {
                         self.memory.diagnostics.table_cut();
                         cut = Some((value, entry.best));
                     }
-                    Bound::Lower => window.alpha = window.alpha.max(value),
-                    Bound::Upper => window.beta = window.beta.min(value),
-                }
-                if cut.is_none() && window.alpha >= window.beta {
-                    self.memory.diagnostics.table_cut();
-                    cut = Some((value, entry.best));
+                    Bound::Lower if value >= window.beta => {
+                        self.memory.diagnostics.table_cut();
+                        cut = Some((value, entry.best));
+                    }
+                    Bound::Upper if value <= window.alpha => {
+                        self.memory.diagnostics.table_cut();
+                        cut = Some((value, entry.best));
+                    }
+                    _ => {}
                 }
             }
         }
@@ -88,5 +92,56 @@ impl Search<'_, '_> {
         self.memory
             .diagnostics
             .store(over_repetition, evicted, depth_remaining);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eval::NetState;
+    use crate::search::alpha_beta::{Budget, EvaluatedPosition};
+    use crate::search::tests::helpers::{limits, material, no_time, state};
+    use crate::search::{Control, Memory, Options};
+
+    #[test]
+    fn non_cutting_upper_bound_does_not_cut_or_narrow_non_null_window() {
+        let mut game = state("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
+        let net = material();
+        let mut net_state = NetState::new(&net, game.pos());
+        let mut memory = Memory::default();
+        // Store Upper=80 using a window with alpha=80 so Bound::classify yields Upper.
+        memory.table.store(game.key(), 80, None, 6, (80, 120));
+        let options = Options::default();
+        let time = limits(f64::INFINITY);
+        let control = Control::new(&time, &no_time);
+        let mut search = Search {
+            position: EvaluatedPosition::from_net_state(&mut game, &mut net_state),
+            memory: &mut memory,
+            options: &options,
+            budget: Budget {
+                control: &control,
+                nodes: 0,
+                truncated: false,
+                next_clock_check: 0,
+            },
+            root_rotation: 0,
+            seldepth: 0,
+            root_nodes: None,
+            pv: None,
+        };
+        let window = Window {
+            alpha: 50,
+            beta: 100,
+        };
+        let probe = search.probe_table(4, 1, window);
+        assert!(probe.cut.is_none());
+        assert_eq!((window.alpha, window.beta), (50, 100));
+        // At alpha >= 80, Upper=80 does cut.
+        let cut_window = Window {
+            alpha: 80,
+            beta: 100,
+        };
+        let cut_probe = search.probe_table(4, 1, cut_window);
+        assert_eq!(cut_probe.cut, Some((80, None)));
     }
 }

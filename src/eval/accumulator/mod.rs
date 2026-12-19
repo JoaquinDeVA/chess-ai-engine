@@ -56,6 +56,25 @@ fn sub_add_sub_from(to: &mut [i16], from: &[i16], sub1: &[i16], add: &[i16], sub
     }
 }
 
+/// Sets `to` to `from - sub1 + add1 - sub2 + add2` in one pass (castling).
+fn sub_add_sub_add_from(
+    to: &mut [i16],
+    from: &[i16],
+    sub1: &[i16],
+    add1: &[i16],
+    sub2: &[i16],
+    add2: &[i16],
+) {
+    let rows = from.iter().zip(sub1).zip(add1).zip(sub2).zip(add2);
+    for (t, ((((&f, &s1), &a1), &s2), &a2)) in to.iter_mut().zip(rows) {
+        *t = f
+            .wrapping_sub(s1)
+            .wrapping_add(a1)
+            .wrapping_sub(s2)
+            .wrapping_add(a2);
+    }
+}
+
 /// Frames the stack of accumulators starts with: enough to follow one move, so that a state built
 /// for one evaluation allocates little. It doubles as the search goes deeper.
 const FIRST_FRAMES: usize = 2;
@@ -277,6 +296,14 @@ impl NetState<'_> {
                 let r1 = net.first_row(input_index(view, king, p1.color, p1.role, sq1));
                 let r2 = net.first_row(input_index(view, king, p2.color, p2.role, sq2));
                 sub_add_sub_from(to, from, r0, r1, r2);
+                continue;
+            }
+            if let &[(p0, sq0, false), (p1, sq1, true), (p2, sq2, false), (p3, sq3, true)] = slice {
+                let r0 = net.first_row(input_index(view, king, p0.color, p0.role, sq0));
+                let r1 = net.first_row(input_index(view, king, p1.color, p1.role, sq1));
+                let r2 = net.first_row(input_index(view, king, p2.color, p2.role, sq2));
+                let r3 = net.first_row(input_index(view, king, p3.color, p3.role, sq3));
+                sub_add_sub_add_from(to, from, r0, r1, r2, r3);
                 continue;
             }
             let mut changes = slice.iter();

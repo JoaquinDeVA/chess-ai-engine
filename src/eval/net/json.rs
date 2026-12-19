@@ -6,6 +6,9 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use serde::Deserialize;
+use serde_json::Value;
+
 use super::{Layer, Net, ACTIVATION, PERSPECTIVE};
 use crate::eval::FEATURES;
 
@@ -18,33 +21,59 @@ pub const SCHEMA: u64 = 4;
 /// The file name of a model inside its directory.
 const MODEL_FILE: &str = "model.json";
 
+/// The version alone, read first so that a file of another one is rejected whatever its shape.
+#[derive(Deserialize)]
+struct Header {
+    schema: Option<Value>,
+}
+
+/// The rest of the file. What it declares about itself is kept untyped, to say what is wrong.
+#[derive(Deserialize)]
+struct File {
+    schema: Option<Value>,
+    features: Option<Value>,
+    activation: Option<Value>,
+    perspective: Option<Value>,
+    width: Option<Value>,
+    output_buckets: Option<Value>,
+    name: Option<Value>,
+    rep: Option<Value>,
+    layers: Option<Vec<RawLayer>>,
+}
+
+#[derive(Deserialize)]
+struct RawLayer {
+    fan_in: Option<u64>,
+    fan_out: Option<u64>,
+    // `f64` and then `as f32`, so that rounding and overflow do not depend on the parser.
+    weights: Option<Vec<f64>>,
+    bias: Option<Vec<f64>>,
+}
+
 impl Net {
     /// A network from its JSON file: its `schema` and `features` and its `layers`, each with
     /// `fan_in`, `fan_out`, row-major `weights` and `bias`.
     pub fn from_json(text: &str) -> Result<Net, String> {
-        let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        match value["schema"].as_u64() {
-            None => return Err("model: the file has no schema".into()),
-            Some(SCHEMA) => {}
-            Some(schema) => {
-                return Err(format!(
-                    "model: schema {schema} is not the {SCHEMA} this engine reads"
-                ))
+        let mut declared: File = match serde_json::from_str(text) {
+            Ok(file) => file,
+            Err(err) => {
+                // Report schema mismatches before layer shape errors from an older format.
+                if let Ok(header) = serde_json::from_str::<Header>(text) {
+                    check_schema(header.schema.as_ref())?;
+                }
+                return Err(err.to_string());
             }
-        }
-        if value["features"].as_str() != Some(FEATURES) {
+        };
+        check_schema(declared.schema.as_ref())?;
+        if declared.features.as_ref().and_then(Value::as_str) != Some(FEATURES) {
             return Err(format!("model: the features must be {FEATURES}"));
         }
-        let numbers = |value: &serde_json::Value| -> Result<Vec<f32>, String> {
-            value
-                .as_array()
+        let numbers = |values: Option<Vec<f64>>| -> Result<Vec<f32>, String> {
+            values
                 .ok_or("model: no weights")?
-                .iter()
+                .into_iter()
                 .map(|w| {
-                    let w = w
-                        .as_f64()
-                        .ok_or("model: weight is not a number".to_string())?
-                        as f32;
+                    let w = w as f32;
                     if w.is_finite() {
                         Ok(w)
                     } else {
@@ -53,29 +82,29 @@ impl Net {
                 })
                 .collect()
         };
-        let layers = value["layers"]
-            .as_array()
+        let layers = declared
+            .layers
+            .take()
             .ok_or("model: layers is not a list")?
-            .iter()
+            .into_iter()
             .map(|layer| {
-                let size = |key: &str| {
-                    layer[key]
-                        .as_u64()
+                let size = |value: Option<u64>, key: &str| {
+                    value
                         .map(|n| n as usize)
                         .ok_or(format!("model: layer has no {key}"))
                 };
                 Ok(Layer {
-                    fan_in: size("fan_in")?,
-                    fan_out: size("fan_out")?,
-                    weights: numbers(&layer["weights"])?,
-                    bias: numbers(&layer["bias"])?,
+                    fan_in: size(layer.fan_in, "fan_in")?,
+                    fan_out: size(layer.fan_out, "fan_out")?,
+                    weights: numbers(layer.weights)?,
+                    bias: numbers(layer.bias)?,
                 })
             })
             .collect::<Result<Vec<Layer>, String>>()?;
         let Ok([accumulator, output]) = <[Layer; 2]>::try_from(layers) else {
             return Err("model: a network has an accumulator and an output layer".into());
         };
-        check_declared(&value, accumulator.fan_out, output.fan_out)?;
+        check_declared(&declared, accumulator.fan_out, output.fan_out)?;
         Net::new(accumulator, output)
     }
 
@@ -94,8 +123,21 @@ impl Net {
 
 /// What a file says about itself must be what this engine does and what its layers
 /// are.
-fn check_declared(value: &serde_json::Value, width: usize, buckets: usize) -> Result<(), String> {
-    let text = |key: &str, expected: &str| match value[key].as_str() {
+fn check_schema(schema: Option<&Value>) -> Result<(), String> {
+    match schema.and_then(Value::as_u64) {
+        None => Err("model: the file has no schema".into()),
+        Some(SCHEMA) => Ok(()),
+        Some(schema) => Err(format!(
+            "model: schema {schema} is not the {SCHEMA} this engine reads"
+        )),
+    }
+}
+
+fn check_declared(file: &File, width: usize, buckets: usize) -> Result<(), String> {
+    let text = |value: &Option<Value>, key: &str, expected: &str| match value
+        .as_ref()
+        .and_then(Value::as_str)
+    {
         Some(found) if found == expected => Ok(()),
         Some(found) => Err(format!(
             "model: the {key} is {found}, this engine reads {expected}"
@@ -104,21 +146,24 @@ fn check_declared(value: &serde_json::Value, width: usize, buckets: usize) -> Re
             "model: the {key} is missing, this engine reads {expected}"
         )),
     };
-    text("activation", ACTIVATION)?;
-    text("perspective", PERSPECTIVE)?;
-    let number = |key: &str, layer: usize| match value[key].as_u64() {
+    text(&file.activation, "activation", ACTIVATION)?;
+    text(&file.perspective, "perspective", PERSPECTIVE)?;
+    let number = |value: &Option<Value>, key: &str, layer: usize| match value
+        .as_ref()
+        .and_then(Value::as_u64)
+    {
         Some(found) if found == layer as u64 => Ok(()),
         Some(found) => Err(format!(
             "model: the {key} is {found}, the layers have {layer}"
         )),
         None => Err(format!("model: the {key} is missing")),
     };
-    number("width", width)?;
-    number("output_buckets", buckets)?;
-    if !value["name"].is_null() && !value["name"].is_string() {
+    number(&file.width, "width", width)?;
+    number(&file.output_buckets, "output_buckets", buckets)?;
+    if file.name.as_ref().is_some_and(|name| !name.is_string()) {
         return Err("model: the name is not a string".into());
     }
-    if !value["rep"].is_null() && !value["rep"].is_object() {
+    if file.rep.as_ref().is_some_and(|rep| !rep.is_object()) {
         return Err("model: the rep is not an object".into());
     }
     Ok(())

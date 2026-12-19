@@ -15,6 +15,8 @@ pub(super) struct TableProbe {
     pub(super) fifty_move_safe: bool,
     /// The value that ends the node, when the entry is deep enough and exact for the window.
     pub(super) cut: Option<NodeResult>,
+    /// The static evaluation the entry remembers.
+    pub(super) static_eval: Option<i32>,
 }
 
 impl Search<'_, '_> {
@@ -65,6 +67,7 @@ impl Search<'_, '_> {
             table_move,
             fifty_move_safe,
             cut,
+            static_eval: entry.and_then(|e| e.static_eval),
         }
     }
 
@@ -76,6 +79,7 @@ impl Search<'_, '_> {
         original_window: Window,
         ply: i32,
         repetitions_before: u64,
+        static_eval: Option<i32>,
     ) {
         // Mates are stored by their distance from this node, not from the root.
         let evicted = self.memory.table.store(
@@ -87,6 +91,7 @@ impl Search<'_, '_> {
                 for_table(original_window.alpha, ply),
                 for_table(original_window.beta, ply),
             ),
+            static_eval,
         );
         let over_repetition = self.memory.diagnostics.repetition_draws > repetitions_before;
         self.memory
@@ -110,7 +115,7 @@ mod tests {
         let mut net_state = NetState::new(&net, game.pos());
         let mut memory = Memory::default();
         // Store Upper=80 using a window with alpha=80 so Bound::classify yields Upper.
-        memory.table.store(game.key(), 80, None, 6, (80, 120));
+        memory.table.store(game.key(), 80, None, 6, (80, 120), None);
         let options = Options::default();
         let time = limits(f64::INFINITY);
         let control = Control::new(&time, &no_time);

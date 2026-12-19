@@ -47,3 +47,54 @@ fn a_cut_search_by_nodes_is_deterministic_and_still_has_a_legal_move() {
     let best = best.expect("a cut search keeps the move of its last iteration");
     assert!(ids(START, &[best.as_str()]).len() == 1, "{best} is legal");
 }
+
+#[test]
+fn the_quiescence_stops_at_the_node_limit_and_flags_the_cut() {
+    for limit in [1, 2] {
+        let options = Options {
+            quiescence_plies: 4,
+            ..Options::default()
+        };
+        let time = limits(f64::INFINITY);
+        let mut control = Control::new(&time, &no_time);
+        control.node_limit = Some(limit);
+        let mut game = state(HANGING_QUEEN);
+        let before = game.key();
+        let result = alpha_beta(
+            &mut game,
+            &material(),
+            &mut Memory::default(),
+            &options,
+            0,
+            &control,
+        );
+        assert!(result.truncated, "limit {limit}");
+        assert_eq!(result.nodes, limit);
+        assert_eq!(game.key(), before);
+    }
+}
+
+#[test]
+fn a_deep_search_of_a_perpetual_check_stays_within_the_ply_limit() {
+    // The queen can check for ever and every check extends the search.
+    let options = Options {
+        quiescence_plies: 4,
+        ..Options::default()
+    };
+    let time = limits(f64::INFINITY);
+    let mut control = Control::new(&time, &no_time);
+    control.node_limit = Some(50_000);
+    let mut game = state("7k/7p/8/8/8/8/rr6/4Q2K w - - 0 1");
+    let before = game.key();
+    let result = alpha_beta(
+        &mut game,
+        &material(),
+        &mut Memory::default(),
+        &options,
+        100,
+        &control,
+    );
+    // 128 is `MAX_PLY`.
+    assert!(result.seldepth <= 128, "{}", result.seldepth);
+    assert_eq!(game.key(), before);
+}

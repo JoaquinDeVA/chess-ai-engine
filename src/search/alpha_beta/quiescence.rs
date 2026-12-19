@@ -29,17 +29,14 @@ impl Search<'_, '_> {
             return self.static_value();
         }
         if context.in_check {
-            let evasions = legal_moves(self.position.pos());
+            let mut evasions = legal_moves(self.position.pos());
             if let Some(value) = self.finished_game_value(&evasions, context.ply) {
                 return value;
             }
-            return self.search_horizon(
-                window,
-                plies_left,
-                context,
-                &mut evasions.iter().copied(),
-                -INFINITE,
-            );
+            // Captures and promotions first; the quiet evasions keep their order.
+            let mut ordered = NoisyPicker::unscored(&mut evasions);
+            ordered.score();
+            return self.search_horizon(window, plies_left, context, &mut ordered, -INFINITE);
         }
         if self.position.is_drawn_out_of_check() {
             #[cfg(feature = "search-diagnostics")]

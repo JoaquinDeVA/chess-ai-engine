@@ -11,7 +11,8 @@ fn piece_order(role: Role) -> i32 {
 /// Most-Valuable-Victim / Least-Valuable-Attacker score of a capture or promotion (0 for quiet
 /// moves): ten times what it wins (the victim plus what a pawn gains by promoting) minus the
 /// attacker. Queening without capture is `10 * (5 - 1) - 1 = 39`, between `NxR` (38) and `PxQ`
-/// (49).
+/// (49). The score only ranks gains: the move picker defers the underpromotions without capture to
+/// its last stage whatever they score.
 pub fn mvv_lva_score(m: &Move) -> i32 {
     if !is_noisy(m) {
         return 0;

@@ -176,7 +176,7 @@ mod tests {
         let mate = move_id(&find(&state, "e8e1"));
         memory
             .table
-            .store(state.key(), 0, Some(mate), 0, (-INFINITE, INFINITE));
+            .store(state.key(), 0, Some(mate), 0, (-INFINITE, INFINITE), None);
         state.undo();
 
         let mut net_state = crate::eval::NetState::new(&net, state.pos());

@@ -41,6 +41,7 @@ impl Search<'_, '_> {
             return cut;
         }
         context.table_move = probe.table_move;
+        context.static_value = probe.static_eval;
         let repetitions_before = self.memory.diagnostics.repetition_draws;
         let mut buf = self.ply_pool.pop().unwrap_or_else(PlyScratch::new_boxed);
         buf.clear();
@@ -93,6 +94,7 @@ impl Search<'_, '_> {
                     },
                     ply,
                     repetitions_before,
+                    context.static_value,
                 );
             }
             return cut;
@@ -138,6 +140,7 @@ impl Search<'_, '_> {
                 original_window,
                 ply,
                 repetitions_before,
+                context.static_value,
             );
         }
         result

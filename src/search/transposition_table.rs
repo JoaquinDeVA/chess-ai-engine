@@ -1,7 +1,7 @@
 //! The transposition table, shared without locks by every thread of a search.
 //!
 //! Each slot is two words: `check = key ^ data` and `data`, which packs the value, best move,
-//! depth, bound, age and a validity bit. A reader accepts the slot only if the check matches, so a
+//! depth, bound, age, static evaluation and a validity bit. A reader accepts the slot only if the check matches, so a
 //! slot torn by two writers at once is simply ignored (the usual XOR trick). The key is a 64-bit
 //! Zobrist hash of the position (placement, side to move, castling rights and legal en
 //! passant square; not the move counters, see `board::Key`), so two different positions can collide
@@ -11,18 +11,39 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 
 use super::scores::INFINITE;
 use crate::board::{Key, MoveId};
+use crate::eval::EVAL_LIMIT;
 
-// The data word: the best move as `id + 1` (0 is "none") in the low 16 bits, the depth, the bound,
-// the age, the value (a signed 16 bits) and the validity bit at the shifts below.
+// The data word, from the low bit: the best move as `id + 1` (0 is "none"), the depth, the bound,
+// the age, the value (a signed 16 bits), the static evaluation as `eval + EVAL_OFFSET` (0 is
+// "none"), one unused bit and the validity bit.
 const _: () = assert!(MoveId::MAX.bits() < u16::MAX);
 // Every score of the search is within `±INFINITE`.
 const _: () = assert!(INFINITE <= i16::MAX as i32);
-const BEST_MASK: u64 = 0xFFFF;
+const BEST_BITS: u32 = 16;
+const DEPTH_BITS: u32 = 8;
+const BOUND_BITS: u32 = 2;
+const AGE_BITS: u32 = 8;
+const VALUE_BITS: u32 = 16;
+const EVAL_BITS: u32 = 12;
 const DEPTH_SHIFT: u32 = 16;
 const BOUND_SHIFT: u32 = 24;
-const AGE_SHIFT: u32 = 32;
-const VALUE_SHIFT: u32 = 40;
+const AGE_SHIFT: u32 = 26;
+const VALUE_SHIFT: u32 = 34;
+const EVAL_SHIFT: u32 = 50;
+const BEST_MASK: u64 = (1 << BEST_BITS) - 1;
 const BYTE: u64 = 0xFF;
+const EVAL_MASK: u64 = (1 << EVAL_BITS) - 1;
+const EVAL_OFFSET: i32 = 2048;
+// The fields are contiguous and stay below the validity bit.
+const _: () = assert!(DEPTH_SHIFT == BEST_BITS);
+const _: () = assert!(BOUND_SHIFT == DEPTH_SHIFT + DEPTH_BITS);
+const _: () = assert!(AGE_SHIFT == BOUND_SHIFT + BOUND_BITS);
+const _: () = assert!(VALUE_SHIFT == AGE_SHIFT + AGE_BITS);
+const _: () = assert!(EVAL_SHIFT == VALUE_SHIFT + VALUE_BITS);
+const _: () = assert!(EVAL_SHIFT + EVAL_BITS < VALID.trailing_zeros());
+// An evaluation is never encoded as 0 and fits its field.
+const _: () = assert!(EVAL_LIMIT < EVAL_OFFSET);
+const _: () = assert!((EVAL_OFFSET + EVAL_LIMIT) as u64 <= EVAL_MASK);
 
 const SLOT_BYTES: usize = size_of::<Slot>();
 const _: () = assert!(SLOT_BYTES == 16);
@@ -73,6 +94,8 @@ pub struct Entry {
     pub best: Option<MoveId>,
     pub depth: i32,
     pub flag: Bound,
+    /// Static evaluation of the position, if it was computed.
+    pub static_eval: Option<i32>,
 }
 
 /// The check and data words of a slot, aligned so that it never straddles two cache lines.
@@ -245,7 +268,7 @@ impl Table {
 
     /// Store a result in the key's 4-slot bucket, classifying it against the original window of
     /// the search. On a same-key hit, a shallower non-exact entry of the current search is ignored
-    /// and an existing best move is preserved when `best` is `None`. On a miss into a full bucket,
+    /// and an existing best move or static evaluation is preserved when the new one is `None`. On a miss into a full bucket,
     /// the slot minimizing age- and exact-adjusted depth is evicted unless it is a deeper entry of
     /// the current search. Returns the depth of the evicted entry of another position, if any.
     pub fn store(
@@ -255,6 +278,7 @@ impl Table {
         best: Option<MoveId>,
         depth: i32,
         original_window: (i32, i32),
+        static_eval: Option<i32>,
     ) -> Option<i32> {
         let bucket = &self.buckets[self.bucket_index(key)].0;
         let age = self.age.load(Relaxed);
@@ -277,7 +301,17 @@ impl Table {
                         return None;
                     }
                     let preserved_best = best.or(old_entry.best);
-                    write_slot(slot, key, value, preserved_best, depth, flag, age);
+                    let preserved_eval = static_eval.or(old_entry.static_eval);
+                    write_slot(
+                        slot,
+                        key,
+                        value,
+                        preserved_best,
+                        depth,
+                        flag,
+                        age,
+                        preserved_eval,
+                    );
                     return None;
                 }
                 Some(((_, old_entry), old_age)) => {
@@ -294,13 +328,31 @@ impl Table {
         }
 
         if let Some(idx) = empty_idx {
-            write_slot(&bucket[idx], key, value, best, depth, flag, age);
+            write_slot(
+                &bucket[idx],
+                key,
+                value,
+                best,
+                depth,
+                flag,
+                age,
+                static_eval,
+            );
             return None;
         }
         if victim_age == age && victim_depth > depth {
             return None;
         }
-        write_slot(&bucket[victim_idx], key, value, best, depth, flag, age);
+        write_slot(
+            &bucket[victim_idx],
+            key,
+            value,
+            best,
+            depth,
+            flag,
+            age,
+            static_eval,
+        );
         Some(victim_depth)
     }
 }
@@ -332,6 +384,7 @@ fn read_any_slot(slot: &Slot) -> Option<((u64, Entry), u8)> {
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn write_slot(
     slot: &Slot,
     key: Key,
@@ -340,6 +393,7 @@ fn write_slot(
     depth: i32,
     flag: Bound,
     age: u8,
+    static_eval: Option<i32>,
 ) {
     debug_assert!(i16::try_from(value).is_ok(), "{value}");
     let data = VALID
@@ -347,7 +401,10 @@ fn write_slot(
         | ((depth.clamp(0, BYTE as i32) as u64) << DEPTH_SHIFT)
         | ((flag as u64) << BOUND_SHIFT)
         | ((age as u64) << AGE_SHIFT)
-        | (u64::from(value as u16) << VALUE_SHIFT);
+        | (u64::from(value as u16) << VALUE_SHIFT)
+        | (static_eval.map_or(0, |eval| {
+            (eval.clamp(-EVAL_LIMIT, EVAL_LIMIT) + EVAL_OFFSET) as u64
+        }) << EVAL_SHIFT);
     slot.0[1].store(data, Relaxed);
     slot.0[0].store(key ^ data, Relaxed);
 }
@@ -367,6 +424,7 @@ fn clear_thread_count(slot_count: usize) -> usize {
 /// The entry and the age that the data word of a valid slot holds.
 fn decode(data: u64) -> (Entry, u8) {
     let best = (data & BEST_MASK) as u16;
+    let eval = ((data >> EVAL_SHIFT) & EVAL_MASK) as i32;
     let entry = Entry {
         value: i32::from((data >> VALUE_SHIFT) as u16 as i16),
         best: if best == 0 {
@@ -376,6 +434,7 @@ fn decode(data: u64) -> (Entry, u8) {
         },
         depth: ((data >> DEPTH_SHIFT) & BYTE) as i32,
         flag: Bound::from_bits(data >> BOUND_SHIFT),
+        static_eval: (eval != 0).then(|| eval - EVAL_OFFSET),
     };
     (entry, ((data >> AGE_SHIFT) & BYTE) as u8)
 }
@@ -398,13 +457,14 @@ mod tests {
             Some(MoveId::from_bits(1234)),
             5,
             (-32_000, 32_000),
+            None,
         );
         let entry = table.probe(&key(1)).unwrap();
         assert_eq!(
             (entry.value, entry.best, entry.depth, entry.flag),
             (-30_995, Some(MoveId::from_bits(1234)), 5, Bound::Exact)
         );
-        table.store(key(2), 90, None, 3, (-100, 50));
+        table.store(key(2), 90, None, 3, (-100, 50), None);
         let entry = table.probe(&key(2)).unwrap();
         assert_eq!((entry.best, entry.flag), (None, Bound::Lower));
         assert!(table.probe(&key(3)).is_none());
@@ -415,7 +475,8 @@ mod tests {
         let table = Table::with_slots(4096);
         for value in [-INFINITE, -MATE, -1, 0, MATE, INFINITE] {
             let best = Some(MoveId::MAX);
-            table.store(key(1), value, best, 255, (-INFINITE - 1, INFINITE + 1));
+            let window = (-INFINITE - 1, INFINITE + 1);
+            table.store(key(1), value, best, 255, window, None);
             let entry = table.probe(&key(1)).unwrap();
             assert_eq!(
                 (entry.value, entry.best, entry.depth, entry.flag),
@@ -425,11 +486,32 @@ mod tests {
     }
 
     #[test]
+    fn the_static_eval_round_trips_and_survives_an_overwrite_without_one() {
+        let table = Table::with_slots(4096);
+        let best = Some(MoveId::MAX);
+        let window = (-INFINITE - 1, INFINITE + 1);
+        let evals = [-EVAL_LIMIT, -1, 0, 1, EVAL_LIMIT].map(Some);
+        for (n, eval) in std::iter::once(None).chain(evals).enumerate() {
+            let k = key(n as u64 + 1);
+            table.store(k, -1, best, 255, window, eval);
+            let entry = table.probe(&k).unwrap();
+            assert_eq!(
+                (entry.value, entry.best, entry.depth, entry.flag),
+                (-1, best, 255, Bound::Exact)
+            );
+            assert_eq!(entry.static_eval, eval);
+            table.store(k, 2, None, 255, window, None);
+            let entry = table.probe(&k).unwrap();
+            assert_eq!((entry.value, entry.static_eval), (2, eval));
+        }
+    }
+
+    #[test]
     fn the_table_in_use_counts_only_the_entries_of_the_current_search() {
         let table = Table::with_slots(1024);
         assert_eq!(table.hashfull(), 0);
         for n in 0..5000 {
-            table.store(key(n), 0, None, 1, (-10, 10));
+            table.store(key(n), 0, None, 1, (-10, 10), None);
         }
         let full = table.hashfull();
         assert!((500..=1000).contains(&full), "{full}");
@@ -440,9 +522,9 @@ mod tests {
     #[test]
     fn bounds_are_classified_against_the_original_window() {
         let table = Table::with_slots(4096);
-        table.store(key(1), -80, None, 3, (-50, 200));
-        table.store(key(2), 300, None, 3, (-50, 200));
-        table.store(key(3), 10, None, 3, (-50, 200));
+        table.store(key(1), -80, None, 3, (-50, 200), None);
+        table.store(key(2), 300, None, 3, (-50, 200), None);
+        table.store(key(3), 10, None, 3, (-50, 200), None);
         assert_eq!(table.probe(&key(1)).unwrap().flag, Bound::Upper);
         assert_eq!(table.probe(&key(2)).unwrap().flag, Bound::Lower);
         assert_eq!(table.probe(&key(3)).unwrap().flag, Bound::Exact);
@@ -458,14 +540,14 @@ mod tests {
             .take(5)
             .collect();
         for &k in &keys[..4] {
-            table.store(k, 0, None, 6, (-100, 100));
+            table.store(k, 0, None, 6, (-100, 100), None);
         }
         let fifth = keys[4];
-        table.store(fifth, 20, None, 2, (-100, 100));
+        table.store(fifth, 20, None, 2, (-100, 100), None);
         assert!(keys[..4].iter().all(|k| table.probe(k).is_some()));
         assert!(table.probe(&fifth).is_none());
         table.new_search();
-        table.store(fifth, 20, None, 2, (-100, 100));
+        table.store(fifth, 20, None, 2, (-100, 100), None);
         assert!(
             table.probe(&fifth).is_some(),
             "an old entry yields to a new search"
@@ -482,7 +564,7 @@ mod tests {
             .take(4)
             .collect();
         for (i, &k) in keys.iter().enumerate() {
-            table.store(k, i as i32 * 10, None, 4, (-100, 100));
+            table.store(k, i as i32 * 10, None, 4, (-100, 100), None);
         }
         for (i, &k) in keys.iter().enumerate() {
             assert_eq!(table.probe(&k).unwrap().value, i as i32 * 10);
@@ -493,16 +575,16 @@ mod tests {
     fn same_key_shallower_overwrite_blocked_unless_exact() {
         let table = Table::with_slots(1024);
         let k = key(42);
-        table.store(k, 50, None, 6, (-100, 100));
+        table.store(k, 50, None, 6, (-100, 100), None);
         // Shallower lower bound in the same search is rejected.
-        table.store(k, 80, None, 3, (0, 80));
+        table.store(k, 80, None, 3, (0, 80), None);
         let entry = table.probe(&k).unwrap();
         assert_eq!(
             (entry.value, entry.depth, entry.flag),
             (50, 6, Bound::Exact)
         );
         // Shallower exact entry replaces it.
-        table.store(k, 60, None, 3, (-100, 100));
+        table.store(k, 60, None, 3, (-100, 100), None);
         let entry = table.probe(&k).unwrap();
         assert_eq!(
             (entry.value, entry.depth, entry.flag),
@@ -515,8 +597,8 @@ mod tests {
         let table = Table::with_slots(1024);
         let k = key(99);
         let best = Some(MoveId::from_bits(77));
-        table.store(k, 10, best, 4, (-100, 100));
-        table.store(k, 25, None, 6, (-100, 100));
+        table.store(k, 10, best, 4, (-100, 100), None);
+        table.store(k, 25, None, 6, (-100, 100), None);
         let entry = table.probe(&k).unwrap();
         assert_eq!((entry.value, entry.depth, entry.best), (25, 6, best));
     }
@@ -537,6 +619,7 @@ mod tests {
                             Some(MoveId::from_bits((n % 1000) as u16)),
                             (n % 30) as i32,
                             (-1000, 1000),
+                            None,
                         );
                         let probe = (round * 31 + thread) % 5000;
                         if let Some(entry) = table.probe(&key(probe)) {

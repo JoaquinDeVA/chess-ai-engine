@@ -117,6 +117,10 @@ mod tests {
     use super::*;
     use crate::board::position_from_fen;
     use crate::board::START_FEN;
+    use crate::eval::NetState;
+    use crate::search::alpha_beta::{Budget, EvaluatedPosition};
+    use crate::search::tests::helpers::{limits, material, no_time, state};
+    use crate::search::{Control, Memory, Options};
 
     #[test]
     fn the_null_move_is_not_tried_with_only_pawns_and_the_king() {
@@ -126,5 +130,43 @@ mod tests {
         assert!(!has_pieces(&lasker, Color::Black));
         let start = position_from_fen(START_FEN).unwrap();
         assert!(has_pieces(&start, Color::White));
+    }
+
+    #[test]
+    fn the_null_move_does_not_cut_in_a_mate_range() {
+        let net = material();
+        // White is a queen up: passing the turn cuts any ordinary bound.
+        let mut game = state("4k3/8/8/8/8/8/8/Q3K3 w - - 0 1");
+        let mut net_state = NetState::for_search(&net, game.pos());
+        let mut memory = Memory::default();
+        let options = Options::default();
+        let time = limits(f64::INFINITY);
+        let control = Control::new(&time, &no_time);
+        let mut ply_pool = Vec::new();
+        let mut search = Search {
+            position: EvaluatedPosition::from_net_state(&mut game, &mut net_state),
+            memory: &mut memory,
+            options: &options,
+            budget: Budget {
+                control: &control,
+                nodes: 0,
+                truncated: false,
+                next_clock_check: 0,
+            },
+            root_rotation: 0,
+            seldepth: 0,
+            root_nodes: None,
+            pv: None,
+            ply_pool: &mut ply_pool,
+        };
+        let depth = params::null_move_from_depth();
+        let mut cut = |beta| {
+            let mut context = NodeContext::new(&search.position, 1, false);
+            search.null_move_cut(&mut context, depth, beta)
+        };
+        for beta in [-EVAL_LIMIT - 1, -EVAL_LIMIT, EVAL_LIMIT, EVAL_LIMIT + 1] {
+            assert!(cut(beta).is_none(), "{beta}");
+        }
+        assert_eq!(cut(0), Some((0, None)));
     }
 }

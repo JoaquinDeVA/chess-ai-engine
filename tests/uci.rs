@@ -727,7 +727,7 @@ fn eval_batch_text_and_binary_respect_perspective() {
 fn bench_1_has_exact_expected_node_count() {
     let (code, text) = run_with_args(&["bench", "1"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("total nodes 56535"), "{text}");
+    assert!(text.contains("total nodes 52587"), "{text}");
 }
 
 #[test]

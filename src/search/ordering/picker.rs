@@ -3,19 +3,20 @@
 //!
 //! The sequence is the one a full sort would give: the table move; the captures that do not lose
 //! material (captures and promotions, best MVV-LVA first); the quiet killers;
-//! the other quiet moves by history score; and last the captures that lose material. Every key
+//! the other quiet moves by history score; and last the captures that lose material, with the
+//! underpromotions without capture. Every key
 //! carries the position the move had before sorting, so keys never tie and a selection gives the
 //! same order as a stable sort. History scores are read when the picker is built: the subtrees
 //! searched while it hands out moves change the history, and the order must not follow them.
 
 use arrayvec::ArrayVec;
-use shakmaty::{Chess, Color, Move, MoveList};
+use shakmaty::{Chess, Color, Move, MoveList, Role};
 
 use super::keys::{key, select, MAX_MOVES};
 use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
 use crate::board::{is_noisy, move_id, MoveId};
 
-/// Key of a capture found to lose material, until the last stage hands it out.
+/// Key of a move deferred to the last stage, until it is handed out.
 const LOSING: i32 = i32::MIN;
 
 #[derive(Clone, Copy)]
@@ -230,7 +231,8 @@ impl MovePicker {
                         if Some(m) == self.table_move {
                             continue;
                         }
-                        if see_ge(pos, &m, 0) {
+                        let under = m.promotion().is_some_and(|role| role != Role::Queen);
+                        if (!under || m.is_capture()) && see_ge(pos, &m, 0) {
                             return Some(m);
                         }
                         self.keys[self.cursor - 1] = LOSING;
@@ -287,7 +289,7 @@ mod tests {
     use super::super::test_support::{position, quiet};
     use super::*;
     use crate::board::gives_check;
-    use shakmaty::{CastlingMode, Position, Role, Square};
+    use shakmaty::{CastlingMode, Position, Square};
 
     fn all(mut picker: MovePicker, pos: &Chess) -> Vec<Move> {
         std::iter::from_fn(|| picker.next(pos)).collect()
@@ -365,10 +367,11 @@ mod tests {
             .map(uci)
             .collect();
         assert_eq!(order.len(), moves.len());
-        // Queen first, then the underpromotions by gain, all before the king moves.
+        // Queen first, the underpromotions after the king moves.
+        assert_eq!(order[0], "e7e8q", "{order:?}");
         assert_eq!(
-            &order[..4],
-            ["e7e8q", "e7e8r", "e7e8b", "e7e8n"],
+            &order[order.len() - 3..],
+            ["e7e8r", "e7e8b", "e7e8n"],
             "{order:?}"
         );
     }

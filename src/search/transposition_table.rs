@@ -26,6 +26,9 @@ const BYTE: u64 = 0xFF;
 
 const SLOT_BYTES: usize = size_of::<Slot>();
 const _: () = assert!(SLOT_BYTES == 16);
+const BUCKET_SLOTS: usize = 4;
+const BUCKET_BYTES: usize = size_of::<Bucket>();
+const _: () = assert!(BUCKET_BYTES == 64);
 const VALID: u64 = 1 << 63;
 /// Slots (32 MB) from which `clear` uses several threads; below, thread costs more than it saves.
 const PARALLEL_CLEAR_SLOTS: usize = 1 << 21;
@@ -76,9 +79,13 @@ pub struct Entry {
 #[repr(C, align(16))]
 struct Slot([AtomicU64; 2]);
 
-/// Lock-free transposition table with one slot per index.
+/// Four slots sharing one 64-byte cache line for clustered probing and replacement.
+#[repr(C, align(64))]
+struct Bucket([Slot; BUCKET_SLOTS]);
+
+/// Lock-free transposition table with four-slot buckets.
 pub struct Table {
-    slots: Box<[Slot]>,
+    buckets: Box<[Bucket]>,
     age: AtomicU8,
 }
 
@@ -117,15 +124,15 @@ impl Table {
         Table::with_slots((megabytes.max(1) * 1024 * 1024) / SLOT_BYTES)
     }
 
-    /// A table with `count` slots (at least 1024).
+    /// A table with at least `count` slots (at least 1024), rounded up to full 4-slot buckets.
     pub fn with_slots(count: usize) -> Table {
-        let count = count.max(1024);
-        // SAFETY: a slot of zeros is two atomic words holding 0, a valid (empty) slot.
-        let slots = unsafe { Box::<[Slot]>::new_zeroed_slice(count).assume_init() };
+        let bucket_count = count.max(1024).div_ceil(BUCKET_SLOTS);
+        // SAFETY: a bucket of zeros is four slots of two atomic words holding 0 (empty slots).
+        let buckets = unsafe { Box::<[Bucket]>::new_zeroed_slice(bucket_count).assume_init() };
         #[cfg(target_os = "linux")]
-        advise_hugepage(slots.as_ptr().cast::<u8>(), count * SLOT_BYTES);
+        advise_hugepage(buckets.as_ptr().cast::<u8>(), bucket_count * BUCKET_BYTES);
         let mut table = Table {
-            slots,
+            buckets,
             age: AtomicU8::new(0),
         };
         // The allocator may hand out zeroed pages that are not yet in memory: writing them here
@@ -142,12 +149,12 @@ impl Table {
     /// Empty the table with exclusive access, using byte-slice fills so LLVM emits `memset`.
     pub fn clear_mut(&mut self) {
         *self.age.get_mut() = 0;
-        let threads = clear_thread_count(self.slots.len());
-        let len = self.slots.len() * SLOT_BYTES;
-        // SAFETY: `Slot` is `#[repr(C, align(16))]` wrapping `[AtomicU64; 2]`; with `&mut self`
-        // no concurrent access can exist and all-zero bytes are valid empty slots.
+        let threads = clear_thread_count(self.buckets.len() * BUCKET_SLOTS);
+        let len = self.buckets.len() * BUCKET_BYTES;
+        // SAFETY: `Bucket` is `#[repr(C, align(64))]` wrapping four `Slot`s of `[AtomicU64; 2]`;
+        // with `&mut self` no concurrent access can exist and all-zero bytes are valid empty slots.
         let bytes =
-            unsafe { std::slice::from_raw_parts_mut(self.slots.as_mut_ptr().cast::<u8>(), len) };
+            unsafe { std::slice::from_raw_parts_mut(self.buckets.as_mut_ptr().cast::<u8>(), len) };
         if threads <= 1 {
             bytes.fill(0);
             return;
@@ -163,21 +170,23 @@ impl Table {
     /// Empty the table. A large one is zeroed by several threads, each on its own chunk.
     pub fn clear(&self) {
         self.age.store(0, Relaxed);
-        fn zero(slots: &[Slot]) {
-            for slot in slots {
-                for word in &slot.0 {
-                    word.store(0, Relaxed);
+        fn zero(buckets: &[Bucket]) {
+            for bucket in buckets {
+                for slot in &bucket.0 {
+                    for word in &slot.0 {
+                        word.store(0, Relaxed);
+                    }
                 }
             }
         }
-        let threads = clear_thread_count(self.slots.len());
+        let threads = clear_thread_count(self.buckets.len() * BUCKET_SLOTS);
         if threads <= 1 {
-            zero(&self.slots);
+            zero(&self.buckets);
             return;
         }
-        let chunk = self.slots.len().div_ceil(threads);
+        let chunk = self.buckets.len().div_ceil(threads);
         std::thread::scope(|scope| {
-            for part in self.slots.chunks(chunk) {
+            for part in self.buckets.chunks(chunk) {
                 scope.spawn(move || zero(part));
             }
         });
@@ -187,45 +196,37 @@ impl Table {
     /// table in use (the slots are spread by the hash, so any thousand of them are a fair sample).
     pub fn hashfull(&self) -> usize {
         let age = self.age.load(Relaxed);
-        (0..1000.min(self.slots.len()))
-            .filter(
-                |&index| matches!(self.read_any(index), Some((_, entry_age)) if entry_age == age),
-            )
+        let sample = 1000.min(self.buckets.len() * BUCKET_SLOTS);
+        self.buckets
+            .iter()
+            .flat_map(|bucket| &bucket.0)
+            .take(sample)
+            .filter(|slot| matches!(read_any_slot(slot), Some((_, entry_age)) if entry_age == age))
             .count()
     }
 
     /// Whether nothing is stored.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.slots.iter().all(|s| s.0[1].load(Relaxed) & VALID == 0)
+        self.buckets
+            .iter()
+            .flat_map(|bucket| &bucket.0)
+            .all(|s| s.0[1].load(Relaxed) & VALID == 0)
     }
 
-    fn index(&self, key: Key) -> usize {
-        ((key as u128 * self.slots.len() as u128) >> 64) as usize
+    #[inline]
+    fn bucket_index(&self, key: Key) -> usize {
+        ((key as u128 * self.buckets.len() as u128) >> 64) as usize
     }
 
-    /// The two words of the slot at `index`: check and data.
-    fn load(&self, index: usize) -> (u64, u64) {
-        let slot = &self.slots[index].0;
-        (slot[0].load(Relaxed), slot[1].load(Relaxed))
-    }
-
-    fn read(&self, index: usize, key: Key) -> Option<(Entry, u8)> {
-        let (check, data) = self.load(index);
-        if data & VALID == 0 || check ^ data != key {
-            return None;
-        }
-        Some(decode(data))
-    }
-
-    /// Ask the cache for the slot of `key` ahead of its probe, so the memory access overlaps other work.
+    /// Ask the cache for the bucket of `key` ahead of its probe, so the memory access overlaps other work.
     #[inline]
     pub fn prefetch(&self, key: &Key) {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: the index is inside the slice and a prefetch never faults or changes memory.
         unsafe {
-            let slot = self.slots.as_ptr().add(self.index(*key)) as *const i8;
-            std::arch::x86_64::_mm_prefetch(slot, std::arch::x86_64::_MM_HINT_T0);
+            let bucket = self.buckets.as_ptr().add(self.bucket_index(*key)) as *const i8;
+            std::arch::x86_64::_mm_prefetch(bucket, std::arch::x86_64::_MM_HINT_T0);
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = key;
@@ -233,12 +234,20 @@ impl Table {
 
     pub fn probe(&self, key: &Key) -> Option<Entry> {
         let key = *key;
-        self.read(self.index(key), key).map(|(entry, _)| entry)
+        let bucket = &self.buckets[self.bucket_index(key)].0;
+        for slot in bucket {
+            if let Some((entry, _)) = read_slot(slot, key) {
+                return Some(entry);
+            }
+        }
+        None
     }
 
-    /// Store a result, classifying it against the original window of the search. A slot holding
-    /// a deeper entry of the current search for another position is kept. Returns the depth of the
-    /// entry of another position that was overwritten, if any.
+    /// Store a result in the key's 4-slot bucket, classifying it against the original window of
+    /// the search. On a same-key hit, a shallower non-exact entry of the current search is ignored
+    /// and an existing best move is preserved when `best` is `None`. On a miss into a full bucket,
+    /// the slot minimizing age- and exact-adjusted depth is evicted unless it is a deeper entry of
+    /// the current search. Returns the depth of the evicted entry of another position, if any.
     pub fn store(
         &self,
         key: Key,
@@ -247,40 +256,100 @@ impl Table {
         depth: i32,
         original_window: (i32, i32),
     ) -> Option<i32> {
-        let index = self.index(key);
+        let bucket = &self.buckets[self.bucket_index(key)].0;
         let age = self.age.load(Relaxed);
-        let mut evicted = None;
-        if let Some((old, old_age)) = self.read_any(index) {
-            if old_age == age && old.0 != key && old.1.depth > depth {
-                return None;
-            }
-            if old.0 != key {
-                evicted = Some(old.1.depth);
+        let flag = Bound::classify(value, original_window);
+        let mut empty_idx = None;
+        let mut victim_idx = 0usize;
+        let mut victim_score = i32::MAX;
+        let mut victim_depth = 0i32;
+        let mut victim_age = 0u8;
+
+        for (idx, slot) in bucket.iter().enumerate() {
+            match read_any_slot(slot) {
+                None => {
+                    if empty_idx.is_none() {
+                        empty_idx = Some(idx);
+                    }
+                }
+                Some(((old_key, old_entry), old_age)) if old_key == key => {
+                    if old_age == age && old_entry.depth > depth && flag != Bound::Exact {
+                        return None;
+                    }
+                    let preserved_best = best.or(old_entry.best);
+                    write_slot(slot, key, value, preserved_best, depth, flag, age);
+                    return None;
+                }
+                Some(((_, old_entry), old_age)) => {
+                    let score = old_entry.depth - 8 * i32::from(age.wrapping_sub(old_age))
+                        + 2 * i32::from(old_entry.flag == Bound::Exact);
+                    if score < victim_score {
+                        victim_score = score;
+                        victim_idx = idx;
+                        victim_depth = old_entry.depth;
+                        victim_age = old_age;
+                    }
+                }
             }
         }
-        let flag = Bound::classify(value, original_window);
-        debug_assert!(i16::try_from(value).is_ok(), "{value}");
-        let data = VALID
-            | best.map_or(0, |id| u64::from(id.bits()) + 1)
-            | ((depth.clamp(0, BYTE as i32) as u64) << DEPTH_SHIFT)
-            | ((flag as u64) << BOUND_SHIFT)
-            | ((age as u64) << AGE_SHIFT)
-            | (u64::from(value as u16) << VALUE_SHIFT);
-        let slot = &self.slots[index].0;
-        slot[1].store(data, Relaxed);
-        slot[0].store(key ^ data, Relaxed);
-        evicted
-    }
 
-    /// The valid slot at `index` whatever its key: `(key, entry)` and its age.
-    fn read_any(&self, index: usize) -> Option<((u64, Entry), u8)> {
-        let (check, data) = self.load(index);
-        if data & VALID == 0 {
+        if let Some(idx) = empty_idx {
+            write_slot(&bucket[idx], key, value, best, depth, flag, age);
             return None;
         }
-        let (entry, age) = decode(data);
-        Some(((check ^ data, entry), age))
+        if victim_age == age && victim_depth > depth {
+            return None;
+        }
+        write_slot(&bucket[victim_idx], key, value, best, depth, flag, age);
+        Some(victim_depth)
     }
+}
+
+/// The two words of `slot`: check and data.
+#[inline]
+fn load_slot(slot: &Slot) -> (u64, u64) {
+    (slot.0[0].load(Relaxed), slot.0[1].load(Relaxed))
+}
+
+#[inline]
+fn read_slot(slot: &Slot, key: Key) -> Option<(Entry, u8)> {
+    let (check, data) = load_slot(slot);
+    if data & VALID == 0 || check ^ data != key {
+        return None;
+    }
+    Some(decode(data))
+}
+
+/// The valid entry in `slot` whatever its key: `(key, entry)` and its age.
+#[inline]
+fn read_any_slot(slot: &Slot) -> Option<((u64, Entry), u8)> {
+    let (check, data) = load_slot(slot);
+    if data & VALID == 0 {
+        return None;
+    }
+    let (entry, age) = decode(data);
+    Some(((check ^ data, entry), age))
+}
+
+#[inline]
+fn write_slot(
+    slot: &Slot,
+    key: Key,
+    value: i32,
+    best: Option<MoveId>,
+    depth: i32,
+    flag: Bound,
+    age: u8,
+) {
+    debug_assert!(i16::try_from(value).is_ok(), "{value}");
+    let data = VALID
+        | best.map_or(0, |id| u64::from(id.bits()) + 1)
+        | ((depth.clamp(0, BYTE as i32) as u64) << DEPTH_SHIFT)
+        | ((flag as u64) << BOUND_SHIFT)
+        | ((age as u64) << AGE_SHIFT)
+        | (u64::from(value as u16) << VALUE_SHIFT);
+    slot.0[1].store(data, Relaxed);
+    slot.0[0].store(key ^ data, Relaxed);
 }
 
 /// The number of threads to use when zeroing `slot_count` slots.
@@ -382,22 +451,74 @@ mod tests {
     #[test]
     fn a_deeper_entry_of_the_same_search_is_not_replaced_by_a_shallower_one_of_another_position() {
         let table = Table::with_slots(1024);
-        // find two keys that share a slot
-        let first = key(1);
-        let slot = table.index(first);
-        let second = (2..100_000u64)
+        let bucket = table.bucket_index(key(1));
+        let keys: Vec<Key> = (1..100_000u64)
             .map(key)
-            .find(|k| table.index(*k) == slot)
-            .unwrap();
-        table.store(first, 0, None, 6, (-100, 100));
-        table.store(second, 20, None, 2, (-100, 100));
-        assert!(table.probe(&first).is_some() && table.probe(&second).is_none());
+            .filter(|k| table.bucket_index(*k) == bucket)
+            .take(5)
+            .collect();
+        for &k in &keys[..4] {
+            table.store(k, 0, None, 6, (-100, 100));
+        }
+        let fifth = keys[4];
+        table.store(fifth, 20, None, 2, (-100, 100));
+        assert!(keys[..4].iter().all(|k| table.probe(k).is_some()));
+        assert!(table.probe(&fifth).is_none());
         table.new_search();
-        table.store(second, 20, None, 2, (-100, 100));
+        table.store(fifth, 20, None, 2, (-100, 100));
         assert!(
-            table.probe(&second).is_some(),
+            table.probe(&fifth).is_some(),
             "an old entry yields to a new search"
         );
+    }
+
+    #[test]
+    fn four_keys_coexist_in_one_bucket() {
+        let table = Table::with_slots(1024);
+        let bucket = table.bucket_index(key(1));
+        let keys: Vec<Key> = (1..100_000u64)
+            .map(key)
+            .filter(|k| table.bucket_index(*k) == bucket)
+            .take(4)
+            .collect();
+        for (i, &k) in keys.iter().enumerate() {
+            table.store(k, i as i32 * 10, None, 4, (-100, 100));
+        }
+        for (i, &k) in keys.iter().enumerate() {
+            assert_eq!(table.probe(&k).unwrap().value, i as i32 * 10);
+        }
+    }
+
+    #[test]
+    fn same_key_shallower_overwrite_blocked_unless_exact() {
+        let table = Table::with_slots(1024);
+        let k = key(42);
+        table.store(k, 50, None, 6, (-100, 100));
+        // Shallower lower bound in the same search is rejected.
+        table.store(k, 80, None, 3, (0, 80));
+        let entry = table.probe(&k).unwrap();
+        assert_eq!(
+            (entry.value, entry.depth, entry.flag),
+            (50, 6, Bound::Exact)
+        );
+        // Shallower exact entry replaces it.
+        table.store(k, 60, None, 3, (-100, 100));
+        let entry = table.probe(&k).unwrap();
+        assert_eq!(
+            (entry.value, entry.depth, entry.flag),
+            (60, 3, Bound::Exact)
+        );
+    }
+
+    #[test]
+    fn same_key_without_best_preserves_prior_best() {
+        let table = Table::with_slots(1024);
+        let k = key(99);
+        let best = Some(MoveId::from_bits(77));
+        table.store(k, 10, best, 4, (-100, 100));
+        table.store(k, 25, None, 6, (-100, 100));
+        let entry = table.probe(&k).unwrap();
+        assert_eq!((entry.value, entry.depth, entry.best), (25, 6, best));
     }
 
     #[test]

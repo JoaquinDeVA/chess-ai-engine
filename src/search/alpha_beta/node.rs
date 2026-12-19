@@ -5,7 +5,7 @@ use shakmaty::{MoveList, Position};
 use super::move_list::NodeMoves;
 use super::principal_variation::MAX_PLY;
 use super::reductions::internal_iterative_reduction;
-use super::{NodeContext, NodeResult, Search, Window};
+use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
 use crate::board::{legal_moves, noisy_moves, Outcome, FIFTY_MOVE_HALFMOVES};
 
 impl Search<'_, '_> {
@@ -54,7 +54,22 @@ impl Search<'_, '_> {
             return (value, None);
         }
 
-        if let Some(cut) = self.pruned_value(&mut context, depth_remaining, window) {
+        if let Some(value) = self.reverse_futility_value(&mut context, depth_remaining, window) {
+            return (value, None);
+        }
+        if let Some(cut) = self.null_move_cut(&mut context, depth_remaining, window.beta) {
+            if !self.budget.truncated && probe.fifty_move_safe && !self.is_restricted_root(ply) {
+                self.store_result(
+                    cut,
+                    depth_remaining,
+                    Window {
+                        alpha: window.beta - NULL_WINDOW_WIDTH,
+                        beta: window.beta,
+                    },
+                    ply,
+                    repetitions_before,
+                );
+            }
             return cut;
         }
         // One ply from the horizon most nodes cut on a capture, so the captures are listed
@@ -137,20 +152,6 @@ impl Search<'_, '_> {
             return Some(self.static_value());
         }
         None
-    }
-
-    /// The value of a node that the techniques before the moves prune: reverse futility, then
-    /// the null move.
-    fn pruned_value(
-        &mut self,
-        context: &mut NodeContext,
-        depth_remaining: i32,
-        window: Window,
-    ) -> Option<NodeResult> {
-        if let Some(value) = self.reverse_futility_value(context, depth_remaining, window) {
-            return Some((value, None));
-        }
-        self.null_move_cut(context, depth_remaining, window.beta)
     }
 
     /// Value of a node whose game is over (mate, stalemate, draw), `None` if it goes on.

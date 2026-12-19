@@ -93,8 +93,6 @@ params! {
     lmr_history_threshold = 175, -2000..=2000, 200;
     /// Bound of the history scores: a bonus pushes a score less the closer it is to it.
     history_bound = 16384, 4096..=65536, 2048;
-    /// Value above which the continuation history scores are halved.
-    continuation_halving_at = 16_777_216, 4_194_304..=67_108_864, 2_097_152;
     /// Predicted time of the next iteration over the last one, in hundredths.
     tm_next_iteration_cost = 350, 150..=600, 25;
     /// Share of the base time budget used as the soft limit, in thousandths.

@@ -133,6 +133,14 @@ impl Search<'_, '_> {
                 self.memory
                     .continuation_history
                     .reward(mover, previous, m, depth_remaining);
+                for tried in failed {
+                    self.memory.continuation_history.penalize(
+                        mover,
+                        previous,
+                        tried,
+                        depth_remaining,
+                    );
+                }
             }
         }
     }

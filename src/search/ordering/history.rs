@@ -79,13 +79,18 @@ impl History {
     /// Move the score towards the bonus, the more slowly the closer it is to `history_bound`
     /// (history gravity): the scores stay inside `±history_bound` with no halving of the table.
     fn add(&mut self, color: Color, m: &Move, amount: i32) {
-        let bound = params::history_bound();
-        let amount = amount.clamp(-bound, bound);
-        let score = &mut self.scores[History::slot(color, move_id(m))];
-        let old = *score;
-        let decay = (i64::from(old) * i64::from(amount.abs()) / i64::from(bound)) as i32;
-        *score = old + amount - decay;
+        apply_gravity(&mut self.scores[History::slot(color, move_id(m))], amount);
     }
+}
+
+/// Move `*score` toward `amount` using history gravity, keeping it strictly inside
+/// `±history_bound` in O(1) without table-wide halving sweeps.
+fn apply_gravity(score: &mut i32, amount: i32) {
+    let bound = params::history_bound();
+    let amount = amount.clamp(-bound, bound);
+    let old = *score;
+    let decay = (i64::from(old) * i64::from(amount.abs()) / i64::from(bound)) as i32;
+    *score = old + amount - decay;
 }
 
 /// Piece-and-target squares: 6 roles by 64 squares.
@@ -127,13 +132,13 @@ impl ContinuationHistory {
     /// A quiet move caused a cut-off with `depth` plies left, right after the move `previous`.
     pub fn reward(&mut self, color: Color, previous: usize, m: &Move, depth: i32) {
         let idx = ContinuationHistory::slot(color, previous, m);
-        let raised = self.scores[idx].saturating_add(depth * depth);
-        self.scores[idx] = raised;
-        if raised.abs() > params::continuation_halving_at() {
-            for score in self.scores.iter_mut() {
-                *score /= 2;
-            }
-        }
+        apply_gravity(&mut self.scores[idx], depth * depth);
+    }
+
+    /// A quiet move was tried before the one that cut after `previous`, and failed to.
+    pub fn penalize(&mut self, color: Color, previous: usize, m: &Move, depth: i32) {
+        let idx = ContinuationHistory::slot(color, previous, m);
+        apply_gravity(&mut self.scores[idx], -depth * depth);
     }
 }
 
@@ -167,5 +172,19 @@ mod tests {
         assert_eq!(history.score(Color::White, move_id(&c)), bound);
         history.penalize(Color::White, &c, 200);
         assert_eq!(history.score(Color::White, move_id(&c)), -bound);
+    }
+
+    #[test]
+    fn continuation_history_uses_gravity_and_penalties() {
+        let prev = piece_to(&quiet(Square::G8, Square::F6));
+        let c = quiet(Square::B1, Square::C3);
+        let mut cont = ContinuationHistory::default();
+        let bound = params::history_bound();
+        cont.reward(Color::White, prev, &c, 200);
+        assert_eq!(cont.score(Color::White, prev, &c), bound);
+        cont.penalize(Color::White, prev, &c, 10);
+        assert!(cont.score(Color::White, prev, &c) < bound);
+        cont.penalize(Color::White, prev, &c, 200);
+        assert_eq!(cont.score(Color::White, prev, &c), -bound);
     }
 }

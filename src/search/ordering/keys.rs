@@ -11,10 +11,13 @@ pub(super) const ORDER_BITS: u32 = 9;
 // The position before sorting must fit in those bits.
 const _: () = assert!(MAX_MOVES <= 1 << ORDER_BITS);
 
+/// Largest magnitude accepted by [`key`] before shifting by `ORDER_BITS` so keys always fit `i32`.
+const MAX_KEY_SCORE: i32 = 1 << 21;
+
 /// Key of a move that came `incoming`-th: the higher `score`, the earlier; at equal scores the
 /// lower `incoming`.
-pub(super) fn key(score: i32, incoming: usize) -> i64 {
-    (i64::from(score) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i64
+pub(super) fn key(score: i32, incoming: usize) -> i32 {
+    (score.clamp(-MAX_KEY_SCORE, MAX_KEY_SCORE) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i32
 }
 
 /// The best by key of the moves from `cursor` to the end of `keys`, moved to `cursor`.

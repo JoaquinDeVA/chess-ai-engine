@@ -16,7 +16,7 @@ use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
 use crate::board::{is_noisy, move_id, MoveId};
 
 /// Key of a capture found to lose material, until the last stage hands it out.
-const LOSING: i64 = i64::MIN;
+const LOSING: i32 = i32::MIN;
 
 #[derive(Clone, Copy)]
 enum Stage {
@@ -35,9 +35,8 @@ pub struct MovePicker {
     /// Captures and promotions, then quiet killers, both in incoming order until selected, then
     /// the other quiet moves in any order.
     moves: MoveList,
-    /// Selection keys by position in `moves` (those of the quiet killers are not read). Only as
-    /// long as the list, so no node clears room it does not use.
-    keys: ArrayVec<i64, MAX_MOVES>,
+    /// Selection keys by position in `moves` (killer slots store recency rank: higher is newer).
+    keys: ArrayVec<i32, MAX_MOVES>,
     captures_end: usize,
     killers_end: usize,
     cursor: usize,

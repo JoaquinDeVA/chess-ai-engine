@@ -23,16 +23,7 @@ impl UciPosition {
 
     /// Full move number of the position to search: the root FEN plus the moves played.
     pub fn move_number(&self) -> u32 {
-        if let Ok(state) = &self.state {
-            return state.pos().fullmoves().get();
-        }
-        let mut fields = self.fen.split_whitespace().skip(1);
-        let black = fields.next() == Some("b");
-        let first = fields
-            .nth(3)
-            .and_then(|number| number.parse::<u32>().ok())
-            .unwrap_or(1);
-        first + (self.moves.len() as u32 + u32::from(black)) / 2
+        self.state.as_ref().map_or(1, |s| s.pos().fullmoves().get())
     }
 
     pub fn state(&self) -> Result<&GameState, String> {

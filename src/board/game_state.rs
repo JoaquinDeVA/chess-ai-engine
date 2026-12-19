@@ -16,13 +16,29 @@ pub enum Outcome {
 }
 
 /// A position together with the keys of the positions since the last irreversible move.
-#[derive(Clone)]
 pub struct GameState {
     pos: Chess,
     keys: Vec<Key>,
     irreversible_from: usize,
     has_repeated: bool,
     undo_stack: Vec<Undo>,
+}
+
+/// A clone keeps room to search from it without reallocating.
+impl Clone for GameState {
+    fn clone(&self) -> GameState {
+        let mut keys = Vec::with_capacity(self.keys.len() + 256);
+        keys.extend_from_slice(&self.keys);
+        let mut undo_stack = Vec::with_capacity(self.undo_stack.len() + 128);
+        undo_stack.extend_from_slice(&self.undo_stack);
+        GameState {
+            pos: self.pos.clone(),
+            keys,
+            irreversible_from: self.irreversible_from,
+            has_repeated: self.has_repeated,
+            undo_stack,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -335,5 +351,32 @@ mod tests {
         let mut s = state("4k3/8/8/8/8/8/8/R3K3 w - - 40 60");
         s.apply_null();
         assert_eq!(s.pos().halfmoves(), 40);
+    }
+
+    #[test]
+    fn the_expiry_of_an_en_passant_capture_starts_the_history_over() {
+        let mut s = state("4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1");
+        s.play_moves(&["e2e4".into()]).unwrap();
+        assert_eq!(s.irreversible_from, 1);
+        // A king move, reversible but for the capture it gives up.
+        s.play_moves(&["e8d8".into()]).unwrap();
+        assert_eq!(s.irreversible_from, 2);
+    }
+
+    #[test]
+    fn losing_a_castling_right_to_a_rook_capture_starts_the_history_over() {
+        let mut s = state("r3k3/8/8/8/8/8/8/R3K3 w Qq - 0 1");
+        let rights = s.pos().castles().castling_rights();
+        s.play_moves(&["a1a8".into()]).unwrap();
+        assert_ne!(s.pos().castles().castling_rights(), rights);
+        assert_eq!(s.irreversible_from, 1);
+    }
+
+    #[test]
+    fn a_null_move_clears_a_legal_en_passant_square_from_the_key() {
+        let mut s = state("4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 1");
+        s.apply_null();
+        assert_eq!(s.pos().maybe_ep_square(), None);
+        assert_eq!(s.key(), state("4k3/8/8/8/3pP3/8/8/4K3 w - - 0 1").key());
     }
 }

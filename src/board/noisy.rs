@@ -1,10 +1,12 @@
-//! The captures and promotions of a position, without generating the quiet moves.
+//! The captures and promotions of a position, and its quiet moves, each without the others.
 
 use shakmaty::attacks::{
     aligned, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, queen_attacks,
     rook_attacks,
 };
-use shakmaty::{Bitboard, Chess, Color, File, Move, MoveList, Position, Role, Square};
+use shakmaty::{
+    Bitboard, CastlingSide, Chess, Color, File, Move, MoveList, Position, Rank, Role, Square,
+};
 
 /// The legal captures and promotions of a position whose side to move is not in check, in the
 /// order of [`super::legal_moves`] (en passant, pawns, knights, bishops, rooks, queens, king), so
@@ -67,7 +69,7 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
         }
     });
 
-    push_piece_captures(
+    push_piece_moves(
         pos,
         them,
         king,
@@ -76,13 +78,13 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
         moves,
         knight_attacks,
     );
-    push_piece_captures(pos, them, king, blockers, Role::Bishop, moves, |from| {
+    push_piece_moves(pos, them, king, blockers, Role::Bishop, moves, |from| {
         bishop_attacks(from, occupied)
     });
-    push_piece_captures(pos, them, king, blockers, Role::Rook, moves, |from| {
+    push_piece_moves(pos, them, king, blockers, Role::Rook, moves, |from| {
         rook_attacks(from, occupied)
     });
-    push_piece_captures(pos, them, king, blockers, Role::Queen, moves, |from| {
+    push_piece_moves(pos, them, king, blockers, Role::Queen, moves, |from| {
         queen_attacks(from, occupied)
     });
 
@@ -99,9 +101,79 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
     });
 }
 
-fn push_piece_captures<F: Fn(Square) -> Bitboard>(
+/// The legal moves that are neither captures nor promotions of a position whose side to move is
+/// not in check, in the order of [`super::legal_moves`] (pawn pushes, double pushes, knights,
+/// bishops, rooks, queens, king, castling), added to `moves`.
+pub(crate) fn quiet_moves(pos: &Chess, moves: &mut MoveList) {
+    debug_assert!(!pos.is_check());
+    let board = pos.board();
+    let us = pos.turn();
+    let occupied = board.occupied();
+    let empty = !occupied;
+    let king = board
+        .king_of(us)
+        .expect("a position has a king of each side");
+    let blockers = pinned(pos, king);
+    let safe = |from: Square, to: Square| !blockers.contains(from) || aligned(from, to, king);
+
+    let (forward, double_rank) = match us {
+        Color::White => (8, Rank::Fourth),
+        Color::Black => (-8, Rank::Fifth),
+    };
+    let single = pos.our(Role::Pawn).shift(forward) & empty;
+    (single & !Bitboard::BACKRANKS).for_each(|to| {
+        let from = to.offset(-forward).expect("a pawn came from there");
+        if safe(from, to) {
+            moves.push(pawn_move(from, to, None, None));
+        }
+    });
+    (single.shift(forward) & empty & Bitboard::from(double_rank)).for_each(|to| {
+        let from = to.offset(-2 * forward).expect("a pawn came from there");
+        if safe(from, to) {
+            moves.push(pawn_move(from, to, None, None));
+        }
+    });
+
+    push_piece_moves(
+        pos,
+        empty,
+        king,
+        blockers,
+        Role::Knight,
+        moves,
+        knight_attacks,
+    );
+    push_piece_moves(pos, empty, king, blockers, Role::Bishop, moves, |from| {
+        bishop_attacks(from, occupied)
+    });
+    push_piece_moves(pos, empty, king, blockers, Role::Rook, moves, |from| {
+        rook_attacks(from, occupied)
+    });
+    push_piece_moves(pos, empty, king, blockers, Role::Queen, moves, |from| {
+        queen_attacks(from, occupied)
+    });
+
+    let without_king = occupied ^ Bitboard::from_square(king);
+    (king_attacks(king) & empty).for_each(|to| {
+        if board.attacks_to(to, !us, without_king).is_empty() {
+            moves.push(Move::Normal {
+                role: Role::King,
+                from: king,
+                capture: None,
+                to,
+                promotion: None,
+            });
+        }
+    });
+
+    moves.extend(pos.castling_moves(CastlingSide::KingSide));
+    moves.extend(pos.castling_moves(CastlingSide::QueenSide));
+}
+
+/// Add the moves of the pieces of `role` to the squares of `targets`.
+fn push_piece_moves<F: Fn(Square) -> Bitboard>(
     pos: &Chess,
-    them: Bitboard,
+    targets: Bitboard,
     king: Square,
     blockers: Bitboard,
     role: Role,
@@ -110,7 +182,7 @@ fn push_piece_captures<F: Fn(Square) -> Bitboard>(
 ) {
     let board = pos.board();
     pos.our(role).for_each(|from| {
-        (attacks(from) & them).for_each(|to| {
+        (attacks(from) & targets).for_each(|to| {
             if !blockers.contains(from) || aligned(from, to, king) {
                 moves.push(Move::Normal {
                     role,
@@ -160,8 +232,8 @@ mod tests {
     use super::*;
     use crate::board::{is_noisy, legal_moves, position_from_fen};
 
-    /// Every position within `depth` plies of `fen` that is not in check lists the same noisy moves,
-    /// in the same order, as the filter of all the legal moves.
+    /// Every position within `depth` plies of `fen` that is not in check lists the same noisy and
+    /// quiet moves, in the same order, as the filters of all the legal moves.
     fn same_as_the_filter(fen: &str, depth: u32) -> usize {
         fn walk(pos: &Chess, depth: u32, seen: &mut usize) {
             let all = legal_moves(pos);
@@ -170,6 +242,10 @@ mod tests {
                 let mut noisy = MoveList::new();
                 noisy_moves(pos, &mut noisy);
                 assert_eq!(noisy.to_vec(), expected, "{pos:?}");
+                let expected: Vec<Move> = all.iter().copied().filter(|m| !is_noisy(m)).collect();
+                let mut quiets = MoveList::new();
+                quiet_moves(pos, &mut quiets);
+                assert_eq!(quiets.to_vec(), expected, "{pos:?}");
                 *seen += 1;
             }
             if depth > 0 {

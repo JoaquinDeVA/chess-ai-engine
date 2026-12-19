@@ -19,7 +19,7 @@ pub use game_state::{GameState, Outcome};
 pub use move_id::{move_id, MoveId};
 pub use movegen::legal_moves;
 pub(crate) use movegen::{has_legal_move, legal_moves_into};
-pub(crate) use noisy::noisy_moves;
+pub(crate) use noisy::{noisy_moves, quiet_moves};
 pub(crate) use notation::{fen_of, parse_move, position_from_fen};
 pub use notation::{uci_string, START_FEN};
 pub(crate) use tactics::{gives_check, is_noisy, least_valuable_attacker, piece_value};

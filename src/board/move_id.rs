@@ -9,7 +9,8 @@ use shakmaty::{File, Move, Role, Square};
 pub struct MoveId(u16);
 
 impl MoveId {
-    /// Above every id a move can have (the largest is `h8h8` with the last promotion code, 32765).
+    /// The largest value of the 15 bits of an id (32767), above every id a move can have: the
+    /// largest real one is `h8h8` with the last promotion code, 32765.
     pub(crate) const MAX: MoveId = MoveId(64 * 64 * 8 - 1);
 
     /// The id as the number it is made of, to pack it.

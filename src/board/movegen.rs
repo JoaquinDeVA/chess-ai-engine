@@ -1,6 +1,8 @@
 //! Legal move generation.
 
-use shakmaty::attacks::{king_attacks, knight_attacks, queen_attacks};
+use shakmaty::attacks::{
+    bishop_attacks, king_attacks, knight_attacks, pawn_attacks, queen_attacks, rook_attacks,
+};
 use shakmaty::{Bitboard, Chess, Color, MoveList, Position};
 
 /// Legal moves of a position in the order shakmaty generates them: en passant, pawns, knights,
@@ -18,7 +20,7 @@ pub(crate) fn legal_moves_into(pos: &Chess, out: &mut MoveList) {
 }
 
 /// Whether the side to move, which must not be in check, has some legal move. Most positions are
-/// settled by a pawn push, a knight move or a king step, without generating the moves.
+/// settled by a move of an unpinned piece or a king step, without generating the moves.
 pub(crate) fn has_legal_move(pos: &Chess) -> bool {
     let board = pos.board();
     let us = pos.turn();
@@ -40,6 +42,22 @@ pub(crate) fn has_legal_move(pos: &Chess) -> bool {
     if (free & board.knights())
         .into_iter()
         .any(|from| (knight_attacks(from) & !ours).any())
+    {
+        return true;
+    }
+    let them = board.by_color(!us);
+    if pawns
+        .into_iter()
+        .any(|from| (pawn_attacks(us, from) & them).any())
+    {
+        return true;
+    }
+    if (free & (board.bishops() | board.queens()))
+        .into_iter()
+        .any(|from| (bishop_attacks(from, occupied) & !ours).any())
+        || (free & (board.rooks() | board.queens()))
+            .into_iter()
+            .any(|from| (rook_attacks(from, occupied) & !ours).any())
     {
         return true;
     }

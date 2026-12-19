@@ -4,7 +4,7 @@ use arrayvec::ArrayVec;
 use shakmaty::MoveList;
 
 use super::{NodeContext, Search};
-use crate::board::{legal_moves, move_id, MoveId};
+use crate::board::{move_id, quiet_moves, MoveId};
 use crate::search::ordering::{move_to_front, MovePicker, MAX_KILLERS_PER_PLY};
 
 /// The moves of a node, handed out in the order they are tried, and the killers of its ply (they
@@ -102,8 +102,10 @@ impl Search<'_, '_> {
     /// Complete the moves of a node that listed its captures alone.
     #[inline(never)]
     pub(super) fn add_quiet_moves(&self, context: &NodeContext, node_moves: &mut NodeMoves) {
+        let mut quiets = MoveList::new();
+        quiet_moves(self.position.pos(), &mut quiets);
         node_moves.picker.add_quiets(
-            &legal_moves(self.position.pos()),
+            &quiets,
             &node_moves.killers,
             (&self.memory.history, context.mover),
             context

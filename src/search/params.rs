@@ -9,13 +9,9 @@
 //! (`MOVE_OVERHEAD`, `PONDER_SOFT_BONUS`) stay out, and so do `VOTE_MARGIN` and the skip tables
 //! of `deepening/`, which act only with `Threads > 1` while the tuner plays with one.
 
-#[cfg(not(feature = "tune"))]
-use std::sync::LazyLock;
 #[cfg(feature = "tune")]
-use std::sync::{
-    atomic::{AtomicI32, Ordering::Relaxed},
-    RwLock,
-};
+use std::sync::atomic::{AtomicI32, AtomicU8, Ordering::Relaxed};
+use std::sync::LazyLock;
 
 /// One tunable constant, as the tuner needs to know it.
 #[cfg(feature = "tune")]
@@ -131,8 +127,6 @@ params! {
 const LMR_DEPTHS: usize = 64;
 const LMR_INDICES: usize = 256;
 
-type LmrTable = [[u8; LMR_INDICES]; LMR_DEPTHS];
-
 /// `lmr_base + ln(depth)·ln(index) / lmr_divisor`, truncated (0 where a logarithm has no value).
 fn raw_lmr(depth: i32, index: usize) -> i32 {
     let base = f64::from(lmr_base()) / 100.0;
@@ -140,30 +134,36 @@ fn raw_lmr(depth: i32, index: usize) -> i32 {
     (base + f64::from(depth).ln() * (index as f64).ln() / divisor) as i32
 }
 
-fn build_lmr_table() -> LmrTable {
-    std::array::from_fn(|depth| std::array::from_fn(|index| raw_lmr(depth as i32, index) as u8))
-}
+#[cfg(not(feature = "tune"))]
+type LmrCell = u8;
+/// With `tune` the cells are atomic: `set_param` rewrites them while searches read without a lock.
+#[cfg(feature = "tune")]
+type LmrCell = AtomicU8;
+
+static LMR_TABLE: LazyLock<[[LmrCell; LMR_INDICES]; LMR_DEPTHS]> = LazyLock::new(|| {
+    std::array::from_fn(|depth| {
+        std::array::from_fn(|index| LmrCell::from(raw_lmr(depth as i32, index) as u8))
+    })
+});
 
 #[cfg(not(feature = "tune"))]
-static LMR_TABLE: LazyLock<LmrTable> = LazyLock::new(build_lmr_table);
+fn plies(cell: &LmrCell) -> i32 {
+    i32::from(*cell)
+}
 
-/// With `tune` the table is rebuilt when `set_param` moves `lmr_base` or `lmr_divisor`.
 #[cfg(feature = "tune")]
-static LMR_TABLE: std::sync::LazyLock<RwLock<LmrTable>> =
-    std::sync::LazyLock::new(|| RwLock::new(build_lmr_table()));
+fn plies(cell: &LmrCell) -> i32 {
+    i32::from(cell.load(Relaxed))
+}
 
 /// The late move reduction of a move at `index` in the order with `depth` plies left, before the
 /// history and the clamp of `late_move_reduction`.
 pub(super) fn lmr(depth: i32, index: usize) -> i32 {
-    #[cfg(not(feature = "tune"))]
-    let table = &*LMR_TABLE;
-    #[cfg(feature = "tune")]
-    let table = &*LMR_TABLE.read().unwrap();
     usize::try_from(depth)
         .ok()
-        .and_then(|depth| table.get(depth))
+        .and_then(|depth| LMR_TABLE.get(depth))
         .and_then(|row| row.get(index))
-        .map_or_else(|| raw_lmr(depth, index), |&plies| i32::from(plies))
+        .map_or_else(|| raw_lmr(depth, index), plies)
 }
 
 /// Set the parameter `name`, inside its range.
@@ -178,8 +178,36 @@ pub fn set_param(name: &str, value: &str) -> Result<(), String> {
         .parse()
         .map_err(|_| format!("{name} needs a number"))?;
     VALUES[index].store(value.clamp(param.min, param.max), Relaxed);
-    if name.starts_with("lmr_") {
-        *LMR_TABLE.write().unwrap() = build_lmr_table();
+    if param.name.starts_with("lmr_") {
+        for (depth, row) in LMR_TABLE.iter().enumerate() {
+            for (index, cell) in row.iter().enumerate() {
+                cell.store(raw_lmr(depth as i32, index) as u8, Relaxed);
+            }
+        }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "tune"))]
+mod tests {
+    use super::*;
+
+    /// Puts `lmr_base` back when it goes out of scope, also if the test fails.
+    struct Restore(i32);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = set_param("lmr_base", &self.0.to_string());
+        }
+    }
+
+    #[test]
+    fn set_param_rebuilds_the_table_whatever_the_case_of_the_name() {
+        let _restore = Restore(lmr_base());
+        // Both logarithms are 0 at (1, 1): only the base is left.
+        set_param("LMR_Base", "200").unwrap();
+        assert_eq!(lmr(1, 1), 2);
+        set_param("LMR_Base", "0").unwrap();
+        assert_eq!(lmr(1, 1), 0);
+    }
 }

@@ -1,6 +1,6 @@
 //! The iterative deepening of one thread: depth 1, 2, ... and when to stop.
 
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use shakmaty::Move;
 
@@ -15,7 +15,8 @@ use crate::search::scores::INFINITE;
 use crate::search::stats::*;
 
 /// The deepening of one thread: the move and the statistics, which carry the value of the last
-/// completed iteration. With helper threads, it keeps `main_depth` on the depth it is searching.
+/// completed iteration. With helper threads, it keeps `main_depth` on the depth it is searching
+/// and adds `helper_nodes` to the nodes it reports (not to those of the statistics).
 pub(super) fn deepen(
     state: &mut GameState,
     net: &Net,
@@ -23,6 +24,7 @@ pub(super) fn deepen(
     options: &Options,
     control: &Control,
     main_depth: Option<&AtomicUsize>,
+    helper_nodes: Option<&AtomicU64>,
 ) -> (Option<Move>, Stats) {
     let clock = control.clock;
     let mut best_move: Option<Move> = None;
@@ -158,7 +160,7 @@ pub(super) fn deepen(
                 depth,
                 seldepth: result.seldepth,
                 value: result.value,
-                nodes: total_nodes,
+                nodes: total_nodes + helper_nodes.map_or(0, |n| n.load(Relaxed)),
                 seconds: clock(),
                 hashfull: memory.table.hashfull(),
                 pv: result.pv,
@@ -204,7 +206,8 @@ mod tests {
 
         let mut s_id = state(fen);
         let mut m_id = Memory::default();
-        let (best_id, stats_id) = deepen(&mut s_id, &net, &mut m_id, &options, &control, None);
+        let (best_id, stats_id) =
+            deepen(&mut s_id, &net, &mut m_id, &options, &control, None, None);
 
         let mut s_full = state(fen);
         let mut m_full = Memory::default();

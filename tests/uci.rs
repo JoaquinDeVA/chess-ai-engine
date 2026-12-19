@@ -55,6 +55,12 @@ impl Engine {
         }
     }
 
+    /// Waits until the engine has read every order sent so far.
+    fn ready(&mut self) {
+        self.send("isready");
+        self.wait_for("readyok");
+    }
+
     /// Closes the input, as a GUI that died would, and waits for the process to end.
     fn close_input(&mut self) {
         self.input = None;
@@ -88,6 +94,7 @@ fn the_end_of_the_input_ends_a_search_that_would_not_end_by_itself() {
 fn infinite_with_a_depth_holds_its_bestmove_until_the_stop() {
     let mut engine = Engine::start();
     engine.send("position startpos");
+    engine.ready();
     engine.send("go infinite depth 2");
     engine.wait_for("info depth 2 ");
     std::thread::sleep(Duration::from_millis(300));
@@ -108,11 +115,11 @@ fn infinite_with_a_depth_holds_its_bestmove_until_the_stop() {
 fn a_new_order_does_not_block_behind_an_infinite_search() {
     let mut engine = Engine::start();
     engine.send("position startpos");
+    engine.ready();
     for order in ["ucinewgame", "setoption name Hash value 8", "go depth 1"] {
         engine.send("go infinite");
         engine.send(order);
-        engine.send("isready");
-        engine.wait_for("readyok");
+        engine.ready();
     }
 }
 
@@ -131,6 +138,7 @@ fn a_stop_ends_a_search_with_four_threads_at_once() {
     let mut engine = Engine::start();
     engine.send("setoption name Threads value 4");
     engine.send("position startpos");
+    engine.ready();
     engine.send("go movetime 10000");
     std::thread::sleep(Duration::from_millis(300));
     let begun = Instant::now();
@@ -144,6 +152,7 @@ fn a_stop_ends_a_search_with_four_threads_at_once() {
 fn a_new_game_does_not_wait_for_a_bounded_search() {
     let mut engine = Engine::start();
     engine.send("position startpos");
+    engine.ready();
     engine.send("go movetime 3000");
     std::thread::sleep(Duration::from_millis(300));
     let begun = Instant::now();

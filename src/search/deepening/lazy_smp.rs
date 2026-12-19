@@ -1,6 +1,6 @@
 //! Lazy SMP: the helper threads that fill the shared table and vote on the main thread's move.
 
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use shakmaty::Move;
 
@@ -13,10 +13,10 @@ use crate::search::options::*;
 use crate::search::scores::INFINITE;
 
 /// How many consecutive depths a helper skips and searches in turn, and where its pattern starts
-/// (the first six rows of Stockfish's tables), so that the helpers do not all search the same
+/// (the twenty rows of Stockfish's tables), so that the helpers do not all search the same
 /// depths.
-const SKIP_SIZE: [usize; 6] = [1, 1, 2, 2, 2, 2];
-const SKIP_PHASE: [usize; 6] = [0, 1, 0, 1, 2, 3];
+const SKIP_SIZE: [usize; 20] = [1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4];
+const SKIP_PHASE: [usize; 20] = [0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5];
 
 /// A finished iteration of a thread: depth, value and best move of the root.
 pub(super) type Report = (usize, i32, Move);
@@ -27,6 +27,8 @@ pub(super) struct Helper<'a> {
     pub(super) number: usize,
     /// The depth the main thread is searching.
     pub(super) main_depth: &'a AtomicUsize,
+    /// Where the helpers add their nodes as each iteration ends, for the progress reports.
+    pub(super) helper_nodes: Option<&'a AtomicU64>,
 }
 
 /// The work of a helper thread: its own iterative deepening on its own copy of the position,
@@ -71,6 +73,9 @@ pub(super) fn helper(
         );
         first = false;
         nodes += result.nodes;
+        if let Some(shared) = role.helper_nodes {
+            shared.fetch_add(result.nodes, Relaxed);
+        }
         if result.truncated {
             break;
         }

@@ -1,6 +1,7 @@
 //! The limits and switches of one running search: depths, nodes, time, threads and the stop flag.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use super::stats::Progress;
 
@@ -10,10 +11,11 @@ pub type Clock<'a> = &'a (dyn Fn() -> f64 + Sync);
 /// Soft and hard time limits, in seconds on the clock of the search (infinite: none). They can
 /// change while the search runs: a pondering one gets its budget on `ponderhit`.
 pub struct TimeLimits {
-    soft: AtomicU64,
+    /// Soft limit and second at which the budget began (only what comes after it is scaled),
+    /// together so that a reader never sees one without the other.
+    budget: Mutex<(f64, f64)>,
+    /// Apart and atomic: the tree reads it all the time.
     hard: AtomicU64,
-    /// Second at which the budget began: only what comes after it is scaled.
-    budget_start: AtomicU64,
     /// Factor of the soft limit after the last completed iteration.
     scale: AtomicU64,
 }
@@ -29,23 +31,20 @@ fn store(bits: &AtomicU64, seconds: f64) {
 impl TimeLimits {
     pub fn new(soft: f64, hard: f64) -> TimeLimits {
         TimeLimits {
-            soft: AtomicU64::new(soft.to_bits()),
+            budget: Mutex::new((soft, 0.0)),
             hard: AtomicU64::new(hard.to_bits()),
-            budget_start: AtomicU64::new(0.0_f64.to_bits()),
             scale: AtomicU64::new(1.0_f64.to_bits()),
         }
     }
 
     /// Gives a running search `soft` and `hard` seconds counted from second `now`.
     pub fn start_budget(&self, now: f64, soft: f64, hard: f64) {
-        // The start goes first: whoever sees the new soft limit also sees it.
-        store(&self.budget_start, now);
-        store(&self.soft, now + soft);
+        *self.budget.lock().unwrap() = (now + soft, now);
         store(&self.hard, now + hard);
     }
 
     pub fn soft(&self) -> f64 {
-        load(&self.soft)
+        self.budget.lock().unwrap().0
     }
 
     pub fn hard(&self) -> f64 {
@@ -62,8 +61,7 @@ impl TimeLimits {
 
     /// The soft limit with its budget (what comes after its start) scaled by `scale`.
     pub(crate) fn scaled_soft(&self, scale: f64) -> f64 {
-        let soft = self.soft();
-        let start = load(&self.budget_start);
+        let (soft, start) = *self.budget.lock().unwrap();
         start + (soft - start) * scale
     }
 }

@@ -5,7 +5,7 @@ mod iteration;
 mod lazy_smp;
 mod voting;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use shakmaty::Move;
 
@@ -40,13 +40,15 @@ pub fn iterative_deepening(
 ) -> (Option<Move>, Stats) {
     memory.table.new_search();
     if control.threads <= 1 {
-        return deepen(state, net, memory, options, control, None);
+        return deepen(state, net, memory, options, control, None, None);
     }
     // Helpers fill the shared table and vote on the main thread's move at the end, so the result
     // can depend on how the threads interleave. They stop when the main thread is done, also if it
     // panics; a helper that panics only loses its vote and its nodes.
     let stop = AtomicBool::new(false);
     let main_depth = AtomicUsize::new(0);
+    // Running count of the helpers' nodes, only for the progress reports.
+    let helper_nodes = AtomicU64::new(0);
     let (best, mut stats, helped) = std::thread::scope(|scope| {
         let helpers: Vec<_> = (1..control.threads)
             .map(|number| {
@@ -59,6 +61,7 @@ pub fn iterative_deepening(
                 let role = Helper {
                     number,
                     main_depth: &main_depth,
+                    helper_nodes: Some(&helper_nodes),
                 };
                 scope.spawn(move || {
                     helper(
@@ -73,7 +76,15 @@ pub fn iterative_deepening(
             })
             .collect();
         let raise_stop = StopOnDrop(&stop);
-        let (best, stats) = deepen(state, net, memory, options, control, Some(&main_depth));
+        let (best, stats) = deepen(
+            state,
+            net,
+            memory,
+            options,
+            control,
+            Some(&main_depth),
+            Some(&helper_nodes),
+        );
         drop(raise_stop);
         let helped: Vec<_> = helpers
             .into_iter()
@@ -86,12 +97,18 @@ pub fn iterative_deepening(
         .into_iter()
         .filter_map(|(_, report)| report)
         .collect();
-    let voted = match stats.value {
-        Some(value) => vote((stats.completed_depth, value, best), &reports),
-        None => best,
-    };
-    stats.outvoted = voted != best;
-    (voted, stats)
+    let elected = stats
+        .value
+        .and_then(|value| vote((stats.completed_depth, value, best), &reports));
+    match elected {
+        Some((voted, depth, value)) if Some(voted) != best => {
+            stats.outvoted = true;
+            stats.completed_depth = depth;
+            stats.value = Some(value);
+            (Some(voted), stats)
+        }
+        _ => (best, stats),
+    }
 }
 
 /// Raises the flag of the helpers when it goes out of scope, which also happens if the main thread

@@ -218,8 +218,12 @@ impl Totals {
     }
 }
 
-/// The counters of the search over `total_nodes` nodes (zero without `search-diagnostics`).
+/// The counters of the search over `total_nodes` nodes (disabled without `search-diagnostics`).
 fn print_counters(c: &SearchDiagnostics, total_nodes: u64) {
+    if !cfg!(feature = "search-diagnostics") {
+        println!("diagnostics disabled (build with --features search-diagnostics)");
+        return;
+    }
     let percent = |part: u64, whole: u64| 100.0 * part as f64 / whole.max(1) as f64;
     println!(
         "quiescence nodes {:.1} %",

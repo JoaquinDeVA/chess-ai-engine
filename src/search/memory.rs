@@ -39,19 +39,24 @@ impl Memory {
     }
 
     pub fn clear(&mut self) {
-        self.table.clear();
+        if let Some(table) = Arc::get_mut(&mut self.table) {
+            table.clear_mut();
+        } else {
+            self.table.clear();
+        }
         self.killers.clear();
         self.history.clear();
         self.continuation_history.clear();
     }
 
-    /// The memory of a helper thread: the same table and histories, its own killers and counters.
+    /// The memory of a helper thread: the same table, a private copy of the history and fresh
+    /// continuation history, killers and counters (zero cross-core write contention on cutoffs).
     pub(super) fn for_helper(&self) -> Memory {
         Memory {
             table: self.table.clone(),
             killers: Killers::default(),
             history: self.history.clone(),
-            continuation_history: self.continuation_history.clone(),
+            continuation_history: ContinuationHistory::default(),
             diagnostics: SearchDiagnostics::default(),
         }
     }

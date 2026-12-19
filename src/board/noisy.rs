@@ -67,25 +67,24 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
         }
     });
 
-    let mut pieces = |role: Role, attacks: &dyn Fn(Square) -> Bitboard| {
-        pos.our(role).for_each(|from| {
-            (attacks(from) & them).for_each(|to| {
-                if safe(from, to) {
-                    moves.push(Move::Normal {
-                        role,
-                        from,
-                        capture: board.role_at(to),
-                        to,
-                        promotion: None,
-                    });
-                }
-            });
-        });
-    };
-    pieces(Role::Knight, &knight_attacks);
-    pieces(Role::Bishop, &|from| bishop_attacks(from, occupied));
-    pieces(Role::Rook, &|from| rook_attacks(from, occupied));
-    pieces(Role::Queen, &|from| queen_attacks(from, occupied));
+    push_piece_captures(
+        pos,
+        them,
+        king,
+        blockers,
+        Role::Knight,
+        moves,
+        knight_attacks,
+    );
+    push_piece_captures(pos, them, king, blockers, Role::Bishop, moves, |from| {
+        bishop_attacks(from, occupied)
+    });
+    push_piece_captures(pos, them, king, blockers, Role::Rook, moves, |from| {
+        rook_attacks(from, occupied)
+    });
+    push_piece_captures(pos, them, king, blockers, Role::Queen, moves, |from| {
+        queen_attacks(from, occupied)
+    });
 
     (king_attacks(king) & them).for_each(|to| {
         if board.attacks_to(to, !us, occupied).is_empty() {
@@ -97,6 +96,31 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
                 promotion: None,
             });
         }
+    });
+}
+
+fn push_piece_captures<F: Fn(Square) -> Bitboard>(
+    pos: &Chess,
+    them: Bitboard,
+    king: Square,
+    blockers: Bitboard,
+    role: Role,
+    moves: &mut MoveList,
+    attacks: F,
+) {
+    let board = pos.board();
+    pos.our(role).for_each(|from| {
+        (attacks(from) & them).for_each(|to| {
+            if !blockers.contains(from) || aligned(from, to, king) {
+                moves.push(Move::Normal {
+                    role,
+                    from,
+                    capture: board.role_at(to),
+                    to,
+                    promotion: None,
+                });
+            }
+        });
     });
 }
 

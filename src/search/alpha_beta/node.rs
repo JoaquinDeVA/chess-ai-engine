@@ -3,11 +3,12 @@
 use shakmaty::{MoveList, Position};
 
 use super::move_list::NodeMoves;
+use super::principal_variation::MAX_PLY;
 use super::reductions::internal_iterative_reduction;
 use super::{NodeContext, NodeResult, Search, Window};
 use crate::board::{legal_moves, noisy_moves, Outcome, FIFTY_MOVE_HALFMOVES};
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Value of the node, searching `depth_remaining` more plies inside `window`.
     ///
     /// The order of the checks matters: the table first (it can end the node for free), then game
@@ -24,7 +25,12 @@ impl Search<'_> {
         let original_window = window;
         self.budget.nodes += 1;
         self.seldepth = self.seldepth.max(ply as usize);
-        self.pv.clear(ply);
+        if let Some(pv) = self.pv.as_mut() {
+            pv.clear(ply);
+        }
+        if ply as usize >= MAX_PLY {
+            return (self.static_value(), None);
+        }
 
         let depth_remaining = if in_check && depth_remaining > 0 {
             depth_remaining + 1
@@ -75,13 +81,13 @@ impl Search<'_> {
         }
         let depth_remaining =
             internal_iterative_reduction(depth_remaining, ply, context.table_move);
-        let futility_value = self.futility_value(&mut context, depth_remaining, window);
+        let allow_futility = self.can_futility(&context, depth_remaining, window);
         let result = self.search_moves(
-            &context,
+            &mut context,
             &mut node_moves,
             window,
             depth_remaining,
-            futility_value,
+            allow_futility,
         );
         // A cut search has partial values, so it must not be stored as if it were exact; nor
         // does a restricted root, whose value is that of a subset of the moves.

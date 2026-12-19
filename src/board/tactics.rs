@@ -81,6 +81,9 @@ pub(crate) fn gives_check(pos: &Chess, m: &Move) -> bool {
         return true;
     }
     // A check uncovered by the piece that left.
+    if (queen_attacks(king, Bitboard::EMPTY) & left).is_empty() {
+        return false;
+    }
     let behind = board.by_color(us) & !left;
     (bishop_attacks(king, occupied) & behind & (board.bishops() | board.queens())).any()
         || (rook_attacks(king, occupied) & behind & (board.rooks() | board.queens())).any()

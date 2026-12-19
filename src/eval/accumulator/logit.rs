@@ -6,8 +6,8 @@
 use shakmaty::{Chess, Color, Position};
 
 use super::{slot, NetState};
-use crate::eval::features::dense_inputs;
-use crate::eval::net::{Net, OUTPUT_SCALE};
+use crate::eval::features::{threats_q128, PIECE_INPUTS, THREAT_INPUTS};
+use crate::eval::net::{Net, OUTPUT_SCALE, WIDTH_MULTIPLE};
 
 /// Distance of the lowest and highest expected score from 0 and 1, to stay clear of the terminal
 /// values 0 and 1.
@@ -76,22 +76,81 @@ impl NetState<'_> {
         let own = &self.stack[own..own + width];
         let rival = &self.stack[rival..rival + width];
         let pieces = pos.board().occupied().count();
+        let q = threats_q128(pos);
+        if q == [0; THREAT_INPUTS] {
+            return net.output_raw(own, rival, pieces);
+        }
         self.with_dense.copy_from_slice(own);
-        add_dense(&mut self.with_dense, net, dense_inputs(pos));
+        add_dense_q128(&mut self.with_dense, net, q);
         net.output_raw(&self.with_dense, rival, pieces)
     }
 }
 
-/// Adds to `acc` the row of every dense input that is not 0, times its value (quantized to 1/128).
+/// Adds to `acc` the row of every dense input that is not 0, times its `1/128`-quantized value.
 #[inline(always)]
-fn add_dense(acc: &mut [i16], net: &Net, dense: impl Iterator<Item = (usize, f32)>) {
-    for (row, value) in dense {
-        let v_q = (value * 128.0).round() as i32;
+fn add_dense_q128(acc: &mut [i16], net: &Net, q: [i32; THREAT_INPUTS]) {
+    for (offset, v_q) in q.into_iter().enumerate() {
         if v_q == 0 {
             continue;
         }
-        for (h, &w) in acc.iter_mut().zip(net.first_row(row)) {
-            *h = h.saturating_add(((i32::from(w) * v_q + 64) >> 7) as i16);
+        add_dense_row(acc, net.first_row(PIECE_INPUTS + offset), v_q);
+    }
+}
+
+#[inline(always)]
+fn add_dense_row(acc: &mut [i16], row: &[i16], v_q: i32) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        // SAFETY: AVX2 is enabled at compile time.
+        unsafe { add_dense_row_avx2(acc, row, v_q) };
+    }
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: runtime detection confirmed AVX2 support.
+            unsafe { add_dense_row_avx2(acc, row, v_q) };
+            return;
+        }
+        add_dense_row_scalar(acc, row, v_q);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        add_dense_row_scalar(acc, row, v_q);
+    }
+}
+
+#[cfg_attr(all(target_arch = "x86_64", target_feature = "avx2"), allow(dead_code))]
+fn add_dense_row_scalar(acc: &mut [i16], row: &[i16], v_q: i32) {
+    for (h, &w) in acc.iter_mut().zip(row) {
+        let delta =
+            ((i32::from(w) * v_q + 64) >> 7).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        *h = h.saturating_add(delta);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn add_dense_row_avx2(acc: &mut [i16], row: &[i16], v_q: i32) {
+    use std::arch::x86_64::*;
+    debug_assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && row.len() >= acc.len());
+    let len = acc.len();
+    // SAFETY: caller ensures AVX2 is available and both slices contain `len` (a multiple of 16) elements.
+    unsafe {
+        let v_q_vec = _mm256_set1_epi32(v_q);
+        let half = _mm256_set1_epi32(64);
+        let mut i = 0;
+        while i + WIDTH_MULTIPLE <= len {
+            let w_lo = _mm256_cvtepi16_epi32(_mm_loadu_si128(row.as_ptr().add(i).cast()));
+            let w_hi = _mm256_cvtepi16_epi32(_mm_loadu_si128(row.as_ptr().add(i + 8).cast()));
+            let d_lo =
+                _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w_lo, v_q_vec), half), 7);
+            let d_hi =
+                _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w_hi, v_q_vec), half), 7);
+            let packed = _mm256_packs_epi32(d_lo, d_hi);
+            let delta = _mm256_permute4x64_epi64(packed, 0xD8);
+            let va = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
+            _mm256_storeu_si256(acc.as_mut_ptr().add(i).cast(), _mm256_adds_epi16(va, delta));
+            i += WIDTH_MULTIPLE;
         }
     }
 }
@@ -122,5 +181,35 @@ mod tests {
     #[test]
     fn the_expected_score_of_both_players_adds_up_to_one() {
         assert!((sigmoid(0.7) + sigmoid(-0.7) - 1.0).abs() < 1e-12);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn add_dense_avx2_matches_scalar_including_saturation() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut row = vec![0i16; 32];
+        for (i, w) in row.iter_mut().enumerate() {
+            *w = ((i as i32 * 2053) - 32768).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        }
+        row[0] = i16::MAX;
+        row[1] = i16::MIN;
+        row[15] = 20_000;
+        row[16] = -20_000;
+        for v_q in [14, 32, 128, 256, 480] {
+            let mut base = vec![0i16; 32];
+            for (i, h) in base.iter_mut().enumerate() {
+                *h = ((i as i32 * 1999) - 30_000) as i16;
+            }
+            base[0] = i16::MAX - 10;
+            base[1] = i16::MIN + 10;
+            let mut simd = base.clone();
+            let mut scalar = base;
+            // SAFETY: runtime detection confirmed AVX2 above.
+            unsafe { add_dense_row_avx2(&mut simd, &row, v_q) };
+            add_dense_row_scalar(&mut scalar, &row, v_q);
+            assert_eq!(simd, scalar, "v_q={v_q}");
+        }
     }
 }

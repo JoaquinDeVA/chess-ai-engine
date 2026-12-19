@@ -11,16 +11,16 @@ use crate::search::ordering::piece_to;
 use crate::search::params;
 use crate::search::scores::INFINITE;
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Search the moves of the node inside `window` and return the best value and move.
-    /// `futility_value` is the static value for pruning quiet moves, `None` if none is skipped.
+    /// `allow_futility` says whether quiet moves may be pruned using the lazily evaluated static score.
     pub(super) fn search_moves(
         &mut self,
-        context: &NodeContext,
+        context: &mut NodeContext,
         node_moves: &mut NodeMoves,
         mut window: Window,
         depth_remaining: i32,
-        futility_value: Option<i32>,
+        allow_futility: bool,
     ) -> NodeResult {
         let (ply, mover) = (context.ply, context.mover);
         let mut best_value = -INFINITE;
@@ -36,8 +36,7 @@ impl Search<'_> {
                 self.add_quiet_moves(context, node_moves);
                 continue;
             };
-            // Bound by reference: the picker (a few KB) stays in the caller's frame.
-            let NodeMoves { picker, killers } = &mut *node_moves;
+            let killers = &node_moves.killers;
             let index = tried;
             tried += 1;
             let id = move_id(&m);
@@ -57,22 +56,21 @@ impl Search<'_> {
             };
             // Never while every move searched so far is mated: skipping the rest would return
             // that loss as the value of the node.
-            if index > 0 && ordinary && best_value >= -EVAL_LIMIT {
-                if let Some(value) = futility_value {
-                    if self.is_futile(&m, value, depth_remaining, window.alpha) {
-                        // Alpha only rises, so the quiet moves left are futile too unless they
-                        // check: the others need no ordering. This lowers the `index` of the
-                        // moves that follow, which changes nothing: a check is never reduced,
-                        // nor is a capture.
-                        let pos = self.position.pos();
-                        picker.retain_quiets(|m| gives_check(pos, m));
-                        continue;
-                    }
+            if allow_futility && index > 0 && ordinary && best_value >= -EVAL_LIMIT {
+                let value = self.cached_static_value(context);
+                if self.is_futile(&m, value, depth_remaining, window.alpha) {
+                    // Alpha only rises, so the quiet moves left are futile too unless they
+                    // check: the others need no ordering. This lowers the `index` of the
+                    // moves that follow, which changes nothing: a check is never reduced,
+                    // nor is a capture.
+                    let pos = self.position.pos();
+                    node_moves.picker.retain_quiets(|m| gives_check(pos, m));
+                    continue;
                 }
             }
             let nodes_before = self.budget.nodes;
             let piece_to = piece_to(&m);
-            let undo = self.position.apply(m, &self.memory.table);
+            let undo = self.position.apply_and_prefetch(m, &self.memory.table);
             let next = context.child(&self.position, piece_to);
             let child = self.search_child(next, index, window, depth_remaining, reducible);
             self.position.undo(undo);
@@ -82,7 +80,9 @@ impl Search<'_> {
                 return (best_value, best_move);
             }
             if ply == 0 {
-                self.root_nodes.push((id, self.budget.nodes - nodes_before));
+                if let Some(root_nodes) = self.root_nodes.as_mut() {
+                    root_nodes.push((id, self.budget.nodes - nodes_before));
+                }
             }
             if child > best_value {
                 best_value = child;
@@ -90,13 +90,18 @@ impl Search<'_> {
                 // Only a move that improves on `alpha` in a full window is part of the line: the
                 // null windows ask a question, they do not find a line.
                 if child > window.alpha && !window.is_null() {
-                    self.pv.set(ply, id);
+                    if let Some(pv) = self.pv.as_mut() {
+                        pv.set(ply, id);
+                    }
                 }
             }
             if window.raise(best_value) {
-                self.memory
-                    .diagnostics
-                    .cutoff(index == 0, &m, context.table_move, killers);
+                self.memory.diagnostics.cutoff(
+                    index == 0,
+                    &m,
+                    context.table_move,
+                    &node_moves.killers,
+                );
                 self.reward_cutoff(context, &m, depth_remaining, &failed);
                 break;
             }
@@ -167,8 +172,10 @@ mod tests {
             .store(state.key(), 0, Some(mate), 0, (-INFINITE, INFINITE));
         state.undo();
 
+        let mut net_state = crate::eval::NetState::new(&net, state.pos());
+        let mut pv = PrincipalVariation::new();
         let mut search = Search {
-            position: EvaluatedPosition::new(&mut state, &net),
+            position: EvaluatedPosition::from_net_state(&mut state, &mut net_state),
             memory: &mut memory,
             options: &options,
             budget: Budget {
@@ -179,8 +186,8 @@ mod tests {
             },
             root_rotation: 0,
             seldepth: 0,
-            root_nodes: Vec::new(),
-            pv: PrincipalVariation::new(),
+            root_nodes: None,
+            pv: Some(&mut pv),
         };
         // A window far above any material value: every quiet move looks futile.
         let window = Window {

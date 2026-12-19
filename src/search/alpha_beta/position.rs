@@ -3,13 +3,13 @@
 
 use shakmaty::{Chess, Color, Move, Position};
 
-use crate::board::{zobrist_after, GameState, Key, Outcome};
-use crate::eval::{Net, NetState};
+use crate::board::{zobrist_after_move, GameState, Key, Outcome};
+use crate::eval::NetState;
 use crate::search::transposition_table::Table;
 
-pub(super) struct EvaluatedPosition<'a> {
+pub(super) struct EvaluatedPosition<'a, 'b> {
     state: &'a mut GameState,
-    net: NetState<'a>,
+    net: &'a mut NetState<'b>,
 }
 
 /// Proof that a move was played and has to be taken back with [`EvaluatedPosition::undo`]. Moves
@@ -17,21 +17,37 @@ pub(super) struct EvaluatedPosition<'a> {
 #[must_use = "a move played is taken back with EvaluatedPosition::undo"]
 pub(super) struct Undo(());
 
-impl<'a> EvaluatedPosition<'a> {
-    pub(super) fn new(state: &'a mut GameState, net: &'a Net) -> EvaluatedPosition<'a> {
-        let net = NetState::new(net, state.pos());
+impl<'a, 'b> EvaluatedPosition<'a, 'b> {
+    pub(super) fn from_net_state(
+        state: &'a mut GameState,
+        net: &'a mut NetState<'b>,
+    ) -> EvaluatedPosition<'a, 'b> {
         EvaluatedPosition { state, net }
     }
 
+    /// Play `m` in the game state and in the incremental evaluation without prefetching the TT
+    /// (for quiescence search, which never probes the table).
+    pub(super) fn apply(&mut self, m: Move) -> Undo {
+        let (child_key, had_legal_ep, preplayed) =
+            zobrist_after_move(self.state.pos(), self.state.key(), &m);
+        let mover = self.state.turn();
+        self.state
+            .apply_precomputed(m, child_key, had_legal_ep, preplayed);
+        self.net.apply(mover, &m, self.state.pos().board());
+        Undo(())
+    }
+
     /// Play `m` in the game state and in the incremental evaluation. The order matters: the child
-    /// key reads the position before the move, so it goes before `state.apply_keyed`, and the
+    /// key reads the position before the move, so it goes before `state.apply_precomputed`, and the
     /// accumulator update reads the board after it (the king squares of both views). The slot of
     /// the child in `table` is prefetched on the way.
-    pub(super) fn apply(&mut self, m: Move, table: &Table) -> Undo {
-        let child_key = zobrist_after(self.state.pos(), self.state.key(), &m);
+    pub(super) fn apply_and_prefetch(&mut self, m: Move, table: &Table) -> Undo {
+        let (child_key, had_legal_ep, preplayed) =
+            zobrist_after_move(self.state.pos(), self.state.key(), &m);
         table.prefetch(&child_key);
         let mover = self.state.turn();
-        self.state.apply_keyed(m, child_key);
+        self.state
+            .apply_precomputed(m, child_key, had_legal_ep, preplayed);
         self.net.apply(mover, &m, self.state.pos().board());
         Undo(())
     }

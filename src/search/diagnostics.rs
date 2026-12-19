@@ -3,7 +3,7 @@
 use shakmaty::Move;
 
 use super::ordering::MAX_KILLERS_PER_PLY;
-use crate::board::{move_id, MoveId};
+use crate::board::{is_noisy, move_id, MoveId};
 
 /// Counters collected over every search made with one [`Memory`](super::Memory). Without the
 /// `search-diagnostics` feature they stay at zero and recording them costs nothing.
@@ -83,7 +83,7 @@ impl SearchDiagnostics {
         self.cuts += 1;
         self.first_move_cuts += u64::from(first_move);
         let id = move_id(m);
-        if !m.is_capture() && table_move != Some(id) {
+        if !first_move && !is_noisy(m) && table_move != Some(id) {
             if let Some(slot) = killers.iter().position(|&killer| killer == id) {
                 self.killer_cuts[slot] += 1;
             }

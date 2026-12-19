@@ -42,9 +42,25 @@ fn sub_row_from(to: &mut [i16], from: &[i16], row: &[i16]) {
     }
 }
 
+/// Sets `to` to `from - sub + add` in one pass.
+fn sub_add_from(to: &mut [i16], from: &[i16], sub: &[i16], add: &[i16]) {
+    for (((t, &f), &s), &a) in to.iter_mut().zip(from).zip(sub).zip(add) {
+        *t = f.wrapping_sub(s).wrapping_add(a);
+    }
+}
+
+/// Sets `to` to `from - sub1 + add - sub2` in one pass.
+fn sub_add_sub_from(to: &mut [i16], from: &[i16], sub1: &[i16], add: &[i16], sub2: &[i16]) {
+    for ((((t, &f), &s1), &a), &s2) in to.iter_mut().zip(from).zip(sub1).zip(add).zip(sub2) {
+        *t = f.wrapping_sub(s1).wrapping_add(a).wrapping_sub(s2);
+    }
+}
+
 /// Frames the stack of accumulators starts with: enough to follow one move, so that a state built
 /// for one evaluation allocates little. It doubles as the search goes deeper.
 const FIRST_FRAMES: usize = 2;
+/// Frames pre-allocated for a search `NetState`, avoiding repeated mid-search doublings.
+const SEARCH_FRAMES: usize = 64;
 
 /// Entries of a [`FinnyTable`]: per view, per mirror flag and king bucket.
 const FINNY_ENTRIES: usize = 2 * 2 * KING_BUCKETS;
@@ -61,6 +77,8 @@ struct FinnyTable {
 }
 
 impl FinnyTable {
+    #[cold]
+    #[inline(never)]
     fn new(net: &Net) -> FinnyTable {
         FinnyTable {
             acc: net.first_bias().repeat(FINNY_ENTRIES),
@@ -70,6 +88,8 @@ impl FinnyTable {
 
     /// Writes into `out` the accumulator of `view`, whose king stands on `king`, for `board`,
     /// through the entry of its `(mirror, bucket)`.
+    #[cold]
+    #[inline(never)]
     fn refresh(&mut self, net: &Net, view: Color, king: Square, board: &Board, out: &mut [i16]) {
         let width = out.len();
         let (mirror, bucket) = king_view(view, king);
@@ -132,11 +152,20 @@ pub struct NetState<'a> {
 impl<'a> NetState<'a> {
     /// The accumulators of `pos`, built from the board.
     pub fn new(net: &'a Net, pos: &Chess) -> NetState<'a> {
+        NetState::with_frames(net, pos, FIRST_FRAMES)
+    }
+
+    /// A search-sized `NetState`, pre-allocating `SEARCH_FRAMES` frames up front.
+    pub(crate) fn for_search(net: &'a Net, pos: &Chess) -> NetState<'a> {
+        NetState::with_frames(net, pos, SEARCH_FRAMES)
+    }
+
+    fn with_frames(net: &'a Net, pos: &Chess, frames: usize) -> NetState<'a> {
         let width = net.width();
         let mut state = NetState {
             net,
             width,
-            stack: vec![0; 2 * width * FIRST_FRAMES],
+            stack: vec![0; 2 * width * frames],
             top: 0,
             with_dense: vec![0; width],
             finny: None,
@@ -145,6 +174,15 @@ impl<'a> NetState<'a> {
             state.refresh(view, pos.board());
         }
         state
+    }
+
+    /// Reset to `pos` while keeping the grown stack and warmed Finny table.
+    pub(crate) fn reset(&mut self, pos: &Chess) {
+        self.top = 0;
+        let board = pos.board();
+        for view in [Color::White, Color::Black] {
+            self.refresh(view, board);
+        }
     }
 
     /// The accumulator of `view` in the current frame.
@@ -165,11 +203,18 @@ impl<'a> NetState<'a> {
     }
 
     /// Step up one frame, with room for it in the stack; the new frame holds whatever was there.
+    #[inline(always)]
     fn step_up(&mut self) {
         if (self.top + 2) * 2 * self.width > self.stack.len() {
-            self.stack.resize(self.stack.len() * 2, 0);
+            self.grow_stack();
         }
         self.top += 1;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow_stack(&mut self) {
+        self.stack.resize(self.stack.len() * 2, 0);
     }
 
     /// The current frame and the one above it, to build the child from its parent.
@@ -220,7 +265,21 @@ impl NetState<'_> {
                 table.refresh(net, view, king, after, to);
                 continue;
             }
-            let mut changes = pieces[..count].iter();
+            let slice = &pieces[..count];
+            if let &[(p0, sq0, false), (p1, sq1, true)] = slice {
+                let r0 = net.first_row(input_index(view, king, p0.color, p0.role, sq0));
+                let r1 = net.first_row(input_index(view, king, p1.color, p1.role, sq1));
+                sub_add_from(to, from, r0, r1);
+                continue;
+            }
+            if let &[(p0, sq0, false), (p1, sq1, true), (p2, sq2, false)] = slice {
+                let r0 = net.first_row(input_index(view, king, p0.color, p0.role, sq0));
+                let r1 = net.first_row(input_index(view, king, p1.color, p1.role, sq1));
+                let r2 = net.first_row(input_index(view, king, p2.color, p2.role, sq2));
+                sub_add_sub_from(to, from, r0, r1, r2);
+                continue;
+            }
+            let mut changes = slice.iter();
             if let Some(&(piece, square, put)) = changes.next() {
                 let row = net.first_row(input_index(view, king, piece.color, piece.role, square));
                 if put {

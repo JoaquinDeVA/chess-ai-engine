@@ -32,5 +32,4 @@ pub use stats::{IterationInfo, Progress, Stats, StopReason};
 #[cfg(test)]
 use alpha_beta::{alpha_beta, SearchResult};
 #[cfg(test)]
-#[cfg(test)]
 mod tests;

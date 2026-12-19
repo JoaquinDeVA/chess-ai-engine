@@ -19,13 +19,27 @@ pub(crate) fn zobrist(pos: &Chess) -> Key {
 /// Zobrist hash of the position after the legal move `m`, from the hash `current` of `pos`: the
 /// terms the move changes are toggled. The board is only copied after a double pawn push next to
 /// an enemy pawn, to ask whether capturing en passant is legal.
+#[cfg(test)]
 pub(crate) fn zobrist_after(pos: &Chess, current: Key, m: &Move) -> Key {
+    zobrist_after_move(pos, current, m).0
+}
+
+/// Like [`zobrist_after`], also returning whether `pos` had a legal en passant square and the
+/// already-played child position if a double pawn push forced cloning it.
+pub(crate) fn zobrist_after_move(
+    pos: &Chess,
+    current: Key,
+    m: &Move,
+) -> (Key, bool, Option<Chess>) {
     let turn = pos.turn();
     let piece = |square, role: Role, color| Zobrist64::zobrist_for_piece(square, role.of(color)).0;
     let mut key = current ^ Zobrist64::zobrist_for_white_turn().0;
-    if let Some(square) = pos.legal_ep_square() {
+    let ep = pos.legal_ep_square();
+    let had_legal_ep = ep.is_some();
+    if let Some(square) = ep {
         key ^= Zobrist64::zobrist_for_en_passant_file(square.file()).0;
     }
+    let mut preplayed = None;
     // The squares whose castling rook loses its right, and whether the king moves.
     let (touched, king_moves) = match *m {
         Move::Normal {
@@ -51,6 +65,7 @@ pub(crate) fn zobrist_after(pos: &Chess, current: Key, m: &Move) -> Key {
                     if let Some(square) = child.legal_ep_square() {
                         key ^= Zobrist64::zobrist_for_en_passant_file(square.file()).0;
                     }
+                    preplayed = Some(child);
                 }
             }
             (
@@ -76,7 +91,8 @@ pub(crate) fn zobrist_after(pos: &Chess, current: Key, m: &Move) -> Key {
         Move::Put { .. } => unreachable!("standard chess has no drops"),
     };
     let castles = pos.castles();
-    if castles.castling_rights().any() {
+    let rights = castles.castling_rights();
+    if rights.any() && (king_moves || (rights & touched).any()) {
         for color in Color::ALL {
             for side in CastlingSide::ALL {
                 let lost = castles
@@ -88,7 +104,7 @@ pub(crate) fn zobrist_after(pos: &Chess, current: Key, m: &Move) -> Key {
             }
         }
     }
-    key
+    (key, had_legal_ep, preplayed)
 }
 
 /// Zobrist hash of the position after a null move, from the hash `current` of `pos`.

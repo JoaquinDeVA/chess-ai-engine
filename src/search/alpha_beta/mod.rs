@@ -29,7 +29,7 @@ use super::memory::Memory;
 use super::options::Options;
 use super::scores::{INFINITE, MATE};
 use crate::board::{legal_moves, move_id, GameState, MoveId, Outcome};
-use crate::eval::{Net, EVAL_LIMIT};
+use crate::eval::{Net, NetState, EVAL_LIMIT};
 use position::EvaluatedPosition;
 use principal_variation::PrincipalVariation;
 
@@ -170,9 +170,9 @@ impl Budget<'_> {
     }
 }
 
-struct Search<'a> {
+struct Search<'a, 'b> {
     /// The position of the node being searched and the evaluation that follows its moves.
-    position: EvaluatedPosition<'a>,
+    position: EvaluatedPosition<'a, 'b>,
     memory: &'a mut Memory,
     options: &'a Options,
     budget: Budget<'a>,
@@ -180,13 +180,13 @@ struct Search<'a> {
     root_rotation: usize,
     /// Deepest ply reached in this search (including quiescence).
     seldepth: usize,
-    /// Nodes spent under each root move, by move id (the clock reads how settled the best one is).
-    root_nodes: Vec<(MoveId, u64)>,
-    /// The line each node found best, the one of the root being the answer.
-    pv: PrincipalVariation,
+    /// Nodes spent under each root move, by move id (`None` for helper threads).
+    root_nodes: Option<&'a mut Vec<(MoveId, u64)>>,
+    /// The line each node found best, the one of the root being the answer (`None` for helpers).
+    pv: Option<&'a mut PrincipalVariation>,
 }
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Value of a finished game for the side to move: a mate counts the plies to it, so that
     /// quicker wins and slower losses are preferred.
     fn terminal_value(&self, outcome: Outcome, ply: i32) -> i32 {
@@ -239,10 +239,29 @@ pub struct SearchResult {
     pub pv: Vec<Move>,
 }
 
+/// Reusable per-thread scratch storage kept across iterative-deepening iterations.
+pub(in crate::search) struct SearchScratch<'a> {
+    net: NetState<'a>,
+    pv: Option<PrincipalVariation>,
+    root_nodes: Option<Vec<(MoveId, u64)>>,
+}
+
+impl<'a> SearchScratch<'a> {
+    /// Scratch storage for the main thread (tracks PV and root node shares) or a helper thread.
+    pub(in crate::search) fn new(net: &'a Net, pos: &Chess, track_pv: bool) -> SearchScratch<'a> {
+        SearchScratch {
+            net: NetState::for_search(net, pos),
+            pv: track_pv.then(PrincipalVariation::new),
+            root_nodes: track_pv.then(Vec::new),
+        }
+    }
+}
+
 /// One alpha-beta search of exactly `max_depth` plies.
 ///
 /// The search is cut when the elapsed time passes the hard limit of `control` or `control.stop` is raised:
 /// it is then flagged as truncated and stores nothing in the table from then on.
+#[cfg(test)]
 pub fn alpha_beta(
     state: &mut GameState,
     net: &Net,
@@ -251,57 +270,95 @@ pub fn alpha_beta(
     max_depth: i32,
     control: &Control,
 ) -> SearchResult {
-    rotated_alpha_beta(state, net, memory, options, max_depth, control, 0)
+    let mut scratch = SearchScratch::new(net, state.pos(), true);
+    rotated_alpha_beta_with_scratch(
+        state,
+        &mut scratch,
+        memory,
+        options,
+        max_depth,
+        control,
+        0,
+        false,
+    )
 }
 
-/// [`alpha_beta`] for a helper thread of Lazy SMP, which turns the moves of the root `rotation`
-/// places so the helpers do not all search the same subtree.
-pub(in crate::search) fn rotated_alpha_beta(
+/// [`alpha_beta`] reusing `scratch` across iterative-deepening iterations.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::search) fn rotated_alpha_beta_with_scratch(
     state: &mut GameState,
-    net: &Net,
+    scratch: &mut SearchScratch<'_>,
     memory: &mut Memory,
     options: &Options,
     max_depth: i32,
     control: &Control,
     rotation: usize,
+    reset_net: bool,
 ) -> SearchResult {
     let root: Chess = state.pos().clone();
-    let mut search = Search {
-        position: EvaluatedPosition::new(state, net),
-        memory,
-        options,
-        budget: Budget {
-            control,
-            nodes: 0,
-            truncated: false,
-            next_clock_check: 0,
-        },
-        root_rotation: rotation,
-        seldepth: 0,
-        root_nodes: Vec::new(),
-        pv: PrincipalVariation::new(),
-    };
-    let context = NodeContext::new(&search.position, 0, root.is_check());
-    let (value, best) = search.node(Window::FULL, max_depth, context);
-    let best_nodes: u64 = search
-        .root_nodes
-        .iter()
-        .filter(|&&(id, _)| Some(id) == best)
-        .map(|&(_, nodes)| nodes)
-        .sum();
-    let best_share = best_nodes as f64 / search.budget.nodes.max(1) as f64;
-    let mut line = search.pv.root_line().to_vec();
-    if line.is_empty() {
-        line.extend(best);
+    if reset_net {
+        scratch.net.reset(&root);
     }
-    let pv = playable_line(&root, &line);
+    if let Some(pv) = scratch.pv.as_mut() {
+        pv.reset();
+    }
+    if let Some(root_nodes) = scratch.root_nodes.as_mut() {
+        root_nodes.clear();
+    }
+    let ((value, best), nodes, seldepth, truncated) = {
+        let mut search = Search {
+            position: EvaluatedPosition::from_net_state(state, &mut scratch.net),
+            memory,
+            options,
+            budget: Budget {
+                control,
+                nodes: 0,
+                truncated: false,
+                next_clock_check: 0,
+            },
+            root_rotation: rotation,
+            seldepth: 0,
+            root_nodes: scratch.root_nodes.as_mut(),
+            pv: scratch.pv.as_mut(),
+        };
+        let context = NodeContext::new(&search.position, 0, root.is_check());
+        let outcome = search.node(Window::FULL, max_depth, context);
+        (
+            outcome,
+            search.budget.nodes,
+            search.seldepth,
+            search.budget.truncated,
+        )
+    };
+
+    let best_share = match scratch.root_nodes.as_deref() {
+        Some(root_nodes) => {
+            let best_nodes: u64 = root_nodes
+                .iter()
+                .filter(|&&(id, _)| Some(id) == best)
+                .map(|&(_, n)| n)
+                .sum();
+            best_nodes as f64 / nodes.max(1) as f64
+        }
+        None => 0.0,
+    };
+    let pv = match scratch.pv.as_ref() {
+        Some(pv_table) => {
+            let mut line = pv_table.root_line().to_vec();
+            if line.is_empty() {
+                line.extend(best);
+            }
+            playable_line(&root, &line)
+        }
+        None => Vec::new(),
+    };
     let best = best.and_then(|id| legal_moves(&root).into_iter().find(|m| move_id(m) == id));
     SearchResult {
         value,
         best,
-        nodes: search.budget.nodes,
-        seldepth: search.seldepth,
-        truncated: search.budget.truncated,
+        nodes,
+        seldepth,
+        truncated,
         best_share,
         pv,
     }

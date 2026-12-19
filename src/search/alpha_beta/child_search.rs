@@ -12,7 +12,7 @@ pub(super) enum Reducible {
     Yes { favorable_history: bool },
 }
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Value of the `child` just played (the `index`-th move of a node with `depth_remaining`
     /// plies left and the window `window`).
     ///
@@ -39,7 +39,7 @@ impl Search<'_> {
             if reduction_plies > 0 {
                 let reduced = depth_remaining - 1 - reduction_plies;
                 let shallow = self.child_value(null_window, reduced, child);
-                if shallow <= window.alpha {
+                if self.budget.truncated || shallow <= window.alpha {
                     return shallow;
                 }
             }

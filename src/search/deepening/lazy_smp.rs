@@ -6,7 +6,7 @@ use shakmaty::Move;
 
 use crate::board::GameState;
 use crate::eval::Net;
-use crate::search::alpha_beta::rotated_alpha_beta;
+use crate::search::alpha_beta::{rotated_alpha_beta_with_scratch, SearchScratch};
 use crate::search::control::Control;
 use crate::search::memory::Memory;
 use crate::search::options::*;
@@ -46,6 +46,8 @@ pub(super) fn helper(
         SKIP_PHASE[index % SKIP_PHASE.len()],
     );
     let (mut nodes, mut depth, mut last) = (0, 1, None);
+    let mut scratch = SearchScratch::new(net, state.pos(), false);
+    let mut first = true;
     while !control.stop.is_some_and(|flag| flag.load(Relaxed)) {
         depth = depth.max(role.main_depth.load(Relaxed));
         if depth > control.max_depth {
@@ -55,15 +57,17 @@ pub(super) fn helper(
             depth += 1;
             continue;
         }
-        let result = rotated_alpha_beta(
+        let result = rotated_alpha_beta_with_scratch(
             state,
-            net,
+            &mut scratch,
             memory,
             options,
             depth as i32,
             control,
             role.number,
+            !first,
         );
+        first = false;
         nodes += result.nodes;
         if result.truncated {
             break;

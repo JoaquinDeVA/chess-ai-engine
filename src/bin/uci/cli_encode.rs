@@ -105,12 +105,19 @@ fn run_once() -> Result<(), String> {
 /// Stream: batches of `u32 LE count` + `count` lines; one reply per batch, until EOF or count 0.
 fn run_stream() -> Result<(), String> {
     let mut stdin = io::stdin().lock();
-    let mut out = io::stdout().lock();
+    let mut out = io::BufWriter::new(io::stdout().lock());
     let io_err = |e: io::Error| e.to_string();
     loop {
         let mut head = [0u8; 4];
-        if stdin.read_exact(&mut head).is_err() {
-            return Ok(());
+        let mut read_total = 0;
+        while read_total < head.len() {
+            match stdin.read(&mut head[read_total..]) {
+                Ok(0) if read_total == 0 => return Ok(()),
+                Ok(0) => return Err("stdin ended in the middle of a batch count header".into()),
+                Ok(n) => read_total += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.to_string()),
+            }
         }
         let count = u32::from_le_bytes(head) as usize;
         if count == 0 {

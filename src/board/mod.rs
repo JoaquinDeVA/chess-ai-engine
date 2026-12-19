@@ -23,4 +23,4 @@ pub(crate) use noisy::noisy_moves;
 pub(crate) use notation::{fen_of, parse_move, position_from_fen};
 pub use notation::{uci_string, START_FEN};
 pub(crate) use tactics::{gives_check, is_noisy, least_valuable_attacker, piece_value};
-pub(crate) use zobrist::{zobrist, zobrist_after, Key};
+pub(crate) use zobrist::{zobrist, zobrist_after_move, Key};

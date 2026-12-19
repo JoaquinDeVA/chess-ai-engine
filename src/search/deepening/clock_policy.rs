@@ -94,9 +94,9 @@ fn game_horizon(move_number: u32) -> f64 {
 /// settled the best move is (`soft_scale`), has passed, or the next iteration is not worth starting. The caller
 /// asks only from `MIN_DEPTH` on, so the move always comes from a minimum of real search.
 pub(super) fn budget_spent(control: &Control, scale: f64, seconds: f64) -> bool {
-    let clock = control.clock;
+    let elapsed = (control.clock)();
     let soft = control.limits.scaled_soft(scale);
-    clock() >= soft || !next_iteration_fits(clock(), seconds, control.limits.hard(), soft)
+    elapsed >= soft || !next_iteration_fits(elapsed, seconds, control.limits.hard(), soft)
 }
 
 /// Factor of the soft limit after an iteration of `depth` whose best move has held `stable_iterations`

@@ -10,12 +10,33 @@ use crate::board::{fen_of, parse_move};
 /// The first four fields of a FEN (placement, side to move, castling, en passant): the key of the
 /// book, which lets transpositions hit the same entry.
 fn fen_key(fen: &str) -> String {
-    fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+    let mut fields = fen.split_whitespace();
+    let mut out = String::with_capacity(fen.len().min(64));
+    for i in 0..4 {
+        let Some(field) = fields.next() else {
+            break;
+        };
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(field);
+    }
+    out
 }
 
 /// Whether `fen` is already its own [`fen_key`].
 fn is_key(fen: &str) -> bool {
-    fen.split(' ').count() == 4 && fen.split(' ').all(|field| !field.is_empty())
+    let mut count = 0usize;
+    for field in fen.split(' ') {
+        if field.is_empty() {
+            return false;
+        }
+        count += 1;
+        if count > 4 {
+            return false;
+        }
+    }
+    count == 4
 }
 
 /// Read-only opening book. If a position appears more than once the first entry wins.

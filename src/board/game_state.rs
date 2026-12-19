@@ -3,7 +3,7 @@
 use shakmaty::{Chess, Color, Move, Position, Role};
 
 use super::zobrist::zobrist_after_null;
-use super::{has_legal_move, parse_move, position_from_fen, zobrist, zobrist_after, Key};
+use super::{has_legal_move, parse_move, position_from_fen, zobrist, zobrist_after_move, Key};
 
 /// Halfmoves without a capture or pawn move at which the game is drawn.
 pub(crate) const FIFTY_MOVE_HALFMOVES: u32 = 100;
@@ -35,12 +35,14 @@ struct Undo {
 impl GameState {
     /// A state whose history is just the position itself.
     pub(crate) fn new(pos: Chess) -> GameState {
+        let mut keys = Vec::with_capacity(256);
+        keys.push(zobrist(&pos));
         GameState {
-            keys: vec![zobrist(&pos)],
+            keys,
             pos,
             irreversible_from: 0,
             has_repeated: false,
-            undo_stack: Vec::new(),
+            undo_stack: Vec::with_capacity(128),
         }
     }
 
@@ -83,18 +85,30 @@ impl GameState {
 
     /// Play a legal move, extending the history.
     pub(crate) fn apply(&mut self, m: Move) {
-        let key = zobrist_after(&self.pos, self.keys[self.keys.len() - 1], &m);
-        self.apply_keyed(m, key);
+        let (key, had_legal_ep, preplayed) =
+            zobrist_after_move(&self.pos, self.keys[self.keys.len() - 1], &m);
+        self.apply_precomputed(m, key, had_legal_ep, preplayed);
     }
 
-    /// Like apply, with the key after the move already computed (`key` must be that of the
-    /// position after `m`; debug builds check it).
-    pub(crate) fn apply_keyed(&mut self, m: Move, key: Key) {
+    /// Like apply, reusing the key, previous en-passant flag, and (when already cloned) child
+    /// position computed by [`zobrist_after_move`].
+    pub(crate) fn apply_precomputed(
+        &mut self,
+        m: Move,
+        key: Key,
+        had_legal_ep: bool,
+        preplayed: Option<Chess>,
+    ) {
         let rights = self.pos.castles().castling_rights();
-        let had_legal_ep = self.pos.legal_ep_square().is_some();
-        let previous = self.pos.clone();
         let zeroing = m.role() == Role::Pawn || m.is_capture();
-        self.pos.play_unchecked(m);
+        let previous = match preplayed {
+            Some(child) => std::mem::replace(&mut self.pos, child),
+            None => {
+                let prev = self.pos.clone();
+                self.pos.play_unchecked(m);
+                prev
+            }
+        };
         debug_assert_eq!(
             key,
             zobrist(&self.pos),
@@ -175,7 +189,7 @@ impl GameState {
     /// Like [`GameState::outcome`] for a side to move that is not in check, which can only draw,
     /// without listing its moves.
     pub(crate) fn is_drawn_out_of_check(&self) -> bool {
-        !has_legal_move(&self.pos) || self.drawn_by_rule()
+        self.drawn_by_rule() || !has_legal_move(&self.pos)
     }
 
     /// Draws that do not depend on the legal moves.
@@ -193,7 +207,16 @@ impl GameState {
         }
         let current = self.key();
         let history = &self.keys[self.irreversible_from..];
-        history.iter().filter(|&&k| k == current).count() >= 3
+        let mut count = 0usize;
+        for &k in history.iter().rev().step_by(2) {
+            if k == current {
+                count += 1;
+                if count >= 3 {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 

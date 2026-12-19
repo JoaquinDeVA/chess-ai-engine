@@ -174,7 +174,7 @@ pub fn set_param(name: &str, value: &str) -> Result<(), String> {
     let (index, param) = PARAMS
         .iter()
         .enumerate()
-        .find(|(_, param)| param.name == name)
+        .find(|(_, param)| param.name.eq_ignore_ascii_case(name))
         .ok_or_else(|| format!("unknown option {name:?}"))?;
     let value: i32 = value
         .parse()

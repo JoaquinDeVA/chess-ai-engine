@@ -290,7 +290,7 @@ mod tests {
         let a = quiet(Square::B1, Square::C3);
         let b = quiet(Square::G1, Square::F3);
         let c = quiet(Square::A2, Square::A3);
-        let history = History::default();
+        let mut history = History::default();
         history.reward(Color::White, &c, 4);
         history.reward(Color::White, &b, 2);
         let picker = picker_of(&[a, b, c], &[move_id(&a)], &history);
@@ -344,7 +344,7 @@ mod tests {
     fn a_promotion_without_capture_comes_before_quiet_moves_with_history() {
         let pos = position("7k/4P3/8/8/8/8/8/4K3 w - - 0 1");
         let moves: Vec<Move> = pos.legal_moves().into_iter().collect();
-        let history = History::default();
+        let mut history = History::default();
         for m in moves.iter().filter(|m| !m.is_promotion()) {
             history.reward(Color::White, m, 6);
         }

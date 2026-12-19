@@ -7,7 +7,7 @@ use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
 use crate::board::gives_check;
 use crate::search::params;
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Reverse futility: a static value far beyond the bound, in a window of no width and not in
     /// check, is taken as the value of the node.
     pub(super) fn reverse_futility_value(
@@ -73,18 +73,15 @@ impl Search<'_> {
         None
     }
 
-    /// The static value that the shallow pruning of the quiet moves compares against, `None` when
-    /// the node is not shallow: in check, too deep, or with bounds in the range of the mates.
-    pub(super) fn futility_value(
-        &mut self,
-        context: &mut NodeContext,
+    /// Whether quiet moves in this node may be futility-pruned (the static value itself is
+    /// evaluated lazily only after the first move fails to cut).
+    pub(super) fn can_futility(
+        &self,
+        context: &NodeContext,
         depth_remaining: i32,
         window: Window,
-    ) -> Option<i32> {
-        let shallow = !context.in_check
-            && depth_remaining <= params::shallow_up_to_depth()
-            && window.is_eval();
-        shallow.then(|| self.cached_static_value(context))
+    ) -> bool {
+        !context.in_check && depth_remaining <= params::shallow_up_to_depth() && window.is_eval()
     }
 
     /// Whether the quiet move `m` is skipped: the static value is so far from the (current)

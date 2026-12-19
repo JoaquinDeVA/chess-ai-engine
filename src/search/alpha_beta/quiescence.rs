@@ -2,12 +2,15 @@
 
 use shakmaty::{Move, MoveList, Position};
 
+use super::principal_variation::MAX_PLY;
 use super::{NodeContext, Search, Window};
-use crate::board::{has_legal_move, legal_moves, noisy_moves};
+#[cfg(feature = "search-diagnostics")]
+use crate::board::has_legal_move;
+use crate::board::{legal_moves, noisy_moves};
 use crate::search::ordering::{see_ge, NoisyPicker};
 use crate::search::scores::INFINITE;
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Value of a position at or past the horizon: the end of the game, or else forced evasions
     /// in check, otherwise captures and promotions. Out of check the moves are listed only when
     /// they are going to be searched.
@@ -18,6 +21,13 @@ impl Search<'_> {
         context: &NodeContext,
     ) -> i32 {
         self.seldepth = self.seldepth.max(context.ply as usize);
+        if context.ply as usize >= MAX_PLY {
+            return self.static_value();
+        }
+        if self.budget.out_of_budget() {
+            self.budget.truncated = true;
+            return self.static_value();
+        }
         if context.in_check {
             let evasions = legal_moves(self.position.pos());
             if let Some(value) = self.finished_game_value(&evasions, context.ply) {
@@ -32,6 +42,7 @@ impl Search<'_> {
             );
         }
         if self.position.is_drawn_out_of_check() {
+            #[cfg(feature = "search-diagnostics")]
             if has_legal_move(self.position.pos()) {
                 self.count_repetition_draw();
             }
@@ -63,7 +74,7 @@ impl Search<'_> {
             if !context.in_check && !see_ge(self.position.pos(), &m, 0) {
                 continue;
             }
-            let undo = self.position.apply(m, &self.memory.table);
+            let undo = self.position.apply(m);
             self.budget.nodes += 1;
             self.memory.diagnostics.quiescence_node();
             let in_check = self.position.pos().is_check();

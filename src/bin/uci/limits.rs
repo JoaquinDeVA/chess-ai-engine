@@ -87,17 +87,21 @@ pub fn parse_go_with_overhead(
             }
             continue;
         }
-        let value = words.next().ok_or(format!("go {key} needs a value"))?;
+        let mut next_value = || {
+            words
+                .next()
+                .ok_or_else(|| format!("go {key} needs a value"))
+        };
         match key {
-            "depth" => depth = Some(number(value)?),
-            "mate" => mate = Some(number::<usize>(value)?),
-            "nodes" => nodes = Some(number(value)?),
-            "movetime" => move_time = Some(seconds(value)?),
-            "wtime" => white_time = Some(seconds(value)?),
-            "btime" => black_time = Some(seconds(value)?),
-            "winc" => white_increment = seconds(value)?,
-            "binc" => black_increment = seconds(value)?,
-            "movestogo" => moves_to_go = Some(number(value)?),
+            "depth" => depth = Some(number(next_value()?)?),
+            "mate" => mate = Some(number::<usize>(next_value()?)?),
+            "nodes" => nodes = Some(number(next_value()?)?),
+            "movetime" => move_time = Some(seconds(next_value()?)?),
+            "wtime" => white_time = Some(seconds(next_value()?)?),
+            "btime" => black_time = Some(seconds(next_value()?)?),
+            "winc" => white_increment = seconds(next_value()?)?,
+            "binc" => black_increment = seconds(next_value()?)?,
+            "movestogo" => moves_to_go = Some(number(next_value()?)?),
             _ => {}
         }
     }
@@ -222,5 +226,12 @@ mod tests {
     fn a_clock_that_ran_out_is_no_time() {
         let limits = parse_go(&["wtime", "-50", "btime", "1000"], true, 1).unwrap();
         assert!(limits.time.hard().is_finite());
+    }
+
+    #[test]
+    fn unknown_go_tokens_do_not_swallow_the_next_key() {
+        let limits = parse_go(&["foo", "depth", "3"], true, 1).unwrap();
+        assert_eq!(limits.max_depth, 3);
+        assert!(limits.bounded());
     }
 }

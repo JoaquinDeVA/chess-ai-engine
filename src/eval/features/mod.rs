@@ -11,8 +11,8 @@ mod threats;
 pub use encode::{encode, Encoded};
 pub use threats::THREAT_INPUTS;
 
-use shakmaty::{Chess, Color, Role, Square};
-use threats::threats;
+use shakmaty::{Color, Role, Square};
+pub(in crate::eval) use threats::threats_q128;
 
 /// Name of the inputs of the network, the `features` of its model file.
 pub const FEATURES: &str = "pst_threats_kb8";
@@ -86,12 +86,6 @@ pub(in crate::eval) fn input_index(
         base += OPPONENT_PIECE_BLOCK;
     }
     bucket * BUCKET_STRIDE + base
-}
-
-/// The dense inputs of `pos` (the threats), each with its row of the first layer; they are not
-/// pieces, so they are computed from the board at every evaluation.
-pub(in crate::eval) fn dense_inputs(pos: &Chess) -> impl Iterator<Item = (usize, f32)> {
-    (PIECE_INPUTS..).zip(threats(pos))
 }
 
 #[cfg(test)]

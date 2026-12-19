@@ -720,3 +720,41 @@ fn bench_1_has_exact_expected_node_count() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("total nodes 51655"), "{text}");
 }
+
+#[test]
+fn book_still_hits_after_an_out_of_book_position() {
+    let book = TempFile::new(
+        "book_latch.json",
+        r#"{"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -": "a2a3"}"#,
+    );
+    let mut engine = Engine::start();
+    engine.send(&format!("setoption name Book value {}", book.path()));
+    engine.send("position fen 4k3/8/8/8/8/8/8/4K2R w - - 0 1");
+    engine.send("go depth 1");
+    engine.wait_for("bestmove");
+    engine.send("position startpos");
+    engine.send("go depth 1");
+    assert_eq!(engine.wait_for("bestmove"), "bestmove a2a3");
+}
+
+#[test]
+fn node_limit_stops_tactical_quiescence_overshoot() {
+    let mut engine = Engine::start();
+    engine
+        .send("position fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
+    engine.send("go nodes 1000");
+    let mut last_nodes = 0u64;
+    loop {
+        let line = engine.wait_for("");
+        if let Some(rest) = line.strip_prefix("info depth ") {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            if let Some(idx) = words.iter().position(|w| *w == "nodes") {
+                last_nodes = words[idx + 1].parse().unwrap();
+            }
+        }
+        if line.starts_with("bestmove") {
+            break;
+        }
+    }
+    assert!(last_nodes <= 1050, "last_nodes={last_nodes}");
+}

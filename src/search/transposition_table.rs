@@ -124,13 +124,13 @@ impl Table {
         let slots = unsafe { Box::<[Slot]>::new_zeroed_slice(count).assume_init() };
         #[cfg(target_os = "linux")]
         advise_hugepage(slots.as_ptr().cast::<u8>(), count * SLOT_BYTES);
-        let table = Table {
+        let mut table = Table {
             slots,
             age: AtomicU8::new(0),
         };
         // The allocator may hand out zeroed pages that are not yet in memory: writing them here
         // keeps the page faults out of the first search.
-        table.clear();
+        table.clear_mut();
         table
     }
 
@@ -139,8 +139,30 @@ impl Table {
         self.age.fetch_add(1, Relaxed);
     }
 
+    /// Empty the table with exclusive access, using byte-slice fills so LLVM emits `memset`.
+    pub fn clear_mut(&mut self) {
+        *self.age.get_mut() = 0;
+        let threads = clear_thread_count(self.slots.len());
+        let len = self.slots.len() * SLOT_BYTES;
+        // SAFETY: `Slot` is `#[repr(C, align(16))]` wrapping `[AtomicU64; 2]`; with `&mut self`
+        // no concurrent access can exist and all-zero bytes are valid empty slots.
+        let bytes =
+            unsafe { std::slice::from_raw_parts_mut(self.slots.as_mut_ptr().cast::<u8>(), len) };
+        if threads <= 1 {
+            bytes.fill(0);
+            return;
+        }
+        let chunk = bytes.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            for part in bytes.chunks_mut(chunk) {
+                scope.spawn(move || part.fill(0));
+            }
+        });
+    }
+
     /// Empty the table. A large one is zeroed by several threads, each on its own chunk.
     pub fn clear(&self) {
+        self.age.store(0, Relaxed);
         fn zero(slots: &[Slot]) {
             for slot in slots {
                 for word in &slot.0 {
@@ -148,14 +170,7 @@ impl Table {
                 }
             }
         }
-        let threads = if self.slots.len() >= PARALLEL_CLEAR_SLOTS {
-            std::thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(1)
-                .min(8)
-        } else {
-            1
-        };
+        let threads = clear_thread_count(self.slots.len());
         if threads <= 1 {
             zero(&self.slots);
             return;
@@ -265,6 +280,18 @@ impl Table {
         }
         let (entry, age) = decode(data);
         Some(((check ^ data, entry), age))
+    }
+}
+
+/// The number of threads to use when zeroing `slot_count` slots.
+fn clear_thread_count(slot_count: usize) -> usize {
+    if slot_count >= PARALLEL_CLEAR_SLOTS {
+        std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1)
+            .min(8)
+    } else {
+        1
     }
 }
 

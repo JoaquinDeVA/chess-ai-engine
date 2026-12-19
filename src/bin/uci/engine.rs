@@ -12,7 +12,7 @@ use shakmaty::Color;
 
 use crate::limits::parse_go_with_overhead;
 use crate::position::{self, UciPosition};
-use crate::search_job::{RunningSearch, SearchConfig};
+use crate::search_job::{emit, RunningSearch, SearchConfig};
 
 /// The network compiled in: `models/<name>/model.json`.
 macro_rules! model_name {
@@ -42,6 +42,7 @@ fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<us
 
 /// Settings changed with `setoption`.
 struct EngineSettings {
+    hash_mb: usize,
     threads: usize,
     /// The `Ponder` option: the client will ponder, so each move may take longer.
     ponder: bool,
@@ -59,7 +60,6 @@ struct EngineSettings {
     /// The compiled-in network, to go back to it without parsing it again.
     embedded: Arc<Net>,
     book: Option<OpeningBook>,
-    in_book: bool,
 }
 
 pub fn load_embedded_model() -> Result<Net, String> {
@@ -78,6 +78,7 @@ pub struct UciEngine {
 impl UciEngine {
     pub fn new(net: Arc<Net>) -> Self {
         let settings = EngineSettings {
+            hash_mb: DEFAULT_HASH_MB,
             threads: 1,
             ponder: false,
             move_overhead_ms: DEFAULT_MOVE_OVERHEAD_MS,
@@ -90,7 +91,6 @@ impl UciEngine {
             embedded: net.clone(),
             net,
             book: None,
-            in_book: false,
         };
         Self {
             settings,
@@ -121,7 +121,7 @@ impl UciEngine {
         match command {
             "uci" => self.identify(),
             "debug" => self.set_debug(args),
-            "isready" => println!("readyok"),
+            "isready" => emit("readyok"),
             "ucinewgame" => self.new_game(),
             "setoption" => self.set_option(args),
             "eval" => self.print_evaluation(),
@@ -140,45 +140,47 @@ impl UciEngine {
     }
 
     fn identify(&self) {
-        println!("id name chess_core");
-        println!("id author JoaquinDeVA");
-        println!(
+        emit("id name chess_core");
+        emit("id author JoaquinDeVA");
+        emit(&format!(
             "option name Hash type spin default {DEFAULT_HASH_MB} min {} max {}",
             HASH_MB.start(),
             HASH_MB.end()
-        );
-        println!(
+        ));
+        emit(&format!(
             "option name Threads type spin default 1 min {} max {}",
             THREADS.start(),
             THREADS.end()
-        );
-        println!("option name Ponder type check default false");
-        println!(
+        ));
+        emit("option name Ponder type check default false");
+        emit(&format!(
             "option name Move Overhead type spin default {DEFAULT_MOVE_OVERHEAD_MS} min {} max {}",
             MOVE_OVERHEAD_MS.start(),
             MOVE_OVERHEAD_MS.end()
-        );
-        println!("option name Clear Hash type button");
-        println!("option name UCI_ShowWDL type check default false");
-        println!("option name OwnBook type check default true");
-        println!("option name Book type string default");
-        println!("option name ModelsDir type string default");
-        println!("option name Model type string default {MODEL_NAME}");
+        ));
+        emit("option name Clear Hash type button");
+        emit("option name UCI_ShowWDL type check default false");
+        emit("option name OwnBook type check default true");
+        emit("option name Book type string default");
+        emit("option name ModelsDir type string default");
+        emit(&format!(
+            "option name Model type string default {MODEL_NAME}"
+        ));
         #[cfg(feature = "tune")]
         for p in chess_core::search::PARAMS {
-            println!(
+            emit(&format!(
                 "option name {} type spin default {} min {} max {}",
                 p.name, p.default, p.min, p.max
-            );
+            ));
         }
-        println!("uciok");
+        emit("uciok");
     }
 
     fn set_debug(&mut self, args: &[&str]) {
         match args.first().copied() {
             Some("on") => {
                 self.settings.debug = true;
-                println!("info string debug on");
+                emit("info string debug on");
             }
             Some("off") => self.settings.debug = false,
             _ => {}
@@ -187,7 +189,6 @@ impl UciEngine {
 
     fn new_game(&mut self) {
         self.abandon_search();
-        self.settings.in_book = self.settings.book.is_some();
         if let Some(memory) = self.memory.as_mut() {
             memory.clear();
         }
@@ -196,7 +197,7 @@ impl UciEngine {
     fn set_option(&mut self, args: &[&str]) {
         self.abandon_search();
         if let Err(error) = self.apply_option(args) {
-            println!("info string {error}");
+            emit(&format!("info string {error}"));
         }
     }
 
@@ -210,8 +211,18 @@ impl UciEngine {
         let name = name.strip_prefix("name ").unwrap_or(name).trim();
         // The names of the options do not distinguish upper and lower case (UCI).
         match name.to_ascii_lowercase().as_str() {
-            // The table is built again with the new size.
-            "hash" => self.memory = Some(Memory::new(in_range("Hash", &HASH_MB, value)?)),
+            // Reuse the existing allocation when the size is unchanged.
+            "hash" => {
+                let mb = in_range("Hash", &HASH_MB, value)?;
+                if mb == self.settings.hash_mb {
+                    if let Some(memory) = self.memory.as_mut() {
+                        memory.clear();
+                    }
+                } else {
+                    self.memory = Some(Memory::new(mb));
+                    self.settings.hash_mb = mb;
+                }
+            }
             "clear hash" => {
                 if let Some(memory) = self.memory.as_mut() {
                     memory.clear();
@@ -260,7 +271,6 @@ impl UciEngine {
                     "" | "<empty>" => None,
                     path => Some(OpeningBook::load(Path::new(path))?),
                 };
-                self.settings.in_book = self.settings.book.is_some();
             }
             #[cfg(feature = "tune")]
             _ => chess_core::search::set_param(name, value)?,
@@ -272,11 +282,11 @@ impl UciEngine {
 
     fn print_evaluation(&self) {
         match self.position.state() {
-            Ok(state) => println!(
+            Ok(state) => emit(&format!(
                 "info string eval {:.6}",
                 NetState::new(&self.settings.net, state.pos()).evaluate(state.pos(), Color::White)
-            ),
-            Err(error) => println!("info string {error}"),
+            )),
+            Err(error) => emit(&format!("info string {error}")),
         }
     }
 
@@ -291,7 +301,7 @@ impl UciEngine {
             }
             _ => {
                 let error = "position needs startpos or a fen of six fields";
-                println!("info string {error}");
+                emit(&format!("info string {error}"));
                 // The next `go` must not search the position before this one.
                 self.position = UciPosition::invalid(error);
             }
@@ -325,7 +335,7 @@ impl UciEngine {
         let direct = !limits.ponder && limits.bounded() && !restricted;
         if direct {
             if let Some(best) = self.book_move() {
-                println!("info string book\nbestmove {best}");
+                emit(&format!("info string book\nbestmove {best}"));
                 return;
             }
         }
@@ -352,7 +362,7 @@ impl UciEngine {
     /// A `go` that cannot be searched still gets its `bestmove`, so a client that waits for it
     /// does not wait for ever.
     fn refuse_go(error: &str) {
-        println!("info string {error}\nbestmove 0000");
+        emit(&format!("info string {error}\nbestmove 0000"));
     }
 
     /// The legal moves `searchmoves` names; `None` if it names none or the position is invalid
@@ -404,23 +414,16 @@ impl UciEngine {
         }
     }
 
-    fn book_move(&mut self) -> Option<String> {
+    fn book_move(&self) -> Option<String> {
         if !self.settings.own_book {
             return None;
         }
         let state = self.position.state().ok()?;
-        if self.settings.in_book {
-            match self
-                .settings
-                .book
-                .as_ref()
-                .and_then(|book| book.lookup(state.pos()))
-            {
-                Some(m) => return Some(uci_string(&m)),
-                None => self.settings.in_book = false,
-            }
-        }
-        None
+        self.settings
+            .book
+            .as_ref()
+            .and_then(|book| book.lookup(state.pos()))
+            .map(|m| uci_string(&m))
     }
 }
 

@@ -90,14 +90,41 @@ fn en_prise(board: &Board, attacker: Color, attacks: &Attacks, defences: Bitboar
         ),
         (1, free & pawns),
     ];
-    let best = by_gain
-        .iter()
-        .find(|(_, set)| set.any())
-        .map_or(0, |&(gain, _)| gain);
-    let won = by_gain
-        .iter()
-        .fold(Bitboard::EMPTY, |all, &(_, set)| all | set);
+    let mut best = 0;
+    let mut won = Bitboard::EMPTY;
+    for (gain, set) in by_gain {
+        if best == 0 && set.any() {
+            best = gain;
+        }
+        won |= set;
+    }
     (best, won.count() as i32)
+}
+
+/// Exact `1/128` fixed-point values matching `((gain as f64 / 9.0) as f32 * 128.0).round() as i32`.
+const GAIN_Q128: [i32; 10] = [0, 14, 28, 43, 57, 71, 85, 100, 114, 128];
+
+/// The five threat inputs already quantized to `1/128` integer steps, avoiding float round-trips
+/// in the hot evaluation path.
+pub(in crate::eval) fn threats_q128(pos: &Chess) -> [i32; THREAT_INPUTS] {
+    let (mover_attacks, opponent_attacks) = attacks_of_both(pos);
+    let mover = pos.turn();
+    let board = pos.board();
+    let (mover_gain, mover_count) = en_prise(board, mover, &mover_attacks, opponent_attacks.all);
+    let (opponent_gain, opponent_count) =
+        en_prise(board, !mover, &opponent_attacks, mover_attacks.all);
+    let king = board.king_of(mover).expect("a king per side");
+    [
+        GAIN_Q128[mover_gain as usize],
+        GAIN_Q128[opponent_gain as usize],
+        mover_count * 32,
+        opponent_count * 32,
+        if opponent_attacks.all.contains(king) {
+            128
+        } else {
+            0
+        },
+    ]
 }
 
 /// The threat inputs: the mover's best capture, the opponent's, the pieces each side has en prise
@@ -227,6 +254,11 @@ mod tests {
                         );
                     }
                     assert_eq!(threats(&pos)[4] == 1.0, pos.is_check());
+                    assert_eq!(
+                        threats_q128(&pos),
+                        threats(&pos).map(|v| (v * 128.0).round() as i32),
+                        "{fen} stride {stride} ply {ply}"
+                    );
                     let moves = pos.legal_moves();
                     if moves.is_empty() {
                         break;

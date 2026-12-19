@@ -3,7 +3,7 @@
 use crate::board::MoveId;
 
 /// Plies the table holds; a node deeper than this (check extensions on top of the depth) adds nothing.
-const MAX_PLY: usize = 128;
+pub(super) const MAX_PLY: usize = 128;
 
 pub(super) struct PrincipalVariation {
     /// `lines[ply]` is the line found from the node at `ply`, `lengths[ply]` its moves.
@@ -17,6 +17,11 @@ impl PrincipalVariation {
             lines: vec![[MoveId::default(); MAX_PLY]; MAX_PLY].into_boxed_slice(),
             lengths: [0; MAX_PLY],
         }
+    }
+
+    /// Forget the previous iteration's root line while keeping the allocation.
+    pub(super) fn reset(&mut self) {
+        self.lengths[0] = 0;
     }
 
     /// The node at `ply` starts with no line (it may end before it finds one).

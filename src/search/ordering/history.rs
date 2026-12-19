@@ -1,8 +1,5 @@
 //! History heuristics: how often quiet moves caused a cut-off, alone and after the opponent's move.
 
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
-use std::sync::Arc;
-
 use shakmaty::{Color, Move};
 
 use crate::board::{move_id, MoveId};
@@ -11,33 +8,37 @@ use crate::search::params;
 /// Origin and target squares: 64 by 64.
 const SQUARE_PAIRS: usize = 64 * 64;
 
-/// The scores of a history, shared by the threads of a search: a clone is another handle to them.
+/// The scores of a thread-local history table: plain `i32` with zero cross-core atomic contention.
 #[derive(Clone)]
-struct Scores(Arc<[AtomicI32]>);
+struct Scores(Box<[i32]>);
 
 impl Scores {
     fn new(len: usize) -> Scores {
-        Scores((0..len).map(|_| AtomicI32::new(0)).collect())
+        // SAFETY: all-zero bytes are valid `i32` values.
+        Scores(unsafe { Box::<[i32]>::new_zeroed_slice(len).assume_init() })
     }
 
-    fn clear(&self) {
-        for score in self.0.iter() {
-            score.store(0, Relaxed);
-        }
+    fn clear(&mut self) {
+        self.0.fill(0);
     }
 }
 
 impl std::ops::Deref for Scores {
-    type Target = [AtomicI32];
+    type Target = [i32];
 
-    fn deref(&self) -> &[AtomicI32] {
+    fn deref(&self) -> &[i32] {
         &self.0
     }
 }
 
-/// How often each quiet move (by mover, origin and target) caused a cut-off, weighted by depth. A clone
-/// is another handle to the same scores: the threads of a search share them, with relaxed atomics
-/// (a lost update only blurs a heuristic).
+impl std::ops::DerefMut for Scores {
+    fn deref_mut(&mut self) -> &mut [i32] {
+        &mut self.0
+    }
+}
+
+/// How often each quiet move (by mover, origin and target) caused a cut-off, weighted by depth.
+/// Each thread owns its own copy so Lazy SMP helpers never ping-pong cache lines on cutoffs.
 #[derive(Clone)]
 pub struct History {
     scores: Scores,
@@ -57,33 +58,33 @@ impl History {
         usize::from(color == Color::Black) * SQUARE_PAIRS + id.square_pair()
     }
 
-    pub fn clear(&self) {
+    pub fn clear(&mut self) {
         self.scores.clear();
     }
 
     pub fn score(&self, color: Color, id: MoveId) -> i32 {
-        self.scores[History::slot(color, id)].load(Relaxed)
+        self.scores[History::slot(color, id)]
     }
 
     /// A quiet move caused a cut-off with `depth` plies left.
-    pub fn reward(&self, color: Color, m: &Move, depth: i32) {
+    pub fn reward(&mut self, color: Color, m: &Move, depth: i32) {
         self.add(color, m, depth * depth);
     }
 
     /// A quiet move was tried before the one that cut, and failed to.
-    pub fn penalize(&self, color: Color, m: &Move, depth: i32) {
+    pub fn penalize(&mut self, color: Color, m: &Move, depth: i32) {
         self.add(color, m, -depth * depth);
     }
 
     /// Move the score towards the bonus, the more slowly the closer it is to `history_bound`
     /// (history gravity): the scores stay inside `±history_bound` with no halving of the table.
-    fn add(&self, color: Color, m: &Move, amount: i32) {
-        let score = &self.scores[History::slot(color, move_id(m))];
-        let old = score.load(Relaxed);
-        score.store(
-            old + amount - old * amount.abs() / params::history_bound(),
-            Relaxed,
-        );
+    fn add(&mut self, color: Color, m: &Move, amount: i32) {
+        let bound = params::history_bound();
+        let amount = amount.clamp(-bound, bound);
+        let score = &mut self.scores[History::slot(color, move_id(m))];
+        let old = *score;
+        let decay = (i64::from(old) * i64::from(amount.abs()) / i64::from(bound)) as i32;
+        *score = old + amount - decay;
     }
 }
 
@@ -96,7 +97,7 @@ pub fn piece_to(m: &Move) -> usize {
 }
 
 /// How often a quiet move (piece and target) caused a cut-off right after the opponent's move
-/// (piece and target), weighted by depth. Shared by the threads like [`History`].
+/// (piece and target), weighted by depth. Thread-local like [`History`].
 #[derive(Clone)]
 pub struct ContinuationHistory {
     scores: Scores,
@@ -115,23 +116,22 @@ impl ContinuationHistory {
         (usize::from(color == Color::Black) * PIECE_TO + previous) * PIECE_TO + piece_to(m)
     }
 
-    pub fn clear(&self) {
+    pub fn clear(&mut self) {
         self.scores.clear();
     }
 
     pub fn score(&self, color: Color, previous: usize, m: &Move) -> i32 {
-        self.scores[ContinuationHistory::slot(color, previous, m)].load(Relaxed)
+        self.scores[ContinuationHistory::slot(color, previous, m)]
     }
 
     /// A quiet move caused a cut-off with `depth` plies left, right after the move `previous`.
-    pub fn reward(&self, color: Color, previous: usize, m: &Move, depth: i32) {
-        let score = &self.scores[ContinuationHistory::slot(color, previous, m)];
-        // A load and a store, as in `History`: a lost update only blurs the heuristic.
-        let raised = score.load(Relaxed) + depth * depth;
-        score.store(raised, Relaxed);
+    pub fn reward(&mut self, color: Color, previous: usize, m: &Move, depth: i32) {
+        let idx = ContinuationHistory::slot(color, previous, m);
+        let raised = self.scores[idx].saturating_add(depth * depth);
+        self.scores[idx] = raised;
         if raised.abs() > params::continuation_halving_at() {
-            for score in self.scores.iter() {
-                score.store(score.load(Relaxed) / 2, Relaxed);
+            for score in self.scores.iter_mut() {
+                *score /= 2;
             }
         }
     }
@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn history_scores_each_color_apart_and_clears() {
         let c = quiet(Square::A2, Square::A3);
-        let history = History::default();
+        let mut history = History::default();
         history.reward(Color::White, &c, 4);
         assert!(history.score(Color::White, move_id(&c)) > 0);
         assert_eq!(
@@ -156,5 +156,16 @@ mod tests {
         );
         history.clear();
         assert_eq!(history.score(Color::White, move_id(&c)), 0);
+    }
+
+    #[test]
+    fn history_gravity_clamps_huge_bonuses_without_flipping_sign() {
+        let c = quiet(Square::A2, Square::A3);
+        let mut history = History::default();
+        let bound = params::history_bound();
+        history.reward(Color::White, &c, 200);
+        assert_eq!(history.score(Color::White, move_id(&c)), bound);
+        history.penalize(Color::White, &c, 200);
+        assert_eq!(history.score(Color::White, move_id(&c)), -bound);
     }
 }

@@ -7,7 +7,7 @@ use shakmaty::Move;
 use super::clock_policy::{budget_spent, soft_scale};
 use crate::board::GameState;
 use crate::eval::Net;
-use crate::search::alpha_beta::alpha_beta;
+use crate::search::alpha_beta::{rotated_alpha_beta_with_scratch, SearchScratch};
 use crate::search::control::{Control, MIN_DEPTH};
 use crate::search::memory::Memory;
 use crate::search::options::*;
@@ -32,6 +32,7 @@ pub(super) fn deepen(
     let mut stable_iterations = 0usize;
     let mut scale = 1.0;
     let mut last_value: Option<i32> = None;
+    let mut scratch = SearchScratch::new(net, state.pos(), true);
 
     for depth in 1..=control.max_depth {
         if let Some(main_depth) = main_depth {
@@ -52,7 +53,16 @@ pub(super) fn deepen(
             stop_reason = StopReason::Budget;
             break;
         }
-        let result = alpha_beta(state, net, memory, options, depth as i32, &remaining);
+        let result = rotated_alpha_beta_with_scratch(
+            state,
+            &mut scratch,
+            memory,
+            options,
+            depth as i32,
+            &remaining,
+            0,
+            depth > 1,
+        );
         let seconds = clock() - iteration_start;
         iterations.push(IterationInfo {
             depth,

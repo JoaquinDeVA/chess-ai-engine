@@ -25,7 +25,7 @@ impl NodeMoves {
     }
 }
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Put in `node_moves` the legal `moves` in the order they are tried: table move, captures
     /// that do not lose material, killers, quiet moves by history, and the losing captures. The
     /// root keeps only the moves it is allowed; helper threads rotate the root instead of putting

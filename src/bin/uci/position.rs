@@ -1,4 +1,5 @@
 use chess_core::board::GameState;
+use shakmaty::Position;
 
 /// The position as the GUI sent it (the root FEN and the moves played from it) and the game it
 /// builds, made once per `position`.
@@ -22,6 +23,9 @@ impl UciPosition {
 
     /// Full move number of the position to search: the root FEN plus the moves played.
     pub fn move_number(&self) -> u32 {
+        if let Ok(state) = &self.state {
+            return state.pos().fullmoves().get();
+        }
         let mut fields = self.fen.split_whitespace().skip(1);
         let black = fields.next() == Some("b");
         let first = fields

@@ -4,9 +4,9 @@
 use std::io::Write;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use chess_core::board::{legal_moves, move_id, uci_string, MoveId};
 use chess_core::eval::Net;
@@ -18,8 +18,8 @@ use crate::limits::SearchLimits;
 use crate::position::UciPosition;
 
 /// Prints one line (or several) to `stdout` ignoring a closed pipe: a GUI that died must not turn
-/// into a panic of the search thread, which `println!` would be.
-fn emit(text: &str) {
+/// into a panic of the engine, which `println!` would be.
+pub(crate) fn emit(text: &str) {
     let _ = writeln!(std::io::stdout().lock(), "{text}");
 }
 
@@ -29,9 +29,36 @@ struct Signals {
     /// Set by the first `ponderhit` to the seconds pondered until then; a pondering search holds
     /// its `bestmove` until it or `stop`.
     ponder_hit: OnceLock<f64>,
+    /// Wakes a finished `go infinite` / `go ponder` thread waiting for `stop` or `ponderhit`.
+    release_lock: Mutex<bool>,
+    release_cv: Condvar,
     /// Seconds since `origin`; a pondering search has none until its `ponderhit`.
     limits: TimeLimits,
     origin: Instant,
+}
+
+impl Signals {
+    fn notify_release(&self) {
+        let mut released = self
+            .release_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *released = true;
+        self.release_cv.notify_all();
+    }
+
+    fn wait_for_release(&self) {
+        let mut released = self
+            .release_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while !*released && !self.stop.load(Relaxed) && self.ponder_hit.get().is_none() {
+            released = self
+                .release_cv
+                .wait(released)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
 }
 
 /// Per-search UCI settings passed from `UciEngine` to `RunningSearch`.
@@ -83,6 +110,8 @@ impl RunningSearch {
         let signals = Arc::new(Signals {
             stop: AtomicBool::new(false),
             ponder_hit: OnceLock::new(),
+            release_lock: Mutex::new(false),
+            release_cv: Condvar::new(),
             limits: time,
             origin,
         });
@@ -103,6 +132,7 @@ impl RunningSearch {
 
     pub fn stop(&self) {
         self.signals.stop.store(true, Relaxed);
+        self.signals.notify_release();
     }
 
     /// The pondered move was played: the time budget of the move applies from now, in the same
@@ -115,6 +145,8 @@ impl RunningSearch {
             // Already thought all the move is worth: play the last completed iteration now.
             if self.signals.limits.ponder_hit(thought, soft, hard) {
                 self.stop();
+            } else {
+                self.signals.notify_release();
             }
         }
     }
@@ -149,9 +181,8 @@ fn search_job(mut memory: Memory, net: Arc<Net>, job: SearchJob) -> Memory {
     // UCI: a search started with `go ponder` or `go infinite` must not print `bestmove` before
     // `ponderhit` (only a ponder) or `stop`, even if it ended by itself (maximum depth, node limit,
     // forced mate). Only a ponder can get a `ponderhit`.
-    while (ponder || infinite) && !signals.stop.load(Relaxed) && signals.ponder_hit.get().is_none()
-    {
-        std::thread::sleep(Duration::from_millis(1));
+    if ponder || infinite {
+        signals.wait_for_release();
     }
     match outcome {
         Ok(result) => {
@@ -176,7 +207,10 @@ fn search_job(mut memory: Memory, net: Arc<Net>, job: SearchJob) -> Memory {
 fn uci_score(value: i32) -> String {
     match value {
         v if v >= MATE_BOUND => format!(" score mate {}", (MATE - v + 1) / 2),
-        v if v <= -MATE_BOUND => format!(" score mate {}", -(MATE + v) / 2),
+        v if v <= -MATE_BOUND => {
+            let moves = if v == -MATE { 0 } else { -(MATE + v + 1) / 2 };
+            format!(" score mate {moves}")
+        }
         v => format!(" score cp {v}"),
     }
 }
@@ -215,16 +249,19 @@ fn format_score_and_wdl(value: i32, show_wdl: bool) -> String {
 fn info_line(progress: &Progress, show_wdl: bool) -> String {
     let milliseconds = (progress.seconds * 1000.0) as u64;
     let nps = (progress.nodes as f64 / progress.seconds.max(0.001)) as u64;
-    let line: Vec<String> = progress.pv.iter().map(uci_string).collect();
-    format!(
-        "info depth {} seldepth {}{} nodes {} nps {nps} hashfull {} time {milliseconds} pv {}",
+    let base = format!(
+        "info depth {} seldepth {}{} nodes {} nps {nps} hashfull {} time {milliseconds}",
         progress.depth,
         progress.seldepth.max(progress.depth),
         format_score_and_wdl(progress.value, show_wdl),
         progress.nodes,
         progress.hashfull,
-        line.join(" ")
-    )
+    );
+    if progress.pv.is_empty() {
+        return base;
+    }
+    let line: Vec<String> = progress.pv.iter().map(uci_string).collect();
+    format!("{base} pv {}", line.join(" "))
 }
 
 /// How a search used the clock, in seconds since its `go`: the time it took, how much of it was
@@ -298,6 +335,8 @@ mod tests {
     use crate::position;
     use chess_core::board::START_FEN;
 
+    use std::time::Duration;
+
     fn start(go: &[&str]) -> RunningSearch {
         RunningSearch::start(
             Memory::new(1),
@@ -336,6 +375,24 @@ mod tests {
         assert_eq!(uci_score(MATE - 1), " score mate 1");
         assert_eq!(uci_score(MATE - 3), " score mate 2");
         assert_eq!(uci_score(2 - MATE), " score mate -1");
+        assert_eq!(uci_score(1 - MATE), " score mate -1");
+        assert_eq!(uci_score(-MATE), " score mate 0");
+    }
+
+    #[test]
+    fn info_line_omits_pv_when_empty() {
+        let progress = Progress {
+            depth: 1,
+            seldepth: 1,
+            value: 0,
+            nodes: 1,
+            seconds: 0.0,
+            hashfull: 0,
+            pv: Vec::new(),
+        };
+        let line = info_line(&progress, false);
+        assert!(!line.contains(" pv"), "{line:?}");
+        assert!(!line.ends_with(' '), "{line:?}");
     }
 
     /// A pondering search that ends by itself holds its `bestmove` until `ponderhit` or `stop`.

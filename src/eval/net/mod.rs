@@ -216,9 +216,18 @@ impl Net {
 fn add_screlu_i16(acc: &[i16], weights: &[i16]) -> i64 {
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     {
-        add_screlu_avx2(acc, weights)
+        // SAFETY: AVX2 is enabled at compile time.
+        unsafe { add_screlu_avx2(acc, weights) }
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: runtime detection confirmed AVX2 support.
+            return unsafe { add_screlu_avx2(acc, weights) };
+        }
+        add_screlu_scalar(acc, weights)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
     {
         add_screlu_scalar(acc, weights)
     }
@@ -238,22 +247,26 @@ fn add_screlu_scalar(acc: &[i16], weights: &[i16]) -> i64 {
 
 /// AVX2 version of [`add_screlu_i16`]: 16 values per register, the squares (at most `181² = 32761`)
 /// exact in `i16`, `madd` pairs them with the weights into `i32` lanes.
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-fn add_screlu_avx2(acc: &[i16], weights: &[i16]) -> i64 {
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn add_screlu_avx2(acc: &[i16], weights: &[i16]) -> i64 {
     use std::arch::x86_64::*;
-    assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && weights.len() >= acc.len());
-    // SAFETY: AVX2 is enabled at compile time; every load reads 16 `i16` inside both slices (the
-    // length of `acc` is a multiple of 16 and `weights` is at least as long).
+    debug_assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && weights.len() >= acc.len());
+    let len = acc.len() & !(WIDTH_MULTIPLE - 1);
+    // SAFETY: caller ensures AVX2 is available; every load reads 16 `i16` inside both slices
+    // (`len` is a multiple of 16 and `Net::new` guarantees `weights.len() >= acc.len()`).
     unsafe {
         let zero = _mm256_setzero_si256();
         let qa = _mm256_set1_epi16(QA);
         let mut sum = zero;
-        for i in (0..acc.len()).step_by(WIDTH_MULTIPLE) {
+        let mut i = 0;
+        while i < len {
             let va = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
             let vw = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
             let clamped = _mm256_min_epi16(_mm256_max_epi16(va, zero), qa);
             let squared = _mm256_mullo_epi16(clamped, clamped);
             sum = _mm256_add_epi32(sum, _mm256_madd_epi16(squared, vw));
+            i += WIDTH_MULTIPLE;
         }
         let mut lanes = [0i32; 8];
         _mm256_storeu_si256(lanes.as_mut_ptr().cast(), sum);
@@ -264,9 +277,13 @@ fn add_screlu_avx2(acc: &[i16], weights: &[i16]) -> i64 {
 /// The weights of a `(fan_in, fan_out)` row-major layer by unit: unit `u` is `[u * fan_in..(u + 1)
 /// * fan_in]`.
 fn transpose(weights: &[i16], fan_in: usize, fan_out: usize) -> Vec<i16> {
-    (0..fan_out)
-        .flat_map(|u| (0..fan_in).map(move |i| weights[i * fan_out + u]))
-        .collect()
+    let mut out = Vec::with_capacity(fan_in * fan_out);
+    for u in 0..fan_out {
+        for i in 0..fan_in {
+            out.push(weights[i * fan_out + u]);
+        }
+    }
+    out
 }
 
 /// The network of the tests of `eval/`: random weights of a fixed seed, so that every input row
@@ -403,9 +420,12 @@ mod tests {
         }
     }
 
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn avx2_matches_scalar_bit_for_bit() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
         for width in [16, 32, 64, 128] {
             for shift in 0..40 {
                 let acc = values(width, shift);
@@ -413,7 +433,8 @@ mod tests {
                     .map(|i| ((i * 31 + shift * 7) % 129) as i16 - 64)
                     .collect();
                 assert_eq!(
-                    add_screlu_avx2(&acc, &weights),
+                    // SAFETY: runtime detection confirmed AVX2 above.
+                    unsafe { add_screlu_avx2(&acc, &weights) },
                     add_screlu_scalar(&acc, &weights)
                 );
             }
@@ -422,7 +443,8 @@ mod tests {
         extremes[..8].copy_from_slice(&[i16::MIN, i16::MAX, 0, QA, QA + 1, -1, 1, 90]);
         let weights = vec![i16::MAX; 16];
         assert_eq!(
-            add_screlu_avx2(&extremes, &weights),
+            // SAFETY: runtime detection confirmed AVX2 above.
+            unsafe { add_screlu_avx2(&extremes, &weights) },
             add_screlu_scalar(&extremes, &weights)
         );
     }

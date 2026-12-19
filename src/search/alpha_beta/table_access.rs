@@ -17,7 +17,7 @@ pub(super) struct TableProbe {
     pub(super) cut: Option<NodeResult>,
 }
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// Ask the table about the node, narrowing `window` with a bound it gives.
     pub(super) fn probe_table(
         &mut self,

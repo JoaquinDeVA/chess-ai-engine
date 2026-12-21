@@ -35,10 +35,11 @@ above are refreshed weekly from the Lichess API by the `lichess-stats.yml` workf
 <!-- BEGIN LICHESS STATS -->
 | Time control | Rating | Games | Recent trend |
 |---|---:|---:|---:|
-| Blitz | 2513 | 958 | -1 |
+| Bullet | 2300? | 1 | 0 |
+| Blitz | 2581 | 1296 | +35 |
 | Rapid | 2300? | 1 | 0 |
 
-*Updated 2026-12-15 · 424W / 229D / 321L in 974 games · [JdVA-CI on Lichess](https://lichess.org/@/JdVA-CI)*
+*Updated 2026-12-21 · 547W / 355D / 416L in 1318 games · [JdVA-CI on Lichess](https://lichess.org/@/JdVA-CI)*
 <!-- END LICHESS STATS -->
 
 ## Quick start

@@ -43,8 +43,8 @@ impl Search<'_, '_> {
             let ordinary = quiet && !killers.contains(&id);
             // Reducible: a quiet move, not a killer, in a node that is not in check; it carries
             // whether the history says the move has cut before. The late move reduction reads
-            // the shared history live: it sees what the subtrees of the earlier siblings (and
-            // the other threads) have written since the moves of this node were ordered.
+            // this thread's private history live: it sees what the subtrees of the earlier
+            // siblings have written since the moves of this node were ordered.
             let reducible = if !context.in_check && ordinary {
                 Reducible::Yes {
                     favorable_history: self.memory.history.score(mover, id)

@@ -104,8 +104,8 @@ impl Search<'_, '_> {
         // searches, which leave the history as it is, so the quiet moves get the same order.
         // That invariant rests on the `depth_remaining > 0` guard of the check extension above:
         // without it a child in check at depth zero would search a full ply and update the
-        // history. With `Threads > 1` it is only approximate, since the history is shared and
-        // the other threads write it meanwhile.
+        // history. Each thread keeps its own private history, continuation history, and killers,
+        // so this holds even with `Threads > 1`.
         let captures_first = deferred && depth_remaining == 1 && context.table_move.is_none() && {
             noisy_moves(self.position.pos(), &mut buf.moves);
             !buf.moves.is_empty()

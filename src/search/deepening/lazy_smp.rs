@@ -32,7 +32,8 @@ pub(super) struct Helper<'a> {
 }
 
 /// The work of a helper thread: its own iterative deepening on its own copy of the position,
-/// sharing the table and the history (`memory`). It never searches shallower than the main thread is, skips
+/// sharing the transposition table while keeping its own persistent `history`,
+/// `continuation_history`, and `killers` across moves of a game. It never searches shallower than the main thread is, skips
 /// some depths by its number, which also turns the moves of the root, and stops when the flag of
 /// `control` is raised. Returns the nodes it visited and its last finished iteration, for the vote.
 pub(super) fn helper(

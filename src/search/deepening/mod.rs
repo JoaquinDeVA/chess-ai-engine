@@ -49,10 +49,12 @@ pub fn iterative_deepening(
     let main_depth = AtomicUsize::new(0);
     // Running count of the helpers' nodes, only for the progress reports.
     let helper_nodes = AtomicU64::new(0);
+    let mut helper_memories = memory.take_helpers(control.threads - 1);
     let (best, mut stats, helped) = std::thread::scope(|scope| {
         let helpers: Vec<_> = (1..control.threads)
-            .map(|number| {
-                let (mut copy, mut own_memory) = (state.clone(), memory.for_helper());
+            .zip(helper_memories.iter_mut())
+            .map(|(number, own_memory)| {
+                let mut copy = state.clone();
                 let helper_control = Control {
                     stop: Some(&stop),
                     report: None,
@@ -64,14 +66,7 @@ pub fn iterative_deepening(
                     helper_nodes: Some(&helper_nodes),
                 };
                 scope.spawn(move || {
-                    helper(
-                        &mut copy,
-                        net,
-                        &mut own_memory,
-                        options,
-                        &helper_control,
-                        &role,
-                    )
+                    helper(&mut copy, net, own_memory, options, &helper_control, &role)
                 })
             })
             .collect();
@@ -92,6 +87,7 @@ pub fn iterative_deepening(
             .collect();
         (best, stats, helped)
     });
+    memory.restore_helpers(helper_memories);
     stats.nodes_visited += helped.iter().map(|(nodes, _)| nodes).sum::<u64>();
     let reports: Vec<_> = helped
         .into_iter()

@@ -8,14 +8,14 @@ use crate::search::params;
 /// Origin and target squares: 64 by 64.
 const SQUARE_PAIRS: usize = 64 * 64;
 
-/// The scores of a thread-local history table: plain `i32` with zero cross-core atomic contention.
+/// The scores of a thread-local history table: plain `i16` with zero cross-core atomic contention.
 #[derive(Clone)]
-struct Scores(Box<[i32]>);
+struct Scores(Box<[i16]>);
 
 impl Scores {
     fn new(len: usize) -> Scores {
-        // SAFETY: all-zero bytes are valid `i32` values.
-        Scores(unsafe { Box::<[i32]>::new_zeroed_slice(len).assume_init() })
+        // SAFETY: all-zero bytes are valid `i16` values.
+        Scores(unsafe { Box::<[i16]>::new_zeroed_slice(len).assume_init() })
     }
 
     fn clear(&mut self) {
@@ -24,15 +24,15 @@ impl Scores {
 }
 
 impl std::ops::Deref for Scores {
-    type Target = [i32];
+    type Target = [i16];
 
-    fn deref(&self) -> &[i32] {
+    fn deref(&self) -> &[i16] {
         &self.0
     }
 }
 
 impl std::ops::DerefMut for Scores {
-    fn deref_mut(&mut self) -> &mut [i32] {
+    fn deref_mut(&mut self) -> &mut [i16] {
         &mut self.0
     }
 }
@@ -63,7 +63,7 @@ impl History {
     }
 
     pub fn score(&self, color: Color, id: MoveId) -> i32 {
-        self.scores[History::slot(color, id)]
+        i32::from(self.scores[History::slot(color, id)])
     }
 
     /// A quiet move caused a cut-off with `depth` plies left.
@@ -84,13 +84,15 @@ impl History {
 }
 
 /// Move `*score` toward `amount` using history gravity, keeping it strictly inside
-/// `±history_bound` in O(1) without table-wide halving sweeps.
-fn apply_gravity(score: &mut i32, amount: i32) {
+/// `±history_bound` (and clamped to `i16` when tuning pushes the bound above `i16::MAX`)
+/// in O(1) without table-wide halving sweeps.
+fn apply_gravity(score: &mut i16, amount: i32) {
     let bound = params::history_bound();
     let amount = amount.clamp(-bound, bound);
-    let old = *score;
+    let old = i32::from(*score);
     let decay = (i64::from(old) * i64::from(amount.abs()) / i64::from(bound)) as i32;
-    *score = old + amount - decay;
+    let next = (old + amount - decay).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+    *score = next as i16;
 }
 
 /// Piece-and-target squares: 6 roles by 64 squares.
@@ -126,7 +128,7 @@ impl ContinuationHistory {
     }
 
     pub fn score(&self, color: Color, previous: usize, m: &Move) -> i32 {
-        self.scores[ContinuationHistory::slot(color, previous, m)]
+        i32::from(self.scores[ContinuationHistory::slot(color, previous, m)])
     }
 
     /// A quiet move caused a cut-off with `depth` plies left, right after the move `previous`.
@@ -152,6 +154,10 @@ mod tests {
     fn history_scores_each_color_apart_and_clears() {
         let c = quiet(Square::A2, Square::A3);
         let mut history = History::default();
+        assert_eq!(
+            size_of_val(&*history.scores),
+            2 * SQUARE_PAIRS * size_of::<i16>()
+        );
         history.reward(Color::White, &c, 4);
         assert!(history.score(Color::White, move_id(&c)) > 0);
         assert_eq!(
@@ -168,10 +174,18 @@ mod tests {
         let c = quiet(Square::A2, Square::A3);
         let mut history = History::default();
         let bound = params::history_bound();
+        let expected = bound.min(i32::from(i16::MAX));
         history.reward(Color::White, &c, 200);
-        assert_eq!(history.score(Color::White, move_id(&c)), bound);
+        assert_eq!(history.score(Color::White, move_id(&c)), expected);
         history.penalize(Color::White, &c, 200);
-        assert_eq!(history.score(Color::White, move_id(&c)), -bound);
+        assert_eq!(history.score(Color::White, move_id(&c)), -expected);
+
+        let mut score = i16::MAX;
+        apply_gravity(&mut score, i32::MAX);
+        assert_eq!(i32::from(score), expected);
+        let mut score = i16::MIN;
+        apply_gravity(&mut score, i32::MIN);
+        assert_eq!(i32::from(score), -expected);
     }
 
     #[test]
@@ -179,6 +193,10 @@ mod tests {
         let prev = piece_to(&quiet(Square::G8, Square::F6));
         let c = quiet(Square::B1, Square::C3);
         let mut cont = ContinuationHistory::default();
+        assert_eq!(
+            size_of_val(&*cont.scores),
+            2 * PIECE_TO * PIECE_TO * size_of::<i16>()
+        );
         let bound = params::history_bound();
         cont.reward(Color::White, prev, &c, 200);
         assert_eq!(cont.score(Color::White, prev, &c), bound);

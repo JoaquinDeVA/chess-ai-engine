@@ -107,6 +107,20 @@ Single-thread speed milestones measured with `uci bench` and `uci ttd` on `bench
 
 Relative network throughput (`uci bench 5`, median of 3 alternated passes on the same pre-v5.0.0 binary): `net_pst_threats_w128_ob8_both@e100-lr1e-3` runs at `1,437,260` nodes/s (−8 % compared to `net_pst_threats_w64_both@e100` at `1,557,648` nodes/s). Lazy SMP multithreading reduces time to depth 8 on 60 positions (4 threads: `0.638 s`, 6 threads: `0.627 s`); multithreaded Elo scaling has not been measured via SPRT.
 
+### Lazy SMP root rotation and cache optimizations (4C/8T i7-7700HQ, 6 MiB L3, `w256`)
+
+Measured on 2026-12-27 over the 20 positions of `bench/middlegame.epd` (`Hash 256`, AVX2, 2 alternated passes per thread count, mean total wall time; `bench 5` is median of 3 runs):
+
+| Build | `t=1, d=12` | `t=4, d=13` | `t=6, d=13` | `bench 5` (nps) |
+|---|---:|---:|---:|---:|
+| `760b23f` (baseline) | 4.03 s | 5.83 s | 7.28 s | 2,058,252 |
+| `6a9896b` (`dcbea5f` root fix + `6a9896b` mop-up) | 4.12 s (−2.2 %) | 3.78 s (+35.3 %) | 4.94 s (+32.2 %) | 2,044,511 |
+| `b38a5ee` (+ `i16` history, fused dense, persistent helpers, `T0`) | 4.03 s (0.0 %) | 3.88 s (+33.6 %) | 4.12 s (+43.4 %) | 2,024,973 |
+| `b38a5ee` + `_MM_HINT_T1` (discarded) | 4.04 s (−0.1 %) | 3.96 s (+32.2 %) | 4.31 s (+40.8 %) | 2,049,721 |
+| `b38a5ee` + `_MM_HINT_T2` (discarded) | 4.09 s (−1.3 %) | 4.01 s (+31.2 %) | 4.45 s (+38.8 %) | 2,041,469 |
+
+`i16` `ContinuationHistory` (`1.125 MiB` → `576 KiB`/thread) dropped 6-thread private footprint from `8.15 MiB` (135.8 % of 6 MiB L3) to `4.77 MiB` (fitting inside L3), cutting 6-thread time-to-depth from `4.94 s` to `4.12 s` (+19.8 % vs `6a9896b`, +43.4 % vs `760b23f`). `_MM_HINT_T0` beat both `T1` and `T2` at every thread count and was kept. In winning-endgame playouts (`KQK`×3, `KRK`×2, `KBBK`) against Stockfish at 250 ms/move, `760b23f` scored 0/6 (all threefold draws) while `6a9896b` scored 6/6 checkmates (7–31 plies).
+
 ### `schema 4` inference: `f32` against `i16` (preliminary network)
 
 Measured on 2026-12-12 on a Ryzen 5 4500U with a preliminary `net_pst_threats_kb8_w128_ob8_both` (epoch 13 of a training run; the file is not in the repository), comparing `410432a` (`f32`) with `cc7bcfb` (`i16`, measured with `QB=64`, before it was raised to 512). `<model>` is that file. The portable binary is built with `RUSTFLAGS="-C target-cpu=x86-64"`, the other with the repository default (`x86-64-v3`). The machine was not idle, so only the alternated comparisons are meaningful.

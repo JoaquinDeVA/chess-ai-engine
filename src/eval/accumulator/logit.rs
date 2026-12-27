@@ -3,7 +3,7 @@
 //! command. The dense inputs of the threats are added to the mover's accumulator and the output
 //! layer is `Net::output`.
 
-use shakmaty::{Chess, Color, Position};
+use shakmaty::{Chess, Color, Position, Square};
 
 use super::{slot, NetState};
 use crate::eval::features::{threats_q128, PIECE_INPUTS, THREAT_INPUTS};
@@ -20,12 +20,18 @@ const PROBABILITY_CLIP: f64 = 1e-2;
 /// proportionally (`×1.5634`) pending SPSA re-tuning.
 const SCORE_FACTOR: i64 = 69_541;
 
-/// Highest score of an evaluation, so that a mate is always beyond it. Matches the `±4.595` logit
-/// bound of `PROBABILITY_CLIP` on `SCORE_FACTOR` (`1248`), well below `MATE_BOUND`.
-pub(crate) const EVAL_LIMIT: i32 = 1248;
+/// Highest centipawn magnitude produced by the network itself, matching the `±4.595` logit bound
+/// of `PROBABILITY_CLIP` on `SCORE_FACTOR` (`1248`), so middlegame evaluations and tuned pruning
+/// constants stay on the exact Lichess scale.
+const NET_EVAL_LIMIT: i32 = 1248;
 
-/// The raw output in centipawns, clipped to `±EVAL_LIMIT`, in integer arithmetic: the product with
-/// `SCORE_FACTOR` is rounded half away from zero when its 32 fractional bits are dropped.
+/// Highest score of an evaluation, leaving a dedicated mop-up band `NET_EVAL_LIMIT..=EVAL_LIMIT`
+/// for pawnless winning endgames. Strictly below `EVAL_OFFSET` in the transposition table (`2048`)
+/// and far below `MATE_BOUND`.
+pub(crate) const EVAL_LIMIT: i32 = 1600;
+
+/// The raw output in centipawns, clipped to `±NET_EVAL_LIMIT`, in integer arithmetic: the product
+/// with `SCORE_FACTOR` is rounded half away from zero when its 32 fractional bits are dropped.
 fn centipawns_raw(raw: i64) -> i32 {
     let scaled = i128::from(raw) * i128::from(SCORE_FACTOR);
     let half = 1i128 << 31;
@@ -34,7 +40,74 @@ fn centipawns_raw(raw: i64) -> i32 {
     } else {
         -((-scaled + half) >> 32)
     };
-    rounded.clamp(-i128::from(EVAL_LIMIT), i128::from(EVAL_LIMIT)) as i32
+    rounded.clamp(-i128::from(NET_EVAL_LIMIT), i128::from(NET_EVAL_LIMIT)) as i32
+}
+
+/// Center Manhattan distance of `sq`, in `0..=6` (higher is closer to the edge or corner).
+fn center_manhattan(sq: Square) -> i32 {
+    let f = sq.file() as i32;
+    let r = sq.rank() as i32;
+    (3 - f.min(7 - f)) + (3 - r.min(7 - r))
+}
+
+/// Manhattan distance between squares `a` and `b`, in `1..=14` for distinct squares.
+fn king_manhattan(a: Square, b: Square) -> i32 {
+    (a.file() as i32 - b.file() as i32).abs() + (a.rank() as i32 - b.rank() as i32).abs()
+}
+
+/// Mop-up bonus for pawnless winning endgames with at most 6 pieces, steering the losing king
+/// toward the edge/corner and the winning king closer. Returns a signed centipawn adjustment from
+/// the perspective of `pos.turn()`, or `0` when inactive.
+fn mop_up_bonus(pos: &Chess, raw_cp: i32) -> i32 {
+    let board = pos.board();
+    if board.occupied().count() > 6 || !board.pawns().is_empty() {
+        return 0;
+    }
+
+    let white_lone = board.by_color(Color::White).count() == 1;
+    let black_lone = board.by_color(Color::Black).count() == 1;
+    let winner = match (white_lone, black_lone) {
+        (true, true) => return 0,
+        (true, false) | (false, true) => {
+            let winner = if white_lone {
+                Color::Black
+            } else {
+                Color::White
+            };
+            let theirs = board.by_color(winner);
+            let majors = (board.queens() | board.rooks()) & theirs;
+            let minors = (board.bishops() | board.knights()) & theirs;
+            if majors.is_empty() && minors.count() < 2 {
+                return 0;
+            }
+            if raw_cp.abs() < 200 || (winner == pos.turn()) != (raw_cp > 0) {
+                return 0;
+            }
+            winner
+        }
+        (false, false) => {
+            if raw_cp.abs() < NET_EVAL_LIMIT {
+                return 0;
+            }
+            if raw_cp > 0 {
+                pos.turn()
+            } else {
+                !pos.turn()
+            }
+        }
+    };
+
+    let (Some(winner_king), Some(loser_king)) = (board.king_of(winner), board.king_of(!winner))
+    else {
+        return 0;
+    };
+    let bonus =
+        30 * center_manhattan(loser_king) + 10 * (14 - king_manhattan(winner_king, loser_king));
+    if winner == pos.turn() {
+        bonus
+    } else {
+        -bonus
+    }
 }
 
 /// Logistic function, stable for large magnitudes.
@@ -44,9 +117,11 @@ fn sigmoid(z: f64) -> f64 {
 
 impl NetState<'_> {
     /// Score of the side to move in `pos`, the position the state is following: its logit in
-    /// centipawns, clipped to `±EVAL_LIMIT`.
+    /// centipawns clipped to `±NET_EVAL_LIMIT`, plus a mop-up bonus in pawnless winning endgames,
+    /// clamped to `±EVAL_LIMIT`.
     pub(crate) fn score(&mut self, pos: &Chess) -> i32 {
-        centipawns_raw(self.raw_output(pos))
+        let raw = centipawns_raw(self.raw_output(pos));
+        (raw + mop_up_bonus(pos, raw)).clamp(-EVAL_LIMIT, EVAL_LIMIT)
     }
 
     /// Expected score of `player` in `pos`, in `[0.01, 0.99]`.
@@ -164,11 +239,100 @@ mod tests {
         let logit = OUTPUT_SCALE as i64;
         assert_eq!(centipawns_raw(logit), 272);
         assert_eq!(centipawns_raw(-logit), -272);
-        assert_eq!(centipawns_raw(10 * logit), EVAL_LIMIT);
-        assert_eq!(centipawns_raw(-10 * logit), -EVAL_LIMIT);
+        assert_eq!(centipawns_raw(10 * logit), NET_EVAL_LIMIT);
+        assert_eq!(centipawns_raw(-10 * logit), -NET_EVAL_LIMIT);
         assert_eq!(centipawns_raw(0), 0);
-        assert_eq!(centipawns_raw(i64::MAX), EVAL_LIMIT);
-        assert_eq!(centipawns_raw(i64::MIN), -EVAL_LIMIT);
+        assert_eq!(centipawns_raw(i64::MAX), NET_EVAL_LIMIT);
+        assert_eq!(centipawns_raw(i64::MIN), -NET_EVAL_LIMIT);
+    }
+
+    fn pos(fen: &str) -> Chess {
+        fen.parse::<shakmaty::fen::Fen>()
+            .expect("valid fen")
+            .into_position(shakmaty::CastlingMode::Standard)
+            .expect("legal position")
+    }
+
+    #[test]
+    fn mop_up_bonus_guides_kqk_and_respects_bounds_and_turn() {
+        let center_far = pos("8/8/8/4k3/8/8/8/K1Q5 w - - 0 1");
+        let edge_far = pos("4k3/8/8/8/8/8/8/K1Q5 w - - 0 1");
+        let corner_far = pos("k7/8/8/8/8/8/8/K1Q5 w - - 0 1");
+        let corner_close_w = pos("k7/8/1K6/8/8/8/8/2Q5 w - - 0 1");
+        let corner_close_b = pos("k7/8/1K6/8/8/8/8/2Q5 b - - 0 1");
+
+        let b_center = mop_up_bonus(&center_far, NET_EVAL_LIMIT);
+        let b_edge = mop_up_bonus(&edge_far, NET_EVAL_LIMIT);
+        let b_corner_far = mop_up_bonus(&corner_far, NET_EVAL_LIMIT);
+        let b_corner_close = mop_up_bonus(&corner_close_w, NET_EVAL_LIMIT);
+
+        assert!(b_center > 0);
+        assert!(b_edge > b_center, "edge {b_edge} <= center {b_center}");
+        assert!(
+            b_corner_far > b_edge,
+            "corner_far {b_corner_far} <= edge {b_edge}"
+        );
+        assert!(
+            b_corner_close > b_corner_far,
+            "corner_close {b_corner_close} <= corner_far {b_corner_far}"
+        );
+        assert!(NET_EVAL_LIMIT + b_corner_close <= EVAL_LIMIT);
+        assert!(NET_EVAL_LIMIT + b_center > NET_EVAL_LIMIT);
+
+        // Flips sign when side to move switches.
+        assert_eq!(
+            mop_up_bonus(&corner_close_b, -NET_EVAL_LIMIT),
+            -b_corner_close
+        );
+        // Rejects sign inversion or tiny raw evals for lone-king positions.
+        assert_eq!(mop_up_bonus(&corner_close_w, -NET_EVAL_LIMIT), 0);
+        assert_eq!(mop_up_bonus(&corner_close_w, 199), 0);
+        assert!(mop_up_bonus(&corner_close_w, 200) > 0);
+
+        // Symmetric when Black has the queen.
+        let black_wins_w = pos("K7/8/1k6/8/8/8/8/2q5 w - - 0 1");
+        let black_wins_b = pos("K7/8/1k6/8/8/8/8/2q5 b - - 0 1");
+        assert_eq!(
+            mop_up_bonus(&black_wins_w, -NET_EVAL_LIMIT),
+            -b_corner_close
+        );
+        assert_eq!(mop_up_bonus(&black_wins_b, NET_EVAL_LIMIT), b_corner_close);
+    }
+
+    #[test]
+    fn mop_up_bonus_skips_draws_pawns_and_large_positions() {
+        // K vs K, KB vs K, KN vs K.
+        assert_eq!(
+            mop_up_bonus(&pos("k7/8/8/8/8/8/8/K7 w - - 0 1"), NET_EVAL_LIMIT),
+            0
+        );
+        assert_eq!(
+            mop_up_bonus(&pos("k7/8/8/8/8/8/8/KB6 w - - 0 1"), NET_EVAL_LIMIT),
+            0
+        );
+        assert_eq!(
+            mop_up_bonus(&pos("k7/8/8/8/8/8/8/KN6 w - - 0 1"), NET_EVAL_LIMIT),
+            0
+        );
+        // K vs K with pawns or KQ vs K with a pawn.
+        assert_eq!(
+            mop_up_bonus(&pos("k7/8/8/8/8/8/P7/K1Q5 w - - 0 1"), NET_EVAL_LIMIT),
+            0
+        );
+        assert_eq!(
+            mop_up_bonus(&pos("k7/p7/8/8/8/8/8/K1Q5 w - - 0 1"), NET_EVAL_LIMIT),
+            0
+        );
+        // More than 6 pieces (7 pieces, no pawns).
+        assert_eq!(
+            mop_up_bonus(&pos("k1r5/8/8/8/8/8/8/K1QRBN2 w - - 0 1"), NET_EVAL_LIMIT),
+            0
+        );
+        // Non-lone-king position only triggers when strictly saturated.
+        let kq_kr = pos("k1r5/8/8/8/8/8/8/K1Q5 w - - 0 1");
+        assert_eq!(mop_up_bonus(&kq_kr, NET_EVAL_LIMIT - 1), 0);
+        assert!(mop_up_bonus(&kq_kr, NET_EVAL_LIMIT) > 0);
+        assert!(mop_up_bonus(&kq_kr, -NET_EVAL_LIMIT) < 0);
     }
 
     #[test]

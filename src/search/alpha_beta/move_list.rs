@@ -35,8 +35,8 @@ impl NodeMoves {
 impl Search<'_, '_> {
     /// Put in `node_moves` the legal `moves` in the order they are tried: table move, captures
     /// that do not lose material, killers, quiet moves by history, and the losing captures. The
-    /// root keeps only the moves it is allowed; helper threads rotate the root instead of putting
-    /// the table move first.
+    /// root keeps only the moves it is allowed; helper threads keep the first move and rotate the
+    /// remaining root moves.
     pub(super) fn node_moves(
         &self,
         context: &NodeContext,
@@ -88,13 +88,12 @@ impl Search<'_, '_> {
                 ordered = kept;
             }
         }
-        // Helper threads rotate the root moves so they do not all search the same subtree;
-        // the table move is not put first there for the same reason.
-        if helper_root {
-            let shift = self.root_rotation % ordered.len();
-            ordered.rotate_left(shift);
-        } else {
-            move_to_front(&mut ordered, table_move);
+        move_to_front(&mut ordered, table_move);
+        // Helper threads keep the first move (the table move when known) and rotate the rest so
+        // they diversify without searching bad moves ahead of the best candidate.
+        if helper_root && ordered.len() > 2 {
+            let shift = self.root_rotation % (ordered.len() - 1);
+            ordered[1..].rotate_left(shift);
         }
         picker.replace_with(ordered);
     }
@@ -112,5 +111,121 @@ impl Search<'_, '_> {
                 .previous_piece_to
                 .map(|previous| (&self.memory.continuation_history, previous)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{legal_moves, GameState};
+    use crate::eval::NetState;
+    use crate::search::alpha_beta::{Budget, EvaluatedPosition};
+    use crate::search::tests::helpers::{limits, material, no_time, state};
+    use crate::search::{Control, Memory, Options};
+
+    fn collect_listed(
+        game: &mut GameState,
+        picker: &mut MovePicker,
+        root_rotation: usize,
+        helper_root: bool,
+        table_move: Option<MoveId>,
+    ) -> MoveList {
+        let net = material();
+        let mut net_state = NetState::new(&net, game.pos());
+        let mut memory = Memory::default();
+        let options = Options::default();
+        let time = limits(f64::INFINITY);
+        let control = Control::new(&time, &no_time);
+        let mut ply_pool = Vec::new();
+        let search = Search {
+            position: EvaluatedPosition::from_net_state(game, &mut net_state),
+            memory: &mut memory,
+            options: &options,
+            budget: Budget {
+                control: &control,
+                nodes: 0,
+                truncated: false,
+                next_clock_check: 0,
+            },
+            root_rotation,
+            seldepth: 0,
+            root_nodes: None,
+            pv: None,
+            ply_pool: &mut ply_pool,
+        };
+        search.apply_listed_root(picker, false, helper_root, table_move);
+        let pos = search.position.pos();
+        std::iter::from_fn(|| picker.next(pos)).collect()
+    }
+
+    fn base_picker(game: &GameState) -> (MovePicker, MoveList) {
+        let moves = legal_moves(game.pos());
+        let memory = Memory::default();
+        let mut picker = MovePicker::empty();
+        picker.fill(&moves, &[], None, (&memory.history, game.turn()), None);
+        let pos = game.pos();
+        let baseline: MoveList = std::iter::from_fn(|| picker.next(pos)).collect();
+        picker.clear();
+        picker.fill(&moves, &[], None, (&memory.history, game.turn()), None);
+        (picker, baseline)
+    }
+
+    #[test]
+    fn helper_root_keeps_table_move_first_and_rotates_rest() {
+        let mut game = state("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
+        let (mut picker, baseline) = base_picker(&game);
+        assert!(baseline.len() > 4);
+        let table_move = baseline[3];
+
+        let mut expected = baseline.clone();
+        move_to_front(&mut expected, Some(move_id(&table_move)));
+        let shift = 2 % (expected.len() - 1);
+        expected[1..].rotate_left(shift);
+
+        let result = collect_listed(&mut game, &mut picker, 2, true, Some(move_id(&table_move)));
+        assert_eq!(result[0], table_move);
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn helper_root_without_table_move_keeps_first_and_rotates_rest() {
+        let mut game = state("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
+        let (mut picker, baseline) = base_picker(&game);
+        assert!(baseline.len() > 4);
+
+        let mut expected = baseline.clone();
+        let shift = 1 % (expected.len() - 1);
+        expected[1..].rotate_left(shift);
+
+        let result = collect_listed(&mut game, &mut picker, 1, true, None);
+        assert_eq!(result[0], baseline[0]);
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn helper_root_handles_two_or_fewer_moves_without_panic() {
+        // Two legal moves: a2 and b1.
+        let mut two_moves = state("8/8/8/8/8/2k5/8/K7 w - - 0 1");
+        let (mut picker, baseline) = base_picker(&two_moves);
+        assert_eq!(baseline.len(), 2);
+        let second = baseline[1];
+        let result = collect_listed(&mut two_moves, &mut picker, 3, true, Some(move_id(&second)));
+        assert_eq!(result.as_slice(), &[second, baseline[0]]);
+
+        let (mut picker, _) = base_picker(&two_moves);
+        let result = collect_listed(&mut two_moves, &mut picker, 3, true, None);
+        assert_eq!(result, baseline);
+
+        // One legal move: b1.
+        let mut one_move = state("8/8/8/8/8/1k6/8/K7 w - - 0 1");
+        let (mut picker, baseline) = base_picker(&one_move);
+        assert_eq!(baseline.len(), 1);
+        let result = collect_listed(&mut one_move, &mut picker, 5, true, None);
+        assert_eq!(result, baseline);
+
+        // Zero moves in picker.
+        let mut empty_picker = MovePicker::empty();
+        let result = collect_listed(&mut one_move, &mut empty_picker, 5, true, None);
+        assert!(result.is_empty());
     }
 }

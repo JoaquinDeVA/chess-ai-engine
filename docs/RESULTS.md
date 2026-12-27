@@ -34,6 +34,8 @@ Active search techniques fall into two groups: those confirmed by an SPRT reachi
 | `check_extension` | 1-ply check extension (`43962c0`) vs `f25ef2a` | 10 s + 0.2 s, [0, 5] | 2,376 | +29.2 ± 12.5 | +2.96 | H1: keep |
 | `qs_evasions` | check evasions at horizon (`43962c0`) vs extension alone | 10 s + 0.2 s, [0, 5] | 2,616 | +27.2 ± 12.1 | +2.97 | H1: keep |
 | `legal_after_prune` | legal moves after RFP & null move (`e23d8f5`) vs `4dd5aa9` | 10 s + 0.2 s, [0, 5] | 4,664 | +13.8 ± 7.7 | +2.96 | H1: keep |
+| `sprt_tc60_search_vs_base` | SPSA-tuned search constants (1,000 pairs at 60 s + 2 s) vs `bfb1f52` defaults | 10 s + 0.2 s, [0, 5] | 1,790 | +27.82 ± 10.35 | +2.95 | H1: keep |
+| `sprt_tc60_both_vs_base` | SPSA-tuned search + clock constants (1,000 pairs each at 60 s + 2 s) vs `bfb1f52` defaults | 10 s + 0.2 s, [0, 5] | 1,610 | +30.07 ± 10.86 | +2.95 | H1: keep |
 
 Static exchange evaluation was also confirmed at fixed nodes (`see_nodes`, 20,000 nodes/move, SPRT [0, 5], 1,188 games, +56.4 ± 17.5 Elo, LLR +2.97, H1).
 
@@ -52,6 +54,7 @@ These techniques remain active after positive but unfinished tests (stopped befo
   - 16-byte transposition table slot (`505ba26`): +10.4 ± 12.2 (1,600 games, LLR +1.13).
   - No futility pruning when all searched moves are mated (`b3c0a25`): +9.1 ± 11.6 (1,600 games, LLR +1.05).
 - **Time manager (`tm_vs_legacy`):** Soft/hard limits scaled by best-move stability and node share scored +31.8 ± 17.3 Elo (1,020 games at 60 s + 1 s, LLR +1.53, 441-348-231, 0 time losses).
+- **SPSA-tuned clock constants (`sprt_tc60_tm_vs_base`):** 1,000 pairs at 60 s + 2 s against `bfb1f52` defaults, screened at 10 s + 0.2 s ([0, 5]): +9.92 ± 8.41 Elo (2,522 games, LLR +1.41, 568-496-1458, stopped before ±2.94).
 
 ### Retired or discarded techniques
 

@@ -64,17 +64,17 @@ params! {
     /// The null move is tried from this depth on.
     null_move_from_depth = 3, 2..=6, 1;
     /// Plies the null-move search is reduced.
-    null_move_reduction_base = 2, 1..=4, 1;
+    null_move_reduction_base = 3, 1..=4, 1;
     /// From this depth on the null-move reduction is one ply deeper.
     null_move_deep_from_depth = 6, 3..=12, 1;
     /// Reverse futility pruning works up to this depth.
     rfp_up_to_depth = 6, 2..=10, 1;
     /// Reverse futility margin per ply left, in centipawns (rescaled from 52 on Elo scale).
-    rfp_margin_per_ply = 81, 60..=250, 12;
+    rfp_margin_per_ply = 80, 60..=250, 12;
     /// Futility pruning works up to this depth.
     shallow_up_to_depth = 5, 1..=6, 1;
     /// Futility margin per ply left, in centipawns (rescaled from 40 on Elo scale).
-    futility_margin_per_ply = 63, 40..=280, 12;
+    futility_margin_per_ply = 65, 40..=280, 12;
     /// Internal iterative reduction works from this depth on.
     iir_from_depth = 4, 2..=8, 1;
     /// Late move reductions start at this depth.
@@ -82,35 +82,35 @@ params! {
     /// Late move reductions start at this position in the move order.
     lmr_from_index = 3, 1..=8, 1;
     /// Constant term of the late move reduction, in hundredths of a ply.
-    lmr_base = 90, 0..=200, 10;
+    lmr_base = 89, 0..=200, 10;
     /// Divisor of `ln(depth)·ln(index)` in the late move reduction, in hundredths.
-    lmr_divisor = 223, 100..=400, 15;
+    lmr_divisor = 222, 100..=400, 15;
     /// A quiet move with a history above this is reduced one ply less.
-    lmr_history_threshold = 175, -2000..=2000, 200;
+    lmr_history_threshold = 162, -2000..=2000, 200;
     /// Bound of the history scores: a bonus pushes a score less the closer it is to it.
-    history_bound = 16384, 4096..=65536, 2048;
+    history_bound = 15951, 4096..=65536, 2048;
     /// Predicted time of the next iteration over the last one, in hundredths.
-    tm_next_iteration_cost = 350, 150..=600, 25;
+    tm_next_iteration_cost = 348, 150..=600, 25;
     /// Share of the base time budget used as the soft limit, in thousandths.
-    tm_soft_share = 400, 150..=800, 30;
+    tm_soft_share = 407, 150..=800, 30;
     /// Maximum predicted end time over the scaled soft limit to start another iteration, in hundredths.
     tm_soft_overrun = 400, 150..=800, 30;
     /// First completed depth whose best move scales the soft limit, in plies.
     tm_scale_from_depth = 6, 3..=10, 1;
     /// Soft-limit factor when the best move just changed (0 stable iterations), in hundredths.
-    tm_stability_0 = 250, 100..=400, 20;
+    tm_stability_0 = 251, 100..=400, 20;
     /// Soft-limit factor after 1 consecutive iteration with the same best move, in hundredths.
     tm_stability_1 = 120, 60..=250, 15;
     /// Soft-limit factor after 2 consecutive iterations with the same best move, in hundredths.
-    tm_stability_2 = 90, 50..=180, 10;
+    tm_stability_2 = 91, 50..=180, 10;
     /// Soft-limit factor after 3 consecutive iterations with the same best move, in hundredths.
-    tm_stability_3 = 80, 40..=150, 10;
+    tm_stability_3 = 79, 40..=150, 10;
     /// Soft-limit factor after 4 or more consecutive iterations with the same best move, in hundredths.
-    tm_stability_4 = 75, 40..=140, 10;
+    tm_stability_4 = 77, 40..=140, 10;
     /// Pivot of the best-move node-share factor `(pivot - share) * scale`, in hundredths (`>= 105` keeps `pivot - share > 0`).
-    tm_node_share_pivot = 150, 105..=250, 12;
+    tm_node_share_pivot = 154, 105..=250, 12;
     /// Slope of the best-move node-share factor per unit of node share, in hundredths.
-    tm_node_share_scale = 135, 50..=250, 15;
+    tm_node_share_scale = 136, 50..=250, 15;
     /// Base horizon used to spread the remaining clock when `movestogo` is absent, in moves.
     tm_horizon_base = 60, 35..=90, 4;
     /// Minimum horizon used to spread the remaining clock, in moves.
@@ -118,7 +118,7 @@ params! {
     /// Share of the per-move increment added to the base time budget, in hundredths.
     tm_increment_share = 75, 30..=100, 6;
     /// Multiple of the base time budget used as the hard limit, in hundredths.
-    tm_hard_mult = 300, 150..=600, 25;
+    tm_hard_mult = 302, 150..=600, 25;
     /// Maximum fraction of the remaining clock allowed for the hard limit, in hundredths.
     tm_hard_max_frac = 40, 20..=70, 5;
 }

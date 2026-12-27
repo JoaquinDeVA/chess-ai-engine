@@ -11,6 +11,12 @@ How the numbers were measured (single thread unless noted; see `docs/MEASUREMENT
 - "estimated" marks a single-run measurement; "not measured" means no benchmark or match was run for the change.
 - Git tags exist for v1.0.0–v3.1.0 and from v6.0.0 onward; versions 3.2.0–5.0.0 were listed here but never tagged.
 
+## [Unreleased]
+
+| Date | Commit | Type | Change | Metric | Before → after | Δ |
+|---|---|---|---|---|---|---|
+| 2026-12-27 | pending | perf | Search and clock-policy constants tuned via two sequential SPSA runs at 60 s + 2 s (1,000 pairs each; `null_move_reduction_base` 2→3, `rfp_margin_per_ply` 81→80, `futility_margin_per_ply` 63→65, `lmr_base` 90→89, `lmr_divisor` 223→222, `lmr_history_threshold` 175→162, `history_bound` 16384→15951; `tm_next_iteration_cost` 350→348, `tm_soft_share` 400→407, `tm_stability_0` 250→251, `tm_stability_2` 90→91, `tm_stability_3` 80→79, `tm_stability_4` 75→77, `tm_node_share_pivot` 150→154, `tm_node_share_scale` 135→136, `tm_hard_mult` 300→302) | `uci bench` nodes<br>Elo `both` (10 s + 0.2 s, [0, 5])<br>Elo `search` (10 s + 0.2 s, [0, 5])<br>Elo `tm` (10 s + 0.2 s, [0, 5]) | 52,587 → 51,021<br>baseline → H1 (1,610 g, LLR +2.95)<br>baseline → H1 (1,790 g, LLR +2.95)<br>baseline → no verdict (stopped, 2,522 g, LLR +1.41) | −3.0 %<br>+30.07 ± 10.86<br>+27.82 ± 10.35<br>+9.92 ± 8.41 |
+
 ## [7.0.0] - 2026-12-17
 
 This version embeds `net_pst_threats_kb8_w256_ob8_both@e100` (trained to epoch 56, validation loss `0.62155`, test excess `0.0583`). This epoch has not been played in an Elo match; epoch 25 of the same recipe passed an SPRT `[0, 5]` against v5.0.0 at 10 s + 0.2 s.

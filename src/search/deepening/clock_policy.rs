@@ -151,8 +151,8 @@ mod tests {
             assert_eq!(soft_scale(from_depth - 1, 0, 0.0), 1.0);
             let fresh = soft_scale(from_depth, 0, 0.3);
             let settled = soft_scale(from_depth, 9, 0.9);
-            assert!((fresh - 2.5 * 1.2 * 1.35).abs() < 1e-9, "{fresh}");
-            assert!(settled < 0.65 && settled < fresh, "{settled}");
+            assert!((fresh - 2.51 * 1.24 * 1.36).abs() < 1e-9, "{fresh}");
+            assert!(settled < 0.70 && settled < fresh, "{settled}");
         });
     }
 
@@ -164,13 +164,13 @@ mod tests {
     fn spreads_time_and_counts_increment() {
         with_params_lock(|| {
             let limits = TimeLimits::for_clock(60.0, 1.0, None, 60);
-            assert!(close(limits.soft(), 1.48) && close(limits.hard(), 11.1));
+            assert!(close(limits.soft(), 1.5059) && close(limits.hard(), 11.174));
 
             let limits = TimeLimits::for_clock(60.0, 1.0, None, 1);
-            assert!(close(limits.soft(), 0.4 * (60.0 / 59.0 + 0.7)));
+            assert!(close(limits.soft(), 0.407 * (60.0 / 59.0 + 0.7)));
 
             let limits = TimeLimits::for_clock(2.0, 1.0, None, 60);
-            assert!(close(limits.soft(), 0.4 * 0.8));
+            assert!(close(limits.soft(), 0.407 * 0.8));
         });
     }
 
@@ -178,7 +178,7 @@ mod tests {
     fn pondering_games_get_a_longer_soft_limit() {
         with_params_lock(|| {
             let limits = TimeLimits::for_clock(60.0, 1.0, None, 60).with_ponder_bonus();
-            assert!(close(limits.soft(), 1.85) && close(limits.hard(), 11.1));
+            assert!(close(limits.soft(), 1.882375) && close(limits.hard(), 11.174));
             let move_time = TimeLimits::new(f64::INFINITY, 5.0).with_ponder_bonus();
             assert!(move_time.soft().is_infinite() && close(move_time.hard(), 5.0));
         });
@@ -254,7 +254,10 @@ mod tests {
             params::set_param("tm_soft_share", "800").unwrap();
             let after_limits = TimeLimits::for_clock(60.0, 1.0, None, 60);
             assert!(
-                close(after_limits.soft(), before_limits.soft() * 2.0),
+                close(
+                    after_limits.soft(),
+                    before_limits.soft() * (800.0 / f64::from(default_soft_share))
+                ),
                 "before={}, after={}",
                 before_limits.soft(),
                 after_limits.soft()
@@ -274,7 +277,10 @@ mod tests {
             params::set_param("tm_stability_0", "400").unwrap();
             let after_scale = soft_scale(6, 0, 0.3);
             assert!(
-                close(after_scale, before_scale * (400.0 / 250.0)),
+                close(
+                    after_scale,
+                    before_scale * (400.0 / f64::from(default_stability_0))
+                ),
                 "before={before_scale}, after={after_scale}"
             );
             drop(_restore_stability);

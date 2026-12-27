@@ -163,7 +163,7 @@ mod tests {
             60,
         )
         .unwrap();
-        assert!(close(black.time.soft(), 1.48) && close(black.time.hard(), 11.1));
+        assert!(close(black.time.soft(), 1.5059) && close(black.time.hard(), 11.174));
 
         let fixed = parse_go(&["movetime", "500", "wtime", "60000"], true, 1).unwrap();
         assert!(fixed.time.soft().is_infinite() && close(fixed.time.hard(), 0.5));

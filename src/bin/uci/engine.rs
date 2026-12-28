@@ -27,10 +27,24 @@ const HASH_MB: RangeInclusive<usize> = 1..=65536;
 const THREADS: RangeInclusive<usize> = 1..=64;
 const MOVE_OVERHEAD_MS: RangeInclusive<usize> = 0..=5000;
 const DEFAULT_MOVE_OVERHEAD_MS: usize = 50;
+const CONTEMPT: RangeInclusive<i32> = -100..=100;
+const DEFAULT_CONTEMPT: i32 = 0;
 
 /// The number of an option that takes one, within its range.
 fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<usize, String> {
     match value.parse::<usize>() {
+        Ok(number) if range.contains(&number) => Ok(number),
+        _ => Err(format!(
+            "{name} needs a number from {} to {}",
+            range.start(),
+            range.end()
+        )),
+    }
+}
+
+/// The signed number of an option that takes one, within its range.
+fn in_i32_range(name: &str, range: &RangeInclusive<i32>, value: &str) -> Result<i32, String> {
+    match value.parse::<i32>() {
         Ok(number) if range.contains(&number) => Ok(number),
         _ => Err(format!(
             "{name} needs a number from {} to {}",
@@ -48,6 +62,8 @@ struct EngineSettings {
     ponder: bool,
     /// Milliseconds kept back on every clock move (`Move Overhead`).
     move_overhead_ms: usize,
+    /// Draw penalty in centipawns for the engine's side (`Contempt`).
+    contempt: i32,
     /// Whether `info` lines include the `wdl` field (`UCI_ShowWDL`).
     show_wdl: bool,
     /// Whether `debug on` was requested.
@@ -82,6 +98,7 @@ impl UciEngine {
             threads: 1,
             ponder: false,
             move_overhead_ms: DEFAULT_MOVE_OVERHEAD_MS,
+            contempt: DEFAULT_CONTEMPT,
             show_wdl: false,
             debug: false,
             own_book: true,
@@ -157,6 +174,11 @@ impl UciEngine {
             "option name Move Overhead type spin default {DEFAULT_MOVE_OVERHEAD_MS} min {} max {}",
             MOVE_OVERHEAD_MS.start(),
             MOVE_OVERHEAD_MS.end()
+        ));
+        emit(&format!(
+            "option name Contempt type spin default {DEFAULT_CONTEMPT} min {} max {}",
+            CONTEMPT.start(),
+            CONTEMPT.end()
         ));
         emit("option name Clear Hash type button");
         emit("option name UCI_ShowWDL type check default false");
@@ -237,6 +259,16 @@ impl UciEngine {
             "move overhead" => {
                 self.settings.move_overhead_ms =
                     in_range("Move Overhead", &MOVE_OVERHEAD_MS, value)?;
+            }
+            "contempt" => {
+                let contempt = in_i32_range("Contempt", &CONTEMPT, value)?;
+                if contempt != self.settings.contempt {
+                    self.settings.contempt = contempt;
+                    // Cached entries store draw scores computed with the previous contempt.
+                    if let Some(memory) = self.memory.as_mut() {
+                        memory.clear();
+                    }
+                }
             }
             "uci_showwdl" => {
                 self.settings.show_wdl = value
@@ -348,6 +380,7 @@ impl UciEngine {
             threads: self.settings.threads,
             root_moves: asked,
             show_wdl: self.settings.show_wdl,
+            contempt: self.settings.contempt,
         };
         self.running = Some(RunningSearch::start(
             memory,

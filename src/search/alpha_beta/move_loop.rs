@@ -182,6 +182,7 @@ mod tests {
         let mut net_state = crate::eval::NetState::new(&net, state.pos());
         let mut pv = PrincipalVariation::new();
         let mut ply_pool = Vec::new();
+        let root_turn = state.turn();
         let mut search = Search {
             position: EvaluatedPosition::from_net_state(&mut state, &mut net_state),
             memory: &mut memory,
@@ -192,6 +193,7 @@ mod tests {
                 truncated: false,
                 next_clock_check: 0,
             },
+            root_turn,
             root_rotation: 0,
             seldepth: 0,
             root_nodes: None,

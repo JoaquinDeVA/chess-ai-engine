@@ -174,6 +174,8 @@ struct Search<'a, 'b> {
     memory: &'a mut Memory,
     options: &'a Options,
     budget: Budget<'a>,
+    /// Side to move at the root of the search (used to orient zero-sum `contempt`).
+    root_turn: Color,
     /// How many places a helper thread of Lazy SMP turns the moves of the root (0: the main thread).
     root_rotation: usize,
     /// Deepest ply reached in this search (including quiescence).
@@ -187,13 +189,23 @@ struct Search<'a, 'b> {
 }
 
 impl Search<'_, '_> {
+    /// Zero-sum value of a draw for the side to move: `-contempt` for the root side,
+    /// `+contempt` for the opponent.
+    fn draw_value(&self) -> i32 {
+        if self.position.turn() == self.root_turn {
+            -self.options.contempt
+        } else {
+            self.options.contempt
+        }
+    }
+
     /// Value of a finished game for the side to move: a mate counts the plies to it, so that
     /// quicker wins and slower losses are preferred.
     fn terminal_value(&self, outcome: Outcome, ply: i32) -> i32 {
         match outcome {
             Outcome::Won(color) if color == self.position.turn() => MATE - ply,
             Outcome::Won(_) => ply - MATE,
-            Outcome::Drawn => 0,
+            Outcome::Drawn => self.draw_value(),
         }
     }
 
@@ -346,6 +358,7 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
                 truncated: false,
                 next_clock_check: 0,
             },
+            root_turn: root.turn(),
             root_rotation: rotation,
             seldepth: 0,
             root_nodes: scratch.root_nodes.as_mut(),
@@ -417,4 +430,55 @@ fn playable_line(root: &Chess, line: &[MoveId]) -> Vec<Move> {
         moves.push(m);
     }
     moves
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::tests::helpers::{limits, material, no_time, state};
+
+    #[test]
+    fn draw_value_is_zero_sum_from_root_perspective() {
+        let net = material();
+        let mut game = state("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+        let time = limits(f64::INFINITY);
+        let control = Control::new(&time, &no_time);
+
+        for contempt in [0, 25, -15] {
+            for max_depth in [0, 1] {
+                let mut memory = Memory::default();
+                let options = Options::default().with_contempt(contempt);
+                let result =
+                    alpha_beta(&mut game, &net, &mut memory, &options, max_depth, &control);
+                assert_eq!(
+                    result.value, -contempt,
+                    "contempt={contempt}, max_depth={max_depth}"
+                );
+            }
+        }
+
+        let mut game_black = state("4k3/8/8/8/8/8/8/4K3 b - - 0 1");
+        let mut net_state = NetState::new(&net, game_black.pos());
+        let mut memory = Memory::default();
+        let options = Options::default().with_contempt(25);
+        let mut ply_pool = Vec::new();
+        let search = Search {
+            position: EvaluatedPosition::from_net_state(&mut game_black, &mut net_state),
+            memory: &mut memory,
+            options: &options,
+            budget: Budget {
+                control: &control,
+                nodes: 0,
+                truncated: false,
+                next_clock_check: 0,
+            },
+            root_turn: Color::White,
+            root_rotation: 0,
+            seldepth: 0,
+            root_nodes: None,
+            pv: None,
+            ply_pool: &mut ply_pool,
+        };
+        assert_eq!(search.draw_value(), 25);
+    }
 }

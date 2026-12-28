@@ -356,6 +356,7 @@ fn the_uci_handshake_names_the_engine_and_lists_its_options() {
         "Threads",
         "Ponder",
         "Move Overhead",
+        "Contempt",
         "Clear Hash",
         "UCI_ShowWDL",
         "OwnBook",
@@ -407,6 +408,27 @@ fn standard_uci_options_and_wdl_info_work() {
 }
 
 #[test]
+fn contempt_option_shifts_draw_scores_and_rejects_out_of_range() {
+    let mut engine = Engine::start();
+    engine.send("setoption name Contempt value 150");
+    let err = engine.wait_for("info string");
+    assert!(err.contains("Contempt"), "{err}");
+
+    for (contempt, expected) in [
+        (20, "score cp -20"),
+        (-15, "score cp 15"),
+        (0, "score cp 0"),
+    ] {
+        engine.send(&format!("setoption name Contempt value {contempt}"));
+        engine.send("position fen 4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+        engine.send("go depth 1");
+        let info = engine.wait_for("info depth 1 ");
+        assert!(info.contains(expected), "contempt={contempt}: {info}");
+        engine.wait_for("bestmove");
+    }
+}
+
+#[test]
 fn a_bad_setoption_does_not_bring_the_engine_down() {
     let mut engine = Engine::start();
     for order in [
@@ -416,6 +438,8 @@ fn a_bad_setoption_does_not_bring_the_engine_down() {
         "setoption name Hash value 99999999",
         "setoption name Threads value -3",
         "setoption name Threads value 1000",
+        "setoption name Contempt value 101",
+        "setoption name Contempt value -101",
         "setoption name Ponder value maybe",
         "setoption name Hash",
         "setoption",

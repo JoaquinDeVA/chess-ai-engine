@@ -66,6 +66,7 @@ pub struct SearchConfig {
     pub threads: usize,
     pub root_moves: Option<Vec<MoveId>>,
     pub show_wdl: bool,
+    pub contempt: i32,
 }
 
 struct SearchJob {
@@ -298,7 +299,16 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
         .as_ref()
         .and_then(|ids| ids.first().copied());
     let show_wdl = job.config.show_wdl;
-    let options = Options::default().with_root_moves(job.config.root_moves);
+    // During `go ponder` the root is the opponent's turn; negate contempt so the engine's side
+    // keeps the same sign across searches and stays consistent with the transposition table.
+    let contempt = if job.limits.ponder {
+        -job.config.contempt
+    } else {
+        job.config.contempt
+    };
+    let options = Options::default()
+        .with_root_moves(job.config.root_moves)
+        .with_contempt(contempt);
     let clock = || signals.origin.elapsed().as_secs_f64();
     let report = |progress: &Progress| emit(&info_line(progress, show_wdl));
     let control = Control::new(&signals.limits, &clock)
@@ -347,6 +357,7 @@ mod tests {
                 threads: 1,
                 root_moves: None,
                 show_wdl: false,
+                contempt: 0,
             },
             Instant::now(),
         )

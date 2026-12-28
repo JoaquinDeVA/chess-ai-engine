@@ -43,7 +43,7 @@ impl Search<'_, '_> {
             if has_legal_move(self.position.pos()) {
                 self.count_repetition_draw();
             }
-            return 0;
+            return self.draw_value();
         }
         let mut window = window;
         let value = self.static_value();

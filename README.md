@@ -192,7 +192,7 @@ All utilities are subcommands of the single `target/release/uci` binary:
 
 ```text
 src/
-  board/        board representation, legal move generation, attack maps
+  board/        self-contained board, attacks (PEXT/magic), compact Move, legal movegen, FEN/UCI, Zobrist
   search/       alpha-beta search, move ordering, lock-free TT, Lazy SMP, time control
   eval/         NNUE network, incremental accumulator, threat features, schema 4 loader
   knowledge/    opening-book loader
@@ -225,9 +225,9 @@ docs/           RESULTS.md, MEASUREMENT.md, Lichess stats JSON, and SVG diagrams
 
 ## Credits
 
-Created by Joaquín De Vicente Abad. The search, UCI engine, NNUE implementation, and tooling are original work.
+Created by Joaquín De Vicente Abad. The board representation, move generation, search, UCI engine, NNUE implementation, and tooling are original work.
 
-This project builds on [shakmaty](https://github.com/niklasf/shakmaty), trains on Stockfish evaluations from the
+This project trains on Stockfish evaluations from the
 [Lichess evaluation database](https://database.lichess.org) (CC0), and measures engine strength with
 [fastchess](https://github.com/Disservin/fastchess) and [Stockfish](https://stockfishchess.org).
 

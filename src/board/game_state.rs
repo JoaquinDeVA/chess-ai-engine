@@ -106,11 +106,18 @@ impl GameState {
     }
 
     /// Play a legal move in place, extending the history.
+    #[inline]
     pub(crate) fn apply(&mut self, m: Move) {
-        let zeroing = self.pos.mover_role(m) == Role::Pawn || m.is_capture();
+        let _ = self.apply_detailed(m);
+    }
+
+    /// Play a legal move in place, extending the history and returning `(moved_role, captured)`.
+    #[inline]
+    pub(crate) fn apply_detailed(&mut self, m: Move) -> (Role, Option<Role>) {
         let prev_irreversible = self.irreversible_from;
         let prev_repeated = self.has_repeated;
-        let undo = self.pos.make_move(m);
+        let (undo, moved_role, captured) = self.pos.make_move_detailed(m);
+        let zeroing = moved_role == Role::Pawn || captured.is_some();
         let key = self.pos.key();
         let irreversible = zeroing || undo.had_legal_ep() || self.pos.castling() != undo.castling();
         self.push(
@@ -121,6 +128,7 @@ impl GameState {
             prev_irreversible,
             prev_repeated,
         );
+        (moved_role, captured)
     }
 
     /// Pass the turn (a null move): same position with the other side to move and no en passant
@@ -197,7 +205,7 @@ impl GameState {
         self.drawn_by_rule() || !has_legal_move(&self.pos)
     }
 
-    fn drawn_by_rule(&self) -> bool {
+    pub(crate) fn drawn_by_rule(&self) -> bool {
         self.pos.is_insufficient_material()
             || self.pos.halfmoves() >= FIFTY_MOVE_HALFMOVES
             || self.occurred_three_times()

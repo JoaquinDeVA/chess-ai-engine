@@ -16,8 +16,8 @@ mod types;
 mod zobrist;
 
 pub use attacks::{
-    aligned, between, bishop_attacks, king_attacks, knight_attacks, line, pawn_attacks,
-    queen_attacks, rook_attacks,
+    aligned, between, bishop_attacks, bishop_rays, king_attacks, knight_attacks, line,
+    pawn_attacks, queen_attacks, rook_attacks, rook_rays,
 };
 pub(crate) use game_state::FIFTY_MOVE_HALFMOVES;
 pub use game_state::{GameState, Outcome};

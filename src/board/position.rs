@@ -2,11 +2,11 @@
 //! checkers/pins, and in-place make/unmake.
 
 use super::attacks::{
-    between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, queen_attacks,
-    rook_attacks,
+    aligned, between, bishop_attacks, bishop_rays, king_attacks, knight_attacks, pawn_attacks,
+    queen_attacks, rook_attacks, rook_rays,
 };
 use super::mv::Move;
-use super::types::{Bitboard, CastlingRights, Color, Piece, Rank, Role, Square};
+use super::types::{Bitboard, CastlingRights, CastlingSide, Color, Piece, Rank, Role, Square};
 use super::zobrist::{castling_key, ep_file_key, piece_key, turn_key};
 
 /// Saved state required to reverse a move or null move in O(1).
@@ -16,7 +16,7 @@ pub struct UndoInfo {
     castling: CastlingRights,
     ep_square: Option<Square>,
     has_legal_ep: bool,
-    halfmoves: u32,
+    halfmoves: u16,
     key: u64,
     checkers: Bitboard,
 }
@@ -41,6 +41,7 @@ pub struct Position {
     by_color: [Bitboard; 2],
     by_role: [Bitboard; 6],
     mailbox: [Option<Piece>; 64],
+    kings: [Option<Square>; 2],
     turn: Color,
     castling: CastlingRights,
     ep_square: Option<Square>,
@@ -77,10 +78,15 @@ impl Position {
                 by_role[piece.role().index()] |= bb;
             }
         }
+        let kings = [
+            (by_color[0] & by_role[Role::King.index()]).first(),
+            (by_color[1] & by_role[Role::King.index()]).first(),
+        ];
         let mut pos = Position {
             by_color,
             by_role,
             mailbox,
+            kings,
             turn,
             castling,
             ep_square,
@@ -175,7 +181,7 @@ impl Position {
 
     #[inline(always)]
     pub const fn king_of(&self, color: Color) -> Option<Square> {
-        Bitboard(self.by_color[color.index()].0 & self.by_role[Role::King.index()].0).first()
+        self.kings[color.index()]
     }
 
     #[inline(always)]
@@ -265,8 +271,8 @@ impl Position {
         };
         let them = self.by_color(!us);
         let occupied = self.occupied();
-        let snipers = ((rook_attacks(king, Bitboard::EMPTY) & self.rooks_and_queens())
-            | (bishop_attacks(king, Bitboard::EMPTY) & self.bishops_and_queens()))
+        let snipers = ((rook_rays(king) & self.rooks_and_queens())
+            | (bishop_rays(king) & self.bishops_and_queens()))
             & them;
         let mut pinned = Bitboard::EMPTY;
         for sniper in snipers {
@@ -460,17 +466,210 @@ impl Position {
 
         // Discovered check through `from`.
         let behind = self.by_color(us) & !left;
-        if (bishop_attacks(enemy_king, Bitboard::EMPTY) & left).any()
+        if (bishop_rays(enemy_king) & left).any()
             && (bishop_attacks(enemy_king, after) & behind & self.bishops_and_queens()).any()
         {
             return true;
         }
-        if (rook_attacks(enemy_king, Bitboard::EMPTY) & left).any()
+        if (rook_rays(enemy_king) & left).any()
             && (rook_attacks(enemy_king, after) & behind & self.rooks_and_queens()).any()
         {
             return true;
         }
         false
+    }
+
+    /// Whether `m` (possibly stale or corrupted from a transposition table) is pseudo-legal in
+    /// `self`: origin holds our piece, flags match the piece/board geometry, target is valid, and
+    /// for castling the king does not leave, cross, or land in check.
+    pub fn is_pseudo_legal(&self, m: Move) -> bool {
+        if m.raw() == 0 {
+            return false;
+        }
+        let from = m.from();
+        let to = m.to();
+        if from == to {
+            return false;
+        }
+        let us = self.turn;
+        let them = !us;
+        let Some(piece) = self.mailbox[from.index()] else {
+            return false;
+        };
+        if piece.color() != us {
+            return false;
+        }
+        let role = piece.role();
+        let occupied = self.occupied();
+        let forward: i32 = match us {
+            Color::White => 8,
+            Color::Black => -8,
+        };
+        let (start_rank, promo_from_rank, back_rank) = match us {
+            Color::White => (Bitboard::RANK_2, Bitboard::RANK_7, Bitboard::RANK_8),
+            Color::Black => (Bitboard::RANK_7, Bitboard::RANK_2, Bitboard::RANK_1),
+        };
+        let flags = m.flags();
+        match flags {
+            Move::QUIET => {
+                if self.mailbox[to.index()].is_some() {
+                    return false;
+                }
+                match role {
+                    Role::Pawn => {
+                        !promo_from_rank.contains(from) && (to as i32) == (from as i32) + forward
+                    }
+                    Role::Knight => knight_attacks(from).contains(to),
+                    Role::Bishop => bishop_attacks(from, occupied).contains(to),
+                    Role::Rook => rook_attacks(from, occupied).contains(to),
+                    Role::Queen => queen_attacks(from, occupied).contains(to),
+                    Role::King => king_attacks(from).contains(to),
+                }
+            }
+            Move::DOUBLE_PAWN => {
+                if role != Role::Pawn || !start_rank.contains(from) {
+                    return false;
+                }
+                let expected = (from as i32) + 2 * forward;
+                if (to as i32) != expected {
+                    return false;
+                }
+                let skipped = Square::new((from as i32 + forward) as u8);
+                self.mailbox[skipped.index()].is_none() && self.mailbox[to.index()].is_none()
+            }
+            Move::KING_CASTLE | Move::QUEEN_CASTLE => {
+                if role != Role::King || self.is_check() {
+                    return false;
+                }
+                let side = if flags == Move::KING_CASTLE {
+                    CastlingSide::KingSide
+                } else {
+                    CastlingSide::QueenSide
+                };
+                if !self.castling.has(us, side) {
+                    return false;
+                }
+                let (expected_king, expected_to, rook_sq, empty_mask, cross_sq) = match (us, side) {
+                    (Color::White, CastlingSide::KingSide) => (
+                        Square::E1,
+                        Square::G1,
+                        Square::H1,
+                        Bitboard::from_square(Square::F1) | Bitboard::from_square(Square::G1),
+                        Square::F1,
+                    ),
+                    (Color::White, CastlingSide::QueenSide) => (
+                        Square::E1,
+                        Square::C1,
+                        Square::A1,
+                        Bitboard::from_square(Square::B1)
+                            | Bitboard::from_square(Square::C1)
+                            | Bitboard::from_square(Square::D1),
+                        Square::D1,
+                    ),
+                    (Color::Black, CastlingSide::KingSide) => (
+                        Square::E8,
+                        Square::G8,
+                        Square::H8,
+                        Bitboard::from_square(Square::F8) | Bitboard::from_square(Square::G8),
+                        Square::F8,
+                    ),
+                    (Color::Black, CastlingSide::QueenSide) => (
+                        Square::E8,
+                        Square::C8,
+                        Square::A8,
+                        Bitboard::from_square(Square::B8)
+                            | Bitboard::from_square(Square::C8)
+                            | Bitboard::from_square(Square::D8),
+                        Square::D8,
+                    ),
+                };
+                from == expected_king
+                    && to == expected_to
+                    && (occupied & empty_mask).is_empty()
+                    && self.mailbox[rook_sq.index()] == Some(Piece::new(us, Role::Rook))
+                    && !self.is_attacked_by(cross_sq, them, occupied)
+                    && !self.is_attacked_by(to, them, occupied)
+            }
+            Move::CAPTURE => {
+                let Some(target) = self.mailbox[to.index()] else {
+                    return false;
+                };
+                if target.color() != them || target.role() == Role::King {
+                    return false;
+                }
+                match role {
+                    Role::Pawn => !promo_from_rank.contains(from) && pawn_attacks(us, from).contains(to),
+                    Role::Knight => knight_attacks(from).contains(to),
+                    Role::Bishop => bishop_attacks(from, occupied).contains(to),
+                    Role::Rook => rook_attacks(from, occupied).contains(to),
+                    Role::Queen => queen_attacks(from, occupied).contains(to),
+                    Role::King => king_attacks(from).contains(to),
+                }
+            }
+            Move::EP_CAPTURE => {
+                if role != Role::Pawn || !self.has_legal_ep || self.ep_square != Some(to) {
+                    return false;
+                }
+                if !pawn_attacks(us, from).contains(to) || self.mailbox[to.index()].is_some() {
+                    return false;
+                }
+                let cap_sq = m.ep_captured_square();
+                self.mailbox[cap_sq.index()] == Some(Piece::new(them, Role::Pawn))
+            }
+            Move::PROMO_KNIGHT..=Move::PROMO_QUEEN => {
+                role == Role::Pawn
+                    && promo_from_rank.contains(from)
+                    && back_rank.contains(to)
+                    && (to as i32) == (from as i32) + forward
+                    && self.mailbox[to.index()].is_none()
+            }
+            Move::PROMO_CAP_KNIGHT..=Move::PROMO_CAP_QUEEN => {
+                role == Role::Pawn
+                    && promo_from_rank.contains(from)
+                    && back_rank.contains(to)
+                    && pawn_attacks(us, from).contains(to)
+                    && self.mailbox[to.index()]
+                        .is_some_and(|t| t.color() == them && t.role() != Role::King)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `m` is a strictly legal move in `self` without generating the full move list.
+    pub fn is_legal(&self, m: Move) -> bool {
+        if !self.is_pseudo_legal(m) {
+            return false;
+        }
+        if m.is_castle() {
+            // Castling checks emptiness, non-check, and attack safety in `is_pseudo_legal`.
+            return true;
+        }
+        let us = self.turn;
+        let them = !us;
+        let Some(king) = self.king_of(us) else {
+            return true;
+        };
+        let from = m.from();
+        let to = m.to();
+        let occupied = self.occupied();
+        if from == king {
+            return !self.is_attacked_by(to, them, occupied.toggled(king));
+        }
+        if m.is_en_passant() {
+            let captured = m.ep_captured_square();
+            let after = occupied.toggled(from).toggled(captured).with(to);
+            return (self.attacks_to(king, them, after).without(captured)).is_empty();
+        }
+        if self.checkers.more_than_one() {
+            return false;
+        }
+        if self.checkers.any() {
+            let checker = self.checkers.first().expect("single checker");
+            let block_or_capture = self.checkers | between(king, checker);
+            return block_or_capture.contains(to) && !self.pinned().contains(from);
+        }
+        let pinned = self.pinned();
+        !pinned.contains(from) || aligned(from, to, king)
     }
 
     // ---- Low-level piece mutation helpers ----
@@ -481,6 +680,10 @@ impl Position {
         self.by_color[color.index()] |= bb;
         self.by_role[role.index()] |= bb;
         self.mailbox[sq.index()] = Some(Piece::new(color, role));
+        if role == Role::King {
+            self.kings[color.index()] =
+                (self.by_color[color.index()] & self.by_role[Role::King.index()]).first();
+        }
     }
 
     #[inline(always)]
@@ -489,6 +692,10 @@ impl Position {
         self.by_color[color.index()] ^= bb;
         self.by_role[role.index()] ^= bb;
         self.mailbox[sq.index()] = None;
+        if role == Role::King {
+            self.kings[color.index()] =
+                (self.by_color[color.index()] & self.by_role[Role::King.index()]).first();
+        }
     }
 
     #[inline(always)]
@@ -498,12 +705,27 @@ impl Position {
         self.by_role[role.index()] ^= toggle;
         self.mailbox[from.index()] = None;
         self.mailbox[to.index()] = Some(Piece::new(color, role));
+        if role == Role::King {
+            if self.kings[color.index()] == Some(from) {
+                self.kings[color.index()] = Some(to);
+            } else {
+                self.kings[color.index()] =
+                    (self.by_color[color.index()] & self.by_role[Role::King.index()]).first();
+            }
+        }
     }
 
     // ---- Make / Unmake ----
 
     /// Apply a legal move in place, returning the [`UndoInfo`] needed to reverse it.
+    #[inline]
     pub fn make_move(&mut self, m: Move) -> UndoInfo {
+        self.make_move_detailed(m).0
+    }
+
+    /// Apply a legal move in place, also returning the moved and captured roles read once from
+    /// the pre-move mailbox.
+    pub fn make_move_detailed(&mut self, m: Move) -> (UndoInfo, Role, Option<Role>) {
         let us = self.turn;
         let them = !us;
         let from = m.from();
@@ -516,7 +738,7 @@ impl Position {
             castling: self.castling,
             ep_square: self.ep_square,
             has_legal_ep: self.has_legal_ep,
-            halfmoves: self.halfmoves,
+            halfmoves: self.halfmoves.min(u32::from(u16::MAX)) as u16,
             key: self.key,
             checkers: self.checkers,
         };
@@ -597,7 +819,15 @@ impl Position {
         self.key = key;
         self.update_checkers();
         debug_assert_eq!(self.key, self.compute_key(), "incremental Zobrist mismatch");
-        undo
+        debug_assert_eq!(
+            self.kings[0],
+            (self.by_color[0] & self.by_role[Role::King.index()]).first()
+        );
+        debug_assert_eq!(
+            self.kings[1],
+            (self.by_color[1] & self.by_role[Role::King.index()]).first()
+        );
+        (undo, role, captured)
     }
 
     /// Reverse a move applied by [`Position::make_move`].
@@ -611,7 +841,7 @@ impl Position {
         self.castling = undo.castling;
         self.ep_square = undo.ep_square;
         self.has_legal_ep = undo.has_legal_ep;
-        self.halfmoves = undo.halfmoves;
+        self.halfmoves = u32::from(undo.halfmoves);
         self.key = undo.key;
         self.checkers = undo.checkers;
         if us == Color::Black {
@@ -648,7 +878,7 @@ impl Position {
             castling: self.castling,
             ep_square: self.ep_square,
             has_legal_ep: self.has_legal_ep,
-            halfmoves: self.halfmoves,
+            halfmoves: self.halfmoves.min(u32::from(u16::MAX)) as u16,
             key: self.key,
             checkers: self.checkers,
         };
@@ -738,5 +968,109 @@ impl Position {
             }
         }
         key
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{legal_moves, position_from_fen, START_FEN};
+
+    fn assert_is_legal_matches_movegen(pos: &Position) {
+        let legal = legal_moves(pos);
+        for &m in &legal {
+            assert!(
+                pos.is_legal(m),
+                "legal move {:?} rejected in {}",
+                m,
+                crate::board::fen_of(pos)
+            );
+        }
+        // Exhaustively test every raw 16-bit move encoding is slow across many positions, so test
+        // sampled pseudo-random moves plus all flags for squares involved in legal moves.
+        for &m in &legal {
+            for flag in 0u16..16 {
+                let candidate = Move::new(m.from(), m.to(), flag);
+                assert_eq!(
+                    pos.is_legal(candidate),
+                    legal.contains(&candidate),
+                    "flag mismatch {:?} in {}",
+                    candidate,
+                    crate::board::fen_of(pos)
+                );
+            }
+        }
+        // Also test Move::default() (0) and diagonal/self squares.
+        assert!(!pos.is_legal(Move::default()));
+        let mut seed = 0xDEAD_BEEF_CAFE_BABEu64 ^ pos.key();
+        for _ in 0..512 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let from = Square::new(((seed >> 16) & 63) as u8);
+            let to = Square::new(((seed >> 22) & 63) as u8);
+            let flag = ((seed >> 28) & 15) as u16;
+            let candidate = Move::new(from, to, flag);
+            assert_eq!(
+                pos.is_legal(candidate),
+                legal.contains(&candidate),
+                "fuzz mismatch {:?} in {}",
+                candidate,
+                crate::board::fen_of(pos)
+            );
+        }
+    }
+
+    #[test]
+    fn is_legal_matches_movegen_across_perft_and_edge_positions() {
+        let fens = [
+            START_FEN,
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+            "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+            "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+            // Double check, horizontal EP pin, castling through check, promo with capture.
+            "4k3/8/8/8/r2pP2K/8/8/8 b - e3 0 1",
+            "4k3/8/8/8/8/5b2/8/R3K2R w KQ - 0 1",
+            "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+            "4k3/3P4/8/8/8/8/8/4K3 b - - 0 1",
+            "4rk2/3P4/8/8/8/8/8/4K3 w - - 0 1",
+            "4k3/8/8/4N3/8/8/4r3/4K3 w - - 0 1",
+            "4k2r/8/8/8/8/8/4R3/4K3 b k - 0 1",
+        ];
+        for fen in fens {
+            let mut pos = position_from_fen(fen).unwrap();
+            assert_is_legal_matches_movegen(&pos);
+            let moves = legal_moves(&pos);
+            for (i, &m) in moves.iter().enumerate().step_by(3) {
+                let undo = pos.make_move(m);
+                assert_is_legal_matches_movegen(&pos);
+                let replies = legal_moves(&pos);
+                if let Some(&r) = replies.get(i % replies.len().max(1)) {
+                    let ru = pos.make_move(r);
+                    assert_is_legal_matches_movegen(&pos);
+                    pos.unmake_move(r, ru);
+                }
+                pos.unmake_move(m, undo);
+            }
+        }
+    }
+
+    #[test]
+    fn is_legal_rejects_every_possible_raw_move_not_in_legal_moves_on_kiwipete() {
+        let pos = position_from_fen(
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        )
+        .unwrap();
+        let legal = legal_moves(&pos);
+        for raw in 0u16..=u16::MAX {
+            let m = Move::new(
+                Square::new((raw & 63) as u8),
+                Square::new(((raw >> 6) & 63) as u8),
+                raw >> 12,
+            );
+            assert_eq!(pos.is_legal(m), legal.contains(&m), "raw={raw:#x} m={m:?}");
+        }
     }
 }

@@ -111,12 +111,13 @@ fn gen_non_check<const NOISY: bool, const QUIET: bool>(pos: &Position, out: &mut
         return;
     };
     let pinned = pos.pinned();
-    let safe = |from: Square, to: Square| !pinned.contains(from) || aligned(from, to, king);
+    let has_pins = pinned.any();
+    let safe = |from: Square, to: Square| !has_pins || !pinned.contains(from) || aligned(from, to, king);
 
     let pawns = pos.our(Role::Pawn);
-    let (forward, double_rank): (i32, Bitboard) = match us {
-        Color::White => (8, Bitboard::RANK_4),
-        Color::Black => (-8, Bitboard::RANK_5),
+    let (forward, double_rank, promo_from_rank): (i32, Bitboard, Bitboard) = match us {
+        Color::White => (8, Bitboard::RANK_4, Bitboard::RANK_7),
+        Color::Black => (-8, Bitboard::RANK_5, Bitboard::RANK_2),
     };
 
     // 1. En passant (noisy).
@@ -142,13 +143,13 @@ fn gen_non_check<const NOISY: bool, const QUIET: bool>(pos: &Position, out: &mut
             };
             let captures = pawns.shift(step) & !wrap & them;
             for to in captures & !Bitboard::BACKRANKS {
-                let from = to.offset((-step) as i8).expect("pawn origin");
+                let from = pawn_origin(to, -step);
                 if safe(from, to) {
                     out.push(Move::capture(from, to));
                 }
             }
             for to in captures & Bitboard::BACKRANKS {
-                let from = to.offset((-step) as i8).expect("pawn origin");
+                let from = pawn_origin(to, -step);
                 if safe(from, to) {
                     push_promotions(out, from, to, true);
                 }
@@ -156,15 +157,17 @@ fn gen_non_check<const NOISY: bool, const QUIET: bool>(pos: &Position, out: &mut
         }
     }
 
-    let single = if QUIET || NOISY {
+    let single = if QUIET {
         pawns.shift(forward) & empty
+    } else if NOISY {
+        (pawns & promo_from_rank).shift(forward) & empty
     } else {
         Bitboard::EMPTY
     };
 
     if QUIET {
         for to in single & !Bitboard::BACKRANKS {
-            let from = to.offset((-forward) as i8).expect("pawn origin");
+            let from = pawn_origin(to, -forward);
             if safe(from, to) {
                 out.push(Move::quiet(from, to));
             }
@@ -172,7 +175,7 @@ fn gen_non_check<const NOISY: bool, const QUIET: bool>(pos: &Position, out: &mut
     }
     if NOISY {
         for to in single & Bitboard::BACKRANKS {
-            let from = to.offset((-forward) as i8).expect("pawn origin");
+            let from = pawn_origin(to, -forward);
             if safe(from, to) {
                 push_promotions(out, from, to, false);
             }
@@ -180,7 +183,7 @@ fn gen_non_check<const NOISY: bool, const QUIET: bool>(pos: &Position, out: &mut
     }
     if QUIET {
         for to in single.shift(forward) & empty & double_rank {
-            let from = to.offset((-2 * forward) as i8).expect("pawn origin");
+            let from = pawn_origin(to, -2 * forward);
             if safe(from, to) {
                 out.push(Move::double_pawn(from, to));
             }
@@ -299,13 +302,13 @@ fn gen_evasions(pos: &Position, out: &mut MoveList) {
         };
         let captures = pawns.shift(step) & !wrap & them & block_or_capture;
         for to in captures & !Bitboard::BACKRANKS {
-            let from = to.offset((-step) as i8).expect("pawn origin");
+            let from = pawn_origin(to, -step);
             if !pinned.contains(from) {
                 out.push(Move::capture(from, to));
             }
         }
         for to in captures & Bitboard::BACKRANKS {
-            let from = to.offset((-step) as i8).expect("pawn origin");
+            let from = pawn_origin(to, -step);
             if !pinned.contains(from) {
                 push_promotions(out, from, to, true);
             }
@@ -313,19 +316,19 @@ fn gen_evasions(pos: &Position, out: &mut MoveList) {
     }
     let single = pawns.shift(forward) & !occupied;
     for to in single & !Bitboard::BACKRANKS & block_or_capture {
-        let from = to.offset((-forward) as i8).expect("pawn origin");
+        let from = pawn_origin(to, -forward);
         if !pinned.contains(from) {
             out.push(Move::quiet(from, to));
         }
     }
     for to in single & Bitboard::BACKRANKS & block_or_capture {
-        let from = to.offset((-forward) as i8).expect("pawn origin");
+        let from = pawn_origin(to, -forward);
         if !pinned.contains(from) {
             push_promotions(out, from, to, false);
         }
     }
     for to in single.shift(forward) & !occupied & double_rank & block_or_capture {
-        let from = to.offset((-2 * forward) as i8).expect("pawn origin");
+        let from = pawn_origin(to, -2 * forward);
         if !pinned.contains(from) {
             out.push(Move::double_pawn(from, to));
         }
@@ -365,6 +368,13 @@ fn gen_evasions(pos: &Position, out: &mut MoveList) {
 }
 
 #[inline(always)]
+fn pawn_origin(to: Square, delta: i32) -> Square {
+    let idx = to as i32 + delta;
+    debug_assert!((0..64).contains(&idx));
+    Square::new(idx as u8)
+}
+
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn push_piece_moves<const NOISY: bool, const QUIET: bool, F: Fn(Square) -> Bitboard>(
     pos: &Position,
@@ -376,9 +386,10 @@ fn push_piece_moves<const NOISY: bool, const QUIET: bool, F: Fn(Square) -> Bitbo
     out: &mut MoveList,
     attacks: F,
 ) {
+    let has_pins = pinned.any();
     for from in pos.our(role) {
         let mut dests = attacks(from) & targets;
-        if pinned.contains(from) {
+        if has_pins && pinned.contains(from) {
             dests &= super::attacks::line(king, from);
         }
         for to in dests {

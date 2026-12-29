@@ -189,6 +189,34 @@ static LINE: [[Bitboard; 64]; 64] = compute_line();
 const ROOK_DIRS: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
 const BISHOP_DIRS: [(i32, i32); 4] = [(-1, -1), (-1, 1), (1, -1), (1, 1)];
 
+const fn compute_rays(dirs: [(i32, i32); 4]) -> [Bitboard; 64] {
+    let mut table = [Bitboard::EMPTY; 64];
+    let mut sq = 0usize;
+    while sq < 64 {
+        let rank = (sq / 8) as i32;
+        let file = (sq % 8) as i32;
+        let mut mask = 0u64;
+        let mut i = 0;
+        while i < 4 {
+            let (dr, df) = dirs[i];
+            let mut r = rank + dr;
+            let mut f = file + df;
+            while r >= 0 && r < 8 && f >= 0 && f < 8 {
+                mask |= 1u64 << (r * 8 + f);
+                r += dr;
+                f += df;
+            }
+            i += 1;
+        }
+        table[sq] = Bitboard(mask);
+        sq += 1;
+    }
+    table
+}
+
+static ROOK_RAYS: [Bitboard; 64] = compute_rays(ROOK_DIRS);
+static BISHOP_RAYS: [Bitboard; 64] = compute_rays(BISHOP_DIRS);
+
 fn relevant_mask(sq: usize, dirs: &[(i32, i32); 4]) -> u64 {
     let rank = (sq / 8) as i32;
     let file = (sq % 8) as i32;
@@ -244,6 +272,10 @@ fn bishop_mask(sq: usize) -> u64 {
 #[cfg(all(target_arch = "x86_64", target_feature = "bmi2"))]
 mod sliders {
     use super::*;
+    use std::mem::MaybeUninit;
+    use std::ptr::addr_of_mut;
+
+    const TOTAL_ATTACKS: usize = 102_400 + 5_248;
 
     #[derive(Clone, Copy)]
     struct Entry {
@@ -254,15 +286,20 @@ mod sliders {
     struct Tables {
         rook: [Entry; 64],
         bishop: [Entry; 64],
-        attacks: Box<[Bitboard]>,
+        attacks: [Bitboard; TOTAL_ATTACKS],
     }
 
-    fn init_group(entries: &mut [Entry; 64], attacks: &mut Vec<Bitboard>, dirs: &[(i32, i32); 4]) {
+    fn init_group(
+        entries: &mut [Entry; 64],
+        attacks: &mut [MaybeUninit<Bitboard>; TOTAL_ATTACKS],
+        cursor: &mut usize,
+        dirs: &[(i32, i32); 4],
+    ) {
         for (sq, entry) in entries.iter_mut().enumerate() {
             let mask = relevant_mask(sq, dirs);
-            let offset = attacks.len() as u32;
+            let offset = *cursor as u32;
             let count = 1usize << mask.count_ones();
-            attacks.reserve(count);
+            assert!(*cursor + count <= TOTAL_ATTACKS);
             // Enumerate all subsets of `mask` in exact `_pext_u64` index order.
             for idx in 0..count {
                 let mut occ = 0u64;
@@ -276,43 +313,53 @@ mod sliders {
                     m ^= lsb;
                     bit_idx += 1;
                 }
-                attacks.push(slider_attacks_slow(sq, occ, dirs));
+                attacks[*cursor + idx].write(slider_attacks_slow(sq, occ, dirs));
             }
+            *cursor += count;
             *entry = Entry { mask, offset };
         }
     }
 
-    static TABLES: LazyLock<Tables> = LazyLock::new(|| {
-        let mut rook = [Entry { mask: 0, offset: 0 }; 64];
-        let mut bishop = [Entry { mask: 0, offset: 0 }; 64];
-        let mut attacks = Vec::with_capacity(102_400 + 5_248);
-        init_group(&mut rook, &mut attacks, &ROOK_DIRS);
-        init_group(&mut bishop, &mut attacks, &BISHOP_DIRS);
-        Tables {
-            rook,
-            bishop,
-            attacks: attacks.into_boxed_slice(),
+    static TABLES: LazyLock<Box<Tables>> = LazyLock::new(|| {
+        let mut boxed: Box<MaybeUninit<Tables>> = Box::new_uninit();
+        let ptr = boxed.as_mut_ptr();
+        let mut cursor = 0usize;
+        // SAFETY: we initialize `rook`, `bishop`, and every element of `attacks` before calling
+        // `assume_init`, and `init_group` asserts `cursor <= TOTAL_ATTACKS`.
+        unsafe {
+            let rook = &mut *addr_of_mut!((*ptr).rook);
+            let bishop = &mut *addr_of_mut!((*ptr).bishop);
+            let attacks =
+                &mut *addr_of_mut!((*ptr).attacks).cast::<[MaybeUninit<Bitboard>; TOTAL_ATTACKS]>();
+            init_group(rook, attacks, &mut cursor, &ROOK_DIRS);
+            init_group(bishop, attacks, &mut cursor, &BISHOP_DIRS);
+            assert_eq!(cursor, TOTAL_ATTACKS);
+            boxed.assume_init()
         }
     });
 
     #[inline(always)]
     pub(super) fn bishop(sq: Square, occ: Bitboard) -> Bitboard {
-        let t = &*TABLES;
-        let e = t.bishop[sq.index()];
-        // SAFETY: `bmi2` is guaranteed enabled by the cfg guard above.
-        let idx =
-            e.offset as usize + unsafe { std::arch::x86_64::_pext_u64(occ.0, e.mask) } as usize;
-        t.attacks[idx]
+        let t = &**TABLES;
+        // SAFETY: `sq.index() < 64` and `idx < offset + (1 << mask.count_ones()) <= TOTAL_ATTACKS`.
+        unsafe {
+            let e = *t.bishop.get_unchecked(sq.index());
+            let idx = e.offset as usize + std::arch::x86_64::_pext_u64(occ.0, e.mask) as usize;
+            debug_assert!(idx < TOTAL_ATTACKS);
+            *t.attacks.get_unchecked(idx)
+        }
     }
 
     #[inline(always)]
     pub(super) fn rook(sq: Square, occ: Bitboard) -> Bitboard {
-        let t = &*TABLES;
-        let e = t.rook[sq.index()];
-        // SAFETY: `bmi2` is guaranteed enabled by the cfg guard above.
-        let idx =
-            e.offset as usize + unsafe { std::arch::x86_64::_pext_u64(occ.0, e.mask) } as usize;
-        t.attacks[idx]
+        let t = &**TABLES;
+        // SAFETY: `sq.index() < 64` and `idx < offset + (1 << mask.count_ones()) <= TOTAL_ATTACKS`.
+        unsafe {
+            let e = *t.rook.get_unchecked(sq.index());
+            let idx = e.offset as usize + std::arch::x86_64::_pext_u64(occ.0, e.mask) as usize;
+            debug_assert!(idx < TOTAL_ATTACKS);
+            *t.attacks.get_unchecked(idx)
+        }
     }
 }
 
@@ -458,7 +505,9 @@ mod sliders {
         let m = t.bishop[sq.index()];
         let idx =
             m.offset as usize + (((occ.0 & m.mask).wrapping_mul(m.magic)) >> m.shift) as usize;
-        t.attacks[idx]
+        debug_assert!(idx < t.attacks.len());
+        // SAFETY: `m.offset + (1 << (64 - m.shift)) <= t.attacks.len()`.
+        unsafe { *t.attacks.get_unchecked(idx) }
     }
 
     #[inline(always)]
@@ -467,7 +516,9 @@ mod sliders {
         let m = t.rook[sq.index()];
         let idx =
             m.offset as usize + (((occ.0 & m.mask).wrapping_mul(m.magic)) >> m.shift) as usize;
-        t.attacks[idx]
+        debug_assert!(idx < t.attacks.len());
+        // SAFETY: `m.offset + (1 << (64 - m.shift)) <= t.attacks.len()`.
+        unsafe { *t.attacks.get_unchecked(idx) }
     }
 }
 
@@ -505,6 +556,18 @@ pub fn rook_attacks(sq: Square, occ: Bitboard) -> Bitboard {
 #[inline(always)]
 pub fn queen_attacks(sq: Square, occ: Bitboard) -> Bitboard {
     sliders::bishop(sq, occ) | sliders::rook(sq, occ)
+}
+
+/// Squares attacked by a rook on `sq` on an empty board.
+#[inline(always)]
+pub fn rook_rays(sq: Square) -> Bitboard {
+    ROOK_RAYS[sq.index()]
+}
+
+/// Squares attacked by a bishop on `sq` on an empty board.
+#[inline(always)]
+pub fn bishop_rays(sq: Square) -> Bitboard {
+    BISHOP_RAYS[sq.index()]
 }
 
 /// Squares strictly between `a` and `b` if they share a rank, file, or diagonal; empty otherwise.

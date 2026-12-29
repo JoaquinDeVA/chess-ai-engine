@@ -2,18 +2,26 @@
 
 use shakmaty::{Color, Move, Piece, Role, Square};
 
+/// The pieces a move takes off and puts on the board: `(removed, added)` for quiet moves and
+/// promotions, plus `captured` for captures and en passant, or both king and rook pairs for
+/// castling.
+pub(super) enum MoveChanges {
+    Quiet([(Piece, Square); 2]),
+    Capture([(Piece, Square); 3]),
+    Castle([(Piece, Square); 4]),
+}
+
 /// The pieces a move takes off and puts on the board.
 ///
 /// Inlined: returned through memory, the list is written byte by byte and read back in wide loads,
 /// which stalls the processor on every move.
 #[inline(always)]
-pub(super) fn changes(mover: Color, m: &Move) -> ([(Piece, Square, bool); 4], usize) {
+pub(super) fn changes(mover: Color, m: &Move) -> MoveChanges {
     let own = |role| Piece { color: mover, role };
     let other = |role| Piece {
         color: !mover,
         role,
     };
-    let none = (own(Role::Pawn), Square::A1, false);
     match *m {
         Move::Normal {
             role,
@@ -22,30 +30,21 @@ pub(super) fn changes(mover: Color, m: &Move) -> ([(Piece, Square, bool); 4], us
             to,
             promotion,
         } => {
-            let taken = capture.map_or(none, |taken| (other(taken), to, false));
-            (
-                [
-                    (own(role), from, false),
-                    (own(promotion.unwrap_or(role)), to, true),
-                    taken,
-                    none,
-                ],
-                2 + usize::from(capture.is_some()),
-            )
+            let removed = (own(role), from);
+            let added = (own(promotion.unwrap_or(role)), to);
+            match capture {
+                Some(taken) => MoveChanges::Capture([removed, added, (other(taken), to)]),
+                None => MoveChanges::Quiet([removed, added]),
+            }
         }
-        Move::EnPassant { from, to } => (
-            [
-                (own(Role::Pawn), from, false),
-                (own(Role::Pawn), to, true),
-                (
-                    other(Role::Pawn),
-                    Square::from_coords(to.file(), from.rank()),
-                    false,
-                ),
-                none,
-            ],
-            3,
-        ),
+        Move::EnPassant { from, to } => MoveChanges::Capture([
+            (own(Role::Pawn), from),
+            (own(Role::Pawn), to),
+            (
+                other(Role::Pawn),
+                Square::from_coords(to.file(), from.rank()),
+            ),
+        ]),
         Move::Castle { king, rook } => {
             let kingside = rook.file() > king.file();
             let (king_file, rook_file) = if kingside {
@@ -54,19 +53,12 @@ pub(super) fn changes(mover: Color, m: &Move) -> ([(Piece, Square, bool); 4], us
                 (shakmaty::File::C, shakmaty::File::D)
             };
             let king_to = Square::from_coords(king_file, king.rank());
-            (
-                [
-                    (own(Role::King), king, false),
-                    (own(Role::King), king_to, true),
-                    (own(Role::Rook), rook, false),
-                    (
-                        own(Role::Rook),
-                        Square::from_coords(rook_file, rook.rank()),
-                        true,
-                    ),
-                ],
-                4,
-            )
+            MoveChanges::Castle([
+                (own(Role::King), king),
+                (own(Role::King), king_to),
+                (own(Role::Rook), rook),
+                (own(Role::Rook), Square::from_coords(rook_file, rook.rank())),
+            ])
         }
         Move::Put { .. } => unreachable!("there are no drops in chess"),
     }

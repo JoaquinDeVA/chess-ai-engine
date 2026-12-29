@@ -240,6 +240,11 @@ mod tests {
         net_json_of(SCHEMA, &format!("{DECLARED}{extra}"), rows, last_in, units)
     }
 
+    fn valid_net_json() -> &'static str {
+        static JSON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        JSON.get_or_init(|| net_json("", INPUTS, 32, 1))
+    }
+
     fn loads(text: &str) -> bool {
         Net::from_json(text).is_ok()
     }
@@ -250,20 +255,20 @@ mod tests {
 
     #[test]
     fn the_schema_is_required_and_exactly_the_reader_one() {
-        let file = net_json("", INPUTS, 32, 1);
-        assert!(loads(&file));
+        assert!(loads(valid_net_json()));
+        let stub = net_json("", 1, 32, 1);
         let field = format!(r#""schema":{SCHEMA},"#);
-        assert!(error(&file.replace(&field, "")).contains("no schema"));
+        assert!(error(&stub.replace(&field, "")).contains("no schema"));
         for other in [0, 1, 2, 3, SCHEMA + 1] {
-            let broken = file.replace(&field, &format!(r#""schema":{other},"#));
+            let broken = stub.replace(&field, &format!(r#""schema":{other},"#));
             assert!(error(&broken).contains("not the"), "schema {other}");
         }
-        assert!(!loads(&file.replace(&field, r#""schema":"4","#)));
+        assert!(!loads(&stub.replace(&field, r#""schema":"4","#)));
     }
 
     #[test]
     fn the_file_declares_what_the_engine_reads() {
-        let file = net_json("", INPUTS, 32, 1);
+        let stub = net_json("", 1, 32, 1);
         for (from, to, word) in [
             (r#""activation":"screlu","#, "", "activation"),
             (
@@ -288,13 +293,13 @@ mod tests {
             (r#""name":"m""#, r#""name":3"#, "name"),
             (r#""rep":{"k":0.5}"#, r#""rep":[]"#, "rep"),
         ] {
-            let broken = file.replace(from, to);
-            assert_ne!(broken, file, "{from}");
+            let broken = stub.replace(from, to);
+            assert_ne!(broken, stub, "{from}");
             let message = error(&broken);
             assert!(message.contains(word), "{from}: {message}");
         }
         // the name and the rep are optional
-        let bare = file
+        let bare = valid_net_json()
             .replace(r#""name":"m","#, "")
             .replace(r#""rep":{"k":0.5},"#, "");
         assert!(loads(&bare));
@@ -302,10 +307,10 @@ mod tests {
 
     #[test]
     fn only_the_features_of_the_engine_load() {
-        let file = net_json("", INPUTS, 32, 1);
-        assert!(!loads(&file.replace(FEATURES, "pst_slotted")));
-        assert!(!loads(&file.replace(FEATURES, "pst_threats_kpz")));
-        assert!(!loads(&file.replace(FEATURES, "pst_threats")));
+        let stub = net_json("", 1, 32, 1);
+        assert!(!loads(&stub.replace(FEATURES, "pst_slotted")));
+        assert!(!loads(&stub.replace(FEATURES, "pst_threats_kpz")));
+        assert!(!loads(&stub.replace(FEATURES, "pst_threats")));
     }
 
     #[test]
@@ -319,24 +324,24 @@ mod tests {
 
     #[test]
     fn a_weight_that_is_not_finite_as_f32_is_rejected() {
-        let file = net_json("", INPUTS, 32, 1);
+        let stub = net_json("", 1, 32, 1);
         // 1e40 fits an f64 but rounds to infinity as f32
-        let big = file.replacen("0.0", "1e40", 1);
+        let big = stub.replacen("0.0", "1e40", 1);
         assert!(error(&big).contains("not finite"));
-        let nan = file.replacen("0.0", "NaN", 1);
+        let nan = stub.replacen("0.0", "NaN", 1);
         assert!(!loads(&nan));
     }
 
     #[test]
     fn there_is_no_third_layer() {
-        let file = net_json("", INPUTS, 32, 1);
+        let stub = net_json("", 1, 32, 1);
         let head = r#"},{"fan_in":1,"fan_out":1,"weights":[1.0],"bias":[0.0]}]}"#;
-        assert!(!loads(&file.replacen("}]}", head, 1)));
+        assert!(!loads(&stub.replacen("}]}", head, 1)));
     }
 
     #[test]
     fn the_net_reports_its_width_and_buckets() {
-        let net = Net::from_json(&net_json("", INPUTS, 32, 1)).unwrap();
+        let net = Net::from_json(valid_net_json()).unwrap();
         assert_eq!((net.width(), net.buckets()), (16, 1));
     }
 
@@ -363,18 +368,18 @@ mod tests {
     fn a_model_is_found_by_file_directory_or_name() {
         let scratch = Scratch::new("resolve");
         let root = &scratch.0;
-        let json = net_json("", INPUTS, 32, 1);
+        let json = valid_net_json();
         let file = root.join("alone.json");
-        std::fs::write(&file, &json).unwrap();
+        std::fs::write(&file, json).unwrap();
         let folder = root.join("folder");
         std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join("model.json"), &json).unwrap();
+        std::fs::write(folder.join("model.json"), json).unwrap();
         let empty = root.join("empty");
         std::fs::create_dir(&empty).unwrap();
         let models = root.join("models");
         std::fs::create_dir_all(models.join("named")).unwrap();
-        std::fs::write(models.join("named").join("model.json"), &json).unwrap();
-        std::fs::write(models.join("flat.json"), &json).unwrap();
+        std::fs::write(models.join("named").join("model.json"), json).unwrap();
+        std::fs::write(models.join("flat.json"), json).unwrap();
 
         let by = |spec: &str, dir: Option<&Path>| resolve_model_path(spec, dir);
         let file_spec = file.to_str().unwrap();

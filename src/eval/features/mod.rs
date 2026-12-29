@@ -26,9 +26,9 @@ pub(in crate::eval) fn too_many_entries() -> String {
 pub(in crate::eval) fn slot(color: Color) -> usize {
     usize::from(color == Color::Black)
 }
-const OPPONENT_PIECE_BLOCK: usize = 6 * 64;
+const SIDE_PIECE_INPUTS: usize = 6 * 64;
 /// Rows of one king bucket: one per piece, color and square.
-pub const BUCKET_STRIDE: usize = 2 * OPPONENT_PIECE_BLOCK;
+pub const BUCKET_STRIDE: usize = 2 * SIDE_PIECE_INPUTS;
 /// King buckets of a view.
 pub const KING_BUCKETS: usize = 8;
 /// Piece inputs: one block of [`BUCKET_STRIDE`] per king bucket.
@@ -64,15 +64,17 @@ pub(in crate::eval) fn king_view(view: Color, king_sq: Square) -> (bool, usize) 
     (mirror, bucket)
 }
 
-/// Index of a piece among the piece inputs of `view`, whose king stands on `king_sq`.
-pub(in crate::eval) fn input_index(
+/// Index of a piece among the piece inputs of `view` for a precomputed `(mirror, bucket)` from
+/// [`king_view`].
+#[inline(always)]
+pub(in crate::eval) fn piece_index(
     view: Color,
-    king_sq: Square,
+    mirror: bool,
+    bucket: usize,
     color: Color,
     role: Role,
     square: Square,
 ) -> usize {
-    let (mirror, bucket) = king_view(view, king_sq);
     let mut sq = if view == Color::Black {
         square.flip_vertical()
     } else {
@@ -83,7 +85,7 @@ pub(in crate::eval) fn input_index(
     }
     let mut base = (role as usize - 1) * 64 + u32::from(sq) as usize;
     if color != view {
-        base += OPPONENT_PIECE_BLOCK;
+        base += SIDE_PIECE_INPUTS;
     }
     bucket * BUCKET_STRIDE + base
 }

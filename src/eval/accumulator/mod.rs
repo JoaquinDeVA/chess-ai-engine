@@ -9,54 +9,96 @@ pub(crate) use logit::EVAL_LIMIT;
 
 use shakmaty::{Bitboard, Board, Chess, Color, Move, Piece, Position, Role, Square};
 
-use super::features::{input_index, king_view, slot, KING_BUCKETS};
-use super::net::Net;
-use changes::changes;
+use super::features::{king_view, piece_index, slot, KING_BUCKETS};
+use super::net::{AlignedI16, Net, WIDTH_MULTIPLE};
+use changes::{changes, MoveChanges};
 
 /// Adds `row` to `acc`. The sums wrap, so that adding and taking off rows in any order gives the
 /// same value.
+#[inline]
 fn add_row(acc: &mut [i16], row: &[i16]) {
-    for (a, w) in acc.iter_mut().zip(row) {
-        *a = a.wrapping_add(*w);
+    debug_assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && row.len() >= acc.len());
+    for (a, w) in acc
+        .as_chunks_mut::<WIDTH_MULTIPLE>()
+        .0
+        .iter_mut()
+        .zip(row.as_chunks::<WIDTH_MULTIPLE>().0)
+    {
+        for i in 0..WIDTH_MULTIPLE {
+            a[i] = a[i].wrapping_add(w[i]);
+        }
     }
 }
 
 /// Takes `row` off `acc`.
+#[inline]
 fn sub_row(acc: &mut [i16], row: &[i16]) {
-    for (a, w) in acc.iter_mut().zip(row) {
-        *a = a.wrapping_sub(*w);
-    }
-}
-
-/// Sets `to` to `from` plus `row`.
-fn add_row_from(to: &mut [i16], from: &[i16], row: &[i16]) {
-    for ((t, f), w) in to.iter_mut().zip(from).zip(row) {
-        *t = f.wrapping_add(*w);
-    }
-}
-
-/// Sets `to` to `from` minus `row`.
-fn sub_row_from(to: &mut [i16], from: &[i16], row: &[i16]) {
-    for ((t, f), w) in to.iter_mut().zip(from).zip(row) {
-        *t = f.wrapping_sub(*w);
+    debug_assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && row.len() >= acc.len());
+    for (a, w) in acc
+        .as_chunks_mut::<WIDTH_MULTIPLE>()
+        .0
+        .iter_mut()
+        .zip(row.as_chunks::<WIDTH_MULTIPLE>().0)
+    {
+        for i in 0..WIDTH_MULTIPLE {
+            a[i] = a[i].wrapping_sub(w[i]);
+        }
     }
 }
 
 /// Sets `to` to `from - sub + add` in one pass.
+#[inline]
 fn sub_add_from(to: &mut [i16], from: &[i16], sub: &[i16], add: &[i16]) {
-    for (((t, &f), &s), &a) in to.iter_mut().zip(from).zip(sub).zip(add) {
-        *t = f.wrapping_sub(s).wrapping_add(a);
+    debug_assert!(
+        to.len().is_multiple_of(WIDTH_MULTIPLE)
+            && from.len() >= to.len()
+            && sub.len() >= to.len()
+            && add.len() >= to.len()
+    );
+    for (((t, f), s), a) in to
+        .as_chunks_mut::<WIDTH_MULTIPLE>()
+        .0
+        .iter_mut()
+        .zip(from.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(sub.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(add.as_chunks::<WIDTH_MULTIPLE>().0)
+    {
+        for i in 0..WIDTH_MULTIPLE {
+            t[i] = f[i].wrapping_sub(s[i]).wrapping_add(a[i]);
+        }
     }
 }
 
 /// Sets `to` to `from - sub1 + add - sub2` in one pass.
+#[inline]
 fn sub_add_sub_from(to: &mut [i16], from: &[i16], sub1: &[i16], add: &[i16], sub2: &[i16]) {
-    for ((((t, &f), &s1), &a), &s2) in to.iter_mut().zip(from).zip(sub1).zip(add).zip(sub2) {
-        *t = f.wrapping_sub(s1).wrapping_add(a).wrapping_sub(s2);
+    debug_assert!(
+        to.len().is_multiple_of(WIDTH_MULTIPLE)
+            && from.len() >= to.len()
+            && sub1.len() >= to.len()
+            && add.len() >= to.len()
+            && sub2.len() >= to.len()
+    );
+    for ((((t, f), s1), a), s2) in to
+        .as_chunks_mut::<WIDTH_MULTIPLE>()
+        .0
+        .iter_mut()
+        .zip(from.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(sub1.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(add.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(sub2.as_chunks::<WIDTH_MULTIPLE>().0)
+    {
+        for i in 0..WIDTH_MULTIPLE {
+            t[i] = f[i]
+                .wrapping_sub(s1[i])
+                .wrapping_add(a[i])
+                .wrapping_sub(s2[i]);
+        }
     }
 }
 
 /// Sets `to` to `from - sub1 + add1 - sub2 + add2` in one pass (castling).
+#[inline]
 fn sub_add_sub_add_from(
     to: &mut [i16],
     from: &[i16],
@@ -65,13 +107,32 @@ fn sub_add_sub_add_from(
     sub2: &[i16],
     add2: &[i16],
 ) {
-    let rows = from.iter().zip(sub1).zip(add1).zip(sub2).zip(add2);
-    for (t, ((((&f, &s1), &a1), &s2), &a2)) in to.iter_mut().zip(rows) {
-        *t = f
-            .wrapping_sub(s1)
-            .wrapping_add(a1)
-            .wrapping_sub(s2)
-            .wrapping_add(a2);
+    debug_assert!(
+        to.len().is_multiple_of(WIDTH_MULTIPLE)
+            && from.len() >= to.len()
+            && sub1.len() >= to.len()
+            && add1.len() >= to.len()
+            && sub2.len() >= to.len()
+            && add2.len() >= to.len()
+    );
+    let rows = from
+        .as_chunks::<WIDTH_MULTIPLE>()
+        .0
+        .iter()
+        .zip(sub1.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(add1.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(sub2.as_chunks::<WIDTH_MULTIPLE>().0)
+        .zip(add2.as_chunks::<WIDTH_MULTIPLE>().0);
+    for (t, ((((f, s1), a1), s2), a2)) in
+        to.as_chunks_mut::<WIDTH_MULTIPLE>().0.iter_mut().zip(rows)
+    {
+        for i in 0..WIDTH_MULTIPLE {
+            t[i] = f[i]
+                .wrapping_sub(s1[i])
+                .wrapping_add(a1[i])
+                .wrapping_sub(s2[i])
+                .wrapping_add(a2[i]);
+        }
     }
 }
 
@@ -90,7 +151,7 @@ const FINNY_ENTRIES: usize = 2 * 2 * KING_BUCKETS;
 /// board, instead of every piece.
 struct FinnyTable {
     /// `FINNY_ENTRIES` accumulators of `width` sums, starting at the first-layer bias.
-    acc: Vec<i16>,
+    acc: AlignedI16,
     /// The pieces of each entry by color and role (pawn first).
     pieces: [[[Bitboard; 6]; 2]; FINNY_ENTRIES],
 }
@@ -100,18 +161,24 @@ impl FinnyTable {
     #[inline(never)]
     fn new(net: &Net) -> FinnyTable {
         FinnyTable {
-            acc: net.first_bias().repeat(FINNY_ENTRIES),
+            acc: AlignedI16::repeat_slice(net.first_bias(), FINNY_ENTRIES),
             pieces: [[[Bitboard::EMPTY; 6]; 2]; FINNY_ENTRIES],
         }
     }
 
-    /// Writes into `out` the accumulator of `view`, whose king stands on `king`, for `board`,
-    /// through the entry of its `(mirror, bucket)`.
+    /// Writes into `out` the accumulator of `view`, for its precomputed `(mirror, bucket)`,
+    /// for `board`, through the cached Finny entry.
     #[cold]
     #[inline(never)]
-    fn refresh(&mut self, net: &Net, view: Color, king: Square, board: &Board, out: &mut [i16]) {
+    fn refresh(
+        &mut self,
+        net: &Net,
+        view: Color,
+        (mirror, bucket): (bool, usize),
+        board: &Board,
+        out: &mut [i16],
+    ) {
         let width = out.len();
-        let (mirror, bucket) = king_view(view, king);
         let entry = (slot(view) * 2 + usize::from(mirror)) * KING_BUCKETS + bucket;
         let acc = &mut self.acc[entry * width..(entry + 1) * width];
         let cached = &mut self.pieces[entry];
@@ -122,13 +189,13 @@ impl FinnyTable {
                 for square in now & !*held {
                     add_row(
                         acc,
-                        net.first_row(input_index(view, king, color, role, square)),
+                        net.first_row(piece_index(view, mirror, bucket, color, role, square)),
                     );
                 }
                 for square in *held & !now {
                     sub_row(
                         acc,
-                        net.first_row(input_index(view, king, color, role, square)),
+                        net.first_row(piece_index(view, mirror, bucket, color, role, square)),
                     );
                 }
                 *held = now;
@@ -158,11 +225,9 @@ pub struct NetState<'a> {
     net: &'a Net,
     width: usize,
     /// One frame of `2 * width` sums per ply, the white mover's accumulator first.
-    stack: Vec<i16>,
+    stack: AlignedI16,
     /// Frame of the current position.
     top: usize,
-    /// The mover's accumulator with the dense inputs added.
-    with_dense: Vec<i16>,
     /// Allocated at the first refresh through it, so that a state built for one evaluation stays
     /// light.
     finny: Option<Box<FinnyTable>>,
@@ -184,9 +249,8 @@ impl<'a> NetState<'a> {
         let mut state = NetState {
             net,
             width,
-            stack: vec![0; 2 * width * frames],
+            stack: AlignedI16::zeros(2 * width * frames),
             top: 0,
-            with_dense: vec![0; width],
             finny: None,
         };
         for view in [Color::White, Color::Black] {
@@ -196,7 +260,7 @@ impl<'a> NetState<'a> {
     }
 
     /// Reset to `pos` while keeping the grown stack and warmed Finny table.
-    pub(crate) fn reset(&mut self, pos: &Chess) {
+    pub fn reset(&mut self, pos: &Chess) {
         self.top = 0;
         let board = pos.board();
         for view in [Color::White, Color::Black] {
@@ -214,10 +278,12 @@ impl<'a> NetState<'a> {
     fn refresh(&mut self, view: Color, board: &Board) {
         let net = self.net;
         let king = board.king_of(view).expect("a king per side");
-        self.acc(view).copy_from_slice(net.first_bias());
+        let (mirror, bucket) = king_view(view, king);
+        let acc = self.acc(view);
+        acc.copy_from_slice(net.first_bias());
         for (square, piece) in board {
-            let row = input_index(view, king, piece.color, piece.role, square);
-            add_row(self.acc(view), net.first_row(row));
+            let row = piece_index(view, mirror, bucket, piece.color, piece.role, square);
+            add_row(acc, net.first_row(row));
         }
     }
 
@@ -233,7 +299,7 @@ impl<'a> NetState<'a> {
     #[cold]
     #[inline(never)]
     fn grow_stack(&mut self) {
-        self.stack.resize(self.stack.len() * 2, 0);
+        self.stack.resize_zero(self.stack.len() * 2);
     }
 
     /// The current frame and the one above it, to build the child from its parent.
@@ -249,8 +315,9 @@ impl NetState<'_> {
     /// pieces that change; the view of `mover` is refreshed through the Finny table instead when
     /// its king changed its mirror flag or bucket, since then every row of the view changes.
     pub(crate) fn apply(&mut self, mover: Color, m: &Move, after: &Board) {
-        let (pieces, count) = changes(mover, m);
+        let move_changes = changes(mover, m);
         let own_king = after.king_of(mover).expect("a king per side");
+        let own_kv = king_view(mover, own_king);
         // The origin of a castling king is `king`: its `to()` is the rook.
         let king_from = match *m {
             Move::Normal {
@@ -261,8 +328,7 @@ impl NetState<'_> {
             Move::Castle { king, .. } => Some(king),
             _ => None,
         };
-        let rebuilt =
-            king_from.is_some_and(|from| king_view(mover, from) != king_view(mover, own_king));
+        let rebuilt = king_from.is_some_and(|from| king_view(mover, from) != own_kv);
         if rebuilt && self.finny.is_none() {
             self.finny = Some(Box::new(FinnyTable::new(self.net)));
         }
@@ -278,51 +344,36 @@ impl NetState<'_> {
         for view in [Color::White, Color::Black] {
             let range = slot(view) * width..(slot(view) + 1) * width;
             let (from, to) = (&parent[range.clone()], &mut child[range]);
-            let king = after.king_of(view).expect("a king per side");
+            let (mirror, bucket) = if view == mover {
+                own_kv
+            } else {
+                let king = after.king_of(view).expect("a king per side");
+                king_view(view, king)
+            };
             if rebuilt && view == mover {
                 let table = finny.as_mut().expect("allocated above");
-                table.refresh(net, view, king, after, to);
+                table.refresh(net, view, (mirror, bucket), after, to);
                 continue;
             }
-            let slice = &pieces[..count];
-            if let &[(p0, sq0, false), (p1, sq1, true)] = slice {
-                let r0 = net.first_row(input_index(view, king, p0.color, p0.role, sq0));
-                let r1 = net.first_row(input_index(view, king, p1.color, p1.role, sq1));
-                sub_add_from(to, from, r0, r1);
-                continue;
-            }
-            if let &[(p0, sq0, false), (p1, sq1, true), (p2, sq2, false)] = slice {
-                let r0 = net.first_row(input_index(view, king, p0.color, p0.role, sq0));
-                let r1 = net.first_row(input_index(view, king, p1.color, p1.role, sq1));
-                let r2 = net.first_row(input_index(view, king, p2.color, p2.role, sq2));
-                sub_add_sub_from(to, from, r0, r1, r2);
-                continue;
-            }
-            if let &[(p0, sq0, false), (p1, sq1, true), (p2, sq2, false), (p3, sq3, true)] = slice {
-                let r0 = net.first_row(input_index(view, king, p0.color, p0.role, sq0));
-                let r1 = net.first_row(input_index(view, king, p1.color, p1.role, sq1));
-                let r2 = net.first_row(input_index(view, king, p2.color, p2.role, sq2));
-                let r3 = net.first_row(input_index(view, king, p3.color, p3.role, sq3));
-                sub_add_sub_add_from(to, from, r0, r1, r2, r3);
-                continue;
-            }
-            let mut changes = slice.iter();
-            if let Some(&(piece, square, put)) = changes.next() {
-                let row = net.first_row(input_index(view, king, piece.color, piece.role, square));
-                if put {
-                    add_row_from(to, from, row);
-                } else {
-                    sub_row_from(to, from, row);
+            let row = |p: Piece, sq: Square| {
+                net.first_row(piece_index(view, mirror, bucket, p.color, p.role, sq))
+            };
+            match move_changes {
+                MoveChanges::Quiet([(p0, sq0), (p1, sq1)]) => {
+                    sub_add_from(to, from, row(p0, sq0), row(p1, sq1));
                 }
-            } else {
-                to.copy_from_slice(from);
-            }
-            for &(piece, square, put) in changes {
-                let row = net.first_row(input_index(view, king, piece.color, piece.role, square));
-                if put {
-                    add_row(to, row);
-                } else {
-                    sub_row(to, row);
+                MoveChanges::Capture([(p0, sq0), (p1, sq1), (p2, sq2)]) => {
+                    sub_add_sub_from(to, from, row(p0, sq0), row(p1, sq1), row(p2, sq2));
+                }
+                MoveChanges::Castle([(p0, sq0), (p1, sq1), (p2, sq2), (p3, sq3)]) => {
+                    sub_add_sub_add_from(
+                        to,
+                        from,
+                        row(p0, sq0),
+                        row(p1, sq1),
+                        row(p2, sq2),
+                        row(p3, sq3),
+                    );
                 }
             }
         }
@@ -337,6 +388,7 @@ impl NetState<'_> {
 
     /// Take back the last move played with `apply` or `apply_null`.
     pub(crate) fn undo(&mut self) {
+        debug_assert!(self.top > 0);
         self.top -= 1;
     }
 }
@@ -395,17 +447,19 @@ mod tests {
             for _ in 0..40 {
                 let mut pos = position_from_fen(start).unwrap();
                 let mut state = NetState::new(net, &pos);
+                let mut expected_raw = state.raw_output(&pos);
                 let mut trail = Vec::new();
                 for ply in 0..80 {
                     // Every few plies the side to move passes, when it is not in check, and the
                     // next move is played on top of the null one.
                     if ply % 7 == 3 && !pos.is_check() {
                         state.apply_null();
-                        trail.push(pos.clone());
+                        trail.push((pos.clone(), expected_raw));
                         pos = pos.swap_turn().expect("not in check");
+                        expected_raw = NetState::new(net, &pos).raw_output(&pos);
                         assert_eq!(
                             state.raw_output(&pos),
-                            NetState::new(net, &pos).raw_output(&pos),
+                            expected_raw,
                             "{}",
                             crate::board::fen_of(&pos)
                         );
@@ -422,26 +476,24 @@ mod tests {
                         usize::from(m.promotion().is_some_and(|role| role != Role::Queen));
                     seen.captures += usize::from(m.is_capture());
                     let mover = pos.turn();
-                    trail.push(pos.clone());
+                    trail.push((pos.clone(), expected_raw));
                     pos.play_unchecked(m);
                     state.apply(mover, &m, pos.board());
                     seen.king_refreshes +=
-                        usize::from(king_view_changed(&trail[trail.len() - 1], &pos));
+                        usize::from(king_view_changed(&trail[trail.len() - 1].0, &pos));
+                    expected_raw = NetState::new(net, &pos).raw_output(&pos);
                     assert_eq!(
                         state.raw_output(&pos),
-                        NetState::new(net, &pos).raw_output(&pos),
+                        expected_raw,
                         "{}",
                         crate::board::fen_of(&pos)
                     );
                     seen.checked += 1;
                 }
-                while let Some(before) = trail.pop() {
+                while let Some((before, expected)) = trail.pop() {
                     state.undo();
                     pos = before;
-                    assert_eq!(
-                        state.raw_output(&pos),
-                        NetState::new(net, &pos).raw_output(&pos)
-                    );
+                    assert_eq!(state.raw_output(&pos), expected);
                 }
             }
         }

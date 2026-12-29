@@ -7,7 +7,68 @@ mod json;
 
 pub use json::{resolve_model_path, SCHEMA};
 
-use super::features::INPUTS;
+use std::ops::{Deref, DerefMut};
+
+use super::features::{INPUTS, PIECE_INPUTS, THREAT_INPUTS};
+
+/// A 64-byte-aligned block of 32 `i16` values (one cache line, zero padding).
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+struct CacheLine([i16; 32]);
+
+/// Contiguous `i16` buffer aligned to 64 bytes so every `w256` row starts on a cache-line
+/// boundary and AVX2 loads never cross unnecessary lines.
+pub(in crate::eval) struct AlignedI16 {
+    buf: Vec<CacheLine>,
+    len: usize,
+}
+
+impl AlignedI16 {
+    pub(in crate::eval) fn zeros(len: usize) -> Self {
+        Self {
+            buf: vec![CacheLine([0; 32]); len.div_ceil(32)],
+            len,
+        }
+    }
+
+    pub(in crate::eval) fn from_slice(src: &[i16]) -> Self {
+        let mut out = Self::zeros(src.len());
+        out.copy_from_slice(src);
+        out
+    }
+
+    pub(in crate::eval) fn repeat_slice(src: &[i16], n: usize) -> Self {
+        let mut out = Self::zeros(src.len() * n);
+        for chunk in out.chunks_exact_mut(src.len()) {
+            chunk.copy_from_slice(src);
+        }
+        out
+    }
+
+    pub(in crate::eval) fn resize_zero(&mut self, new_len: usize) {
+        self.buf.resize(new_len.div_ceil(32), CacheLine([0; 32]));
+        self.len = new_len;
+    }
+}
+
+impl Deref for AlignedI16 {
+    type Target = [i16];
+
+    #[inline(always)]
+    fn deref(&self) -> &[i16] {
+        // SAFETY: `CacheLine` is `#[repr(C, align(64))]` wrapping `[i16; 32]` with no padding,
+        // and `self.len <= self.buf.len() * 32`.
+        unsafe { std::slice::from_raw_parts(self.buf.as_ptr().cast::<i16>(), self.len) }
+    }
+}
+
+impl DerefMut for AlignedI16 {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [i16] {
+        // SAFETY: same layout and bounds guarantee as `Deref`.
+        unsafe { std::slice::from_raw_parts_mut(self.buf.as_mut_ptr().cast::<i16>(), self.len) }
+    }
+}
 
 /// Most units of the output layer: one per piece count.
 pub const MAX_BUCKETS: usize = 32;
@@ -75,15 +136,15 @@ fn quantize(values: &[f32], scale: i16, what: &str) -> Result<Vec<i16>, String> 
 /// [`QA`], the output's by [`QB`].
 pub struct Net {
     /// Row-major `(INPUTS, width)` weights of the first layer, scaled by `QA`.
-    acc_weights: Vec<i16>,
+    acc_weights: AlignedI16,
     /// Bias of the first layer, scaled by `QA`.
-    acc_bias: Vec<i16>,
+    acc_bias: AlignedI16,
     /// Width of the accumulator.
     width: usize,
     /// The weights of the output layer by unit: unit `u` is `columns[u * fan_in..(u + 1) *
     /// fan_in]`, the transpose of the row-major layer, so that one evaluation reads contiguous
     /// weights. Scaled by `QB`.
-    columns: Vec<i16>,
+    columns: AlignedI16,
     /// One bias per bucket, scaled by `OUTPUT_SCALE`.
     output_bias_q: Vec<i64>,
     /// Units of the output: one per material bucket.
@@ -160,10 +221,22 @@ impl Net {
             output_bias_q.push(scaled as i64);
         }
         Ok(Net {
-            acc_weights: quantize(&accumulator.weights, QA, "a first layer weight")?,
-            acc_bias: quantize(&accumulator.bias, QA, "a first layer bias")?,
+            acc_weights: AlignedI16::from_slice(&quantize(
+                &accumulator.weights,
+                QA,
+                "a first layer weight",
+            )?),
+            acc_bias: AlignedI16::from_slice(&quantize(
+                &accumulator.bias,
+                QA,
+                "a first layer bias",
+            )?),
             width,
-            columns: transpose(&output_weights, output.fan_in, output.fan_out),
+            columns: AlignedI16::from_slice(&transpose(
+                &output_weights,
+                output.fan_in,
+                output.fan_out,
+            )),
             output_bias_q,
             buckets,
         })
@@ -207,6 +280,146 @@ impl Net {
         self.output_bias_q[bucket]
             + add_screlu_i16(mover, &weights[..width])
             + add_screlu_i16(rival, &weights[width..])
+    }
+
+    /// Same as [`Net::output_raw`], but adds the non-zero `1/128`-quantized dense threat inputs
+    /// directly into the mover's accumulator in registers before clipping and squaring, avoiding
+    /// a temporary buffer pass.
+    pub(in crate::eval) fn output_raw_with_dense(
+        &self,
+        mover: &[i16],
+        rival: &[i16],
+        pieces: usize,
+        q: [i32; THREAT_INPUTS],
+    ) -> i64 {
+        let mut active: [(&[i16], i32); THREAT_INPUTS] = [(&[], 0); THREAT_INPUTS];
+        let mut count = 0;
+        for (offset, v_q) in q.into_iter().enumerate() {
+            if v_q != 0 {
+                active[count] = (self.first_row(PIECE_INPUTS + offset), v_q);
+                count += 1;
+            }
+        }
+        let bucket = self.bucket(pieces);
+        let width = self.width;
+        let weights = &self.columns[2 * width * bucket..2 * width * (bucket + 1)];
+        self.output_bias_q[bucket]
+            + add_screlu_with_dense_i16(mover, &weights[..width], &active[..count])
+            + add_screlu_i16(rival, &weights[width..])
+    }
+}
+
+/// The sum of `acc` (with active dense threat rows added in sequential `i16` saturation order),
+/// each value clipped to `[0, QA]` and squared, times `weights`.
+#[inline(always)]
+fn add_screlu_with_dense_i16(acc: &[i16], weights: &[i16], active: &[(&[i16], i32)]) -> i64 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        // SAFETY: AVX2 is enabled at compile time.
+        unsafe { add_screlu_with_dense_avx2(acc, weights, active) }
+    }
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: runtime detection confirmed AVX2 support.
+            return unsafe { add_screlu_with_dense_avx2(acc, weights, active) };
+        }
+        add_screlu_with_dense_scalar(acc, weights, active)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        add_screlu_with_dense_scalar(acc, weights, active)
+    }
+}
+
+/// Portable version of [`add_screlu_with_dense_i16`]; the reference of the AVX2 one.
+#[cfg_attr(all(target_arch = "x86_64", target_feature = "avx2"), allow(dead_code))]
+fn add_screlu_with_dense_scalar(acc: &[i16], weights: &[i16], active: &[(&[i16], i32)]) -> i64 {
+    debug_assert_eq!(acc.len(), weights.len());
+    let mut total = 0i64;
+    for (i, (&base, &w)) in acc.iter().zip(weights).enumerate() {
+        let mut h = base;
+        for &(row, v_q) in active {
+            let delta = ((i32::from(row[i]) * v_q + 64) >> 7)
+                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+            h = h.saturating_add(delta);
+        }
+        let v = h.clamp(0, QA);
+        let v2 = v * v;
+        total += i64::from(i32::from(v2) * i32::from(w));
+    }
+    total
+}
+
+/// Horizontally sums 8 signed `i32` lanes in an AVX2 register into an exact `i64`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn hsum_i32_to_i64(sum: std::arch::x86_64::__m256i) -> i64 {
+    use std::arch::x86_64::*;
+    let lo = _mm256_castsi256_si128(sum);
+    let hi = _mm256_extracti128_si256::<1>(sum);
+    let sum64 = _mm256_add_epi64(_mm256_cvtepi32_epi64(lo), _mm256_cvtepi32_epi64(hi));
+    let s_lo = _mm256_castsi256_si128(sum64);
+    let s_hi = _mm256_extracti128_si256::<1>(sum64);
+    let pair = _mm_add_epi64(s_lo, s_hi);
+    _mm_cvtsi128_si64(pair) + _mm_extract_epi64::<1>(pair)
+}
+
+/// AVX2 version of [`add_screlu_with_dense_i16`]: hoists dense row pointers and `v_q` broadcasts
+/// outside the chunk loop and applies the threat deltas directly in registers before screlu.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn add_screlu_with_dense_avx2(
+    acc: &[i16],
+    weights: &[i16],
+    active: &[(&[i16], i32)],
+) -> i64 {
+    use std::arch::x86_64::*;
+    debug_assert!(
+        acc.len().is_multiple_of(WIDTH_MULTIPLE)
+            && weights.len() >= acc.len()
+            && active.len() <= THREAT_INPUTS
+            && active.iter().all(|&(row, _)| row.len() >= acc.len())
+    );
+    let len = acc.len() & !(WIDTH_MULTIPLE - 1);
+    let count = active.len().min(THREAT_INPUTS);
+    // SAFETY: caller ensures AVX2 is available, `acc` and `weights` hold `len` (multiple of 16)
+    // elements, and each active row holds at least `len` elements.
+    unsafe {
+        let zero = _mm256_setzero_si256();
+        let qa = _mm256_set1_epi16(QA);
+        let half = _mm256_set1_epi32(64);
+        let mut ptrs = [std::ptr::null::<i16>(); THREAT_INPUTS];
+        let mut vqs = [zero; THREAT_INPUTS];
+        for k in 0..count {
+            ptrs[k] = active[k].0.as_ptr();
+            vqs[k] = _mm256_set1_epi32(active[k].1);
+        }
+        let mut sum = zero;
+        let mut i = 0;
+        while i < len {
+            let mut va = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
+            for k in 0..count {
+                let row_ptr = ptrs[k].add(i);
+                let v_q_vec = vqs[k];
+                let w_lo = _mm256_cvtepi16_epi32(_mm_loadu_si128(row_ptr.cast()));
+                let w_hi = _mm256_cvtepi16_epi32(_mm_loadu_si128(row_ptr.add(8).cast()));
+                let d_lo =
+                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w_lo, v_q_vec), half), 7);
+                let d_hi =
+                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w_hi, v_q_vec), half), 7);
+                let packed = _mm256_packs_epi32(d_lo, d_hi);
+                let delta = _mm256_permute4x64_epi64(packed, 0xD8);
+                va = _mm256_adds_epi16(va, delta);
+            }
+            let vw = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
+            let clamped = _mm256_min_epi16(_mm256_max_epi16(va, zero), qa);
+            let squared = _mm256_mullo_epi16(clamped, clamped);
+            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(squared, vw));
+            i += WIDTH_MULTIPLE;
+        }
+        hsum_i32_to_i64(sum)
     }
 }
 
@@ -258,19 +471,33 @@ unsafe fn add_screlu_avx2(acc: &[i16], weights: &[i16]) -> i64 {
     unsafe {
         let zero = _mm256_setzero_si256();
         let qa = _mm256_set1_epi16(QA);
-        let mut sum = zero;
+        let mut sum0 = zero;
+        let mut sum1 = zero;
         let mut i = 0;
-        while i < len {
+        while i + 2 * WIDTH_MULTIPLE <= len {
+            let va0 = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
+            let vw0 = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
+            let clamped0 = _mm256_min_epi16(_mm256_max_epi16(va0, zero), qa);
+            let squared0 = _mm256_mullo_epi16(clamped0, clamped0);
+            sum0 = _mm256_add_epi32(sum0, _mm256_madd_epi16(squared0, vw0));
+
+            let j = i + WIDTH_MULTIPLE;
+            let va1 = _mm256_loadu_si256(acc.as_ptr().add(j).cast());
+            let vw1 = _mm256_loadu_si256(weights.as_ptr().add(j).cast());
+            let clamped1 = _mm256_min_epi16(_mm256_max_epi16(va1, zero), qa);
+            let squared1 = _mm256_mullo_epi16(clamped1, clamped1);
+            sum1 = _mm256_add_epi32(sum1, _mm256_madd_epi16(squared1, vw1));
+
+            i += 2 * WIDTH_MULTIPLE;
+        }
+        if i < len {
             let va = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
             let vw = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
             let clamped = _mm256_min_epi16(_mm256_max_epi16(va, zero), qa);
             let squared = _mm256_mullo_epi16(clamped, clamped);
-            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(squared, vw));
-            i += WIDTH_MULTIPLE;
+            sum0 = _mm256_add_epi32(sum0, _mm256_madd_epi16(squared, vw));
         }
-        let mut lanes = [0i32; 8];
-        _mm256_storeu_si256(lanes.as_mut_ptr().cast(), sum);
-        lanes.iter().map(|&l| i64::from(l)).sum()
+        hsum_i32_to_i64(_mm256_add_epi32(sum0, sum1))
     }
 }
 
@@ -447,5 +674,67 @@ mod tests {
             unsafe { add_screlu_avx2(&extremes, &weights) },
             add_screlu_scalar(&extremes, &weights)
         );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn add_screlu_with_dense_avx2_matches_scalar_including_saturation() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let rows: Vec<Vec<i16>> = (0..THREAT_INPUTS)
+            .map(|r| {
+                let mut row: Vec<i16> = (0..32)
+                    .map(|i| {
+                        (((i + r * 7) as i32 * 2053) - 32768)
+                            .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                            as i16
+                    })
+                    .collect();
+                if r == 0 {
+                    row[0] = i16::MAX;
+                    row[1] = i16::MIN;
+                    row[2] = 20_000;
+                    row[3] = -20_000;
+                    row[15] = 20_000;
+                    row[16] = -20_000;
+                } else if r == 1 {
+                    // After positive saturation to i16::MAX, subtracting 32_700 lands inside
+                    // [0, QA], whereas applying in reverse stays above QA after clamping.
+                    row[2] = -32_700;
+                    row[3] = 20_000;
+                }
+                row
+            })
+            .collect();
+        let mut base = vec![0i16; 32];
+        for (i, h) in base.iter_mut().enumerate() {
+            *h = ((i as i32 * 1999) - 30_000) as i16;
+        }
+        base[0] = i16::MAX - 10;
+        base[1] = i16::MIN + 10;
+        base[2] = i16::MAX - 10;
+        base[3] = i16::MIN + 10;
+        let weights: Vec<i16> = (0..32).map(|i| ((i * 31) % 129) as i16 - 64).collect();
+
+        // Intermediate saturation order check: (MAX-10) + 20_000 -> MAX, then MAX - 20_000.
+        let pair: [(&[i16], i32); 2] = [(&rows[0], 128), (&rows[1], 128)];
+        let pair_rev: [(&[i16], i32); 2] = [(&rows[1], 128), (&rows[0], 128)];
+        let simd = unsafe { add_screlu_with_dense_avx2(&base, &weights, &pair) };
+        let scalar = add_screlu_with_dense_scalar(&base, &weights, &pair);
+        let rev = add_screlu_with_dense_scalar(&base, &weights, &pair_rev);
+        assert_eq!(simd, scalar, "pair");
+        assert_ne!(simd, rev, "order must matter on saturation");
+
+        // All THREAT_INPUTS active simultaneously with varying v_q values.
+        let qs = [480, 128, 32, 256, 14];
+        let active: Vec<(&[i16], i32)> = rows
+            .iter()
+            .zip(qs)
+            .map(|(row, v_q)| (row.as_slice(), v_q))
+            .collect();
+        let simd = unsafe { add_screlu_with_dense_avx2(&base, &weights, &active) };
+        let scalar = add_screlu_with_dense_scalar(&base, &weights, &active);
+        assert_eq!(simd, scalar, "all active");
     }
 }

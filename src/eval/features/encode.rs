@@ -6,7 +6,7 @@ use arrayvec::ArrayVec;
 use shakmaty::{Chess, Position};
 
 use super::threats::threats;
-use super::{input_index, too_many_entries, MAX_ENTRIES, THREAT_INPUTS};
+use super::{king_view, piece_index, too_many_entries, MAX_ENTRIES, THREAT_INPUTS};
 
 /// The active inputs of a position.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,16 +24,27 @@ pub struct Encoded {
 /// king of each color, is an error.
 pub fn encode(pos: &Chess) -> Result<Encoded, String> {
     let board = pos.board();
+    let occupied = board.occupied();
+    if occupied.count() > MAX_ENTRIES {
+        return Err(too_many_entries());
+    }
     let mover = pos.turn();
     let mut views = [ArrayVec::new(), ArrayVec::new()];
     for (list, view) in views.iter_mut().zip([mover, !mover]) {
         let king = board
             .king_of(view)
             .ok_or_else(|| format!("{view:?} has no king"))?;
-        for square in board.occupied().into_iter().rev() {
+        let (mirror, bucket) = king_view(view, king);
+        for square in occupied.into_iter().rev() {
             let piece = board.piece_at(square).expect("occupied");
-            list.try_push(input_index(view, king, piece.color, piece.role, square))
-                .map_err(|_| too_many_entries())?;
+            list.push(piece_index(
+                view,
+                mirror,
+                bucket,
+                piece.color,
+                piece.role,
+                square,
+            ));
         }
     }
     let [mover, rival] = views;

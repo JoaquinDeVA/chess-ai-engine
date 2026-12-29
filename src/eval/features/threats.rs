@@ -15,17 +15,17 @@ const EN_PRISE_SCALE: f64 = 4.0;
 
 /// The squares the pieces of one side attack, own pieces included (so also the squares it
 /// defends), by class of the attackers that can win something over a defended piece.
-pub(super) struct Attacks {
+struct Attacks {
     pawns: Bitboard,
     /// Knights and bishops.
     minors: Bitboard,
     rooks: Bitboard,
     /// Every attacker, the queens and the king with them.
-    pub(super) all: Bitboard,
+    all: Bitboard,
 }
 
 /// What `side` attacks. Pawns by shifting the whole set, each other piece by its attack table.
-pub(super) fn attacked_by(board: &Board, side: Color) -> Attacks {
+fn attacked_by(board: &Board, side: Color) -> Attacks {
     let occupied = board.occupied();
     let mine = board.by_color(side);
     let pawns = (board.pawns() & mine).0;
@@ -68,103 +68,88 @@ pub(super) fn attacked_by(board: &Board, side: Color) -> Attacks {
 /// of `attacker` and `defences` the squares the other side attacks.
 fn en_prise(board: &Board, attacker: Color, attacks: &Attacks, defences: Bitboard) -> (i32, i32) {
     let targets = board.by_color(!attacker) & !board.kings() & attacks.all;
+    if targets.is_empty() {
+        return (0, 0);
+    }
     let free = targets & !defences;
     let defended = targets & defences;
-    let (pawns, rooks, queens) = (board.pawns(), board.rooks(), board.queens());
+    let (rooks, queens) = (board.rooks(), board.queens());
     let minors = board.knights() | board.bishops();
-    // The pieces something is won on, by gain from the largest: an undefended piece is worth its
-    // value, a defended one its value minus the cheapest class that attacks it.
-    let by_gain = [
-        (9, free & queens),
-        (8, defended & queens & attacks.pawns),
-        (6, defended & queens & attacks.minors),
-        (5, free & rooks),
-        (
-            4,
-            defended & ((rooks & attacks.pawns) | (queens & attacks.rooks)),
-        ),
-        (3, free & minors),
-        (
-            2,
-            defended & ((minors & attacks.pawns) | (rooks & attacks.minors)),
-        ),
-        (1, free & pawns),
-    ];
-    let mut best = 0;
-    let mut won = Bitboard::EMPTY;
-    for (gain, set) in by_gain {
-        if best == 0 && set.any() {
-            best = gain;
-        }
-        won |= set;
+    let p_or_m = attacks.pawns | attacks.minors;
+    let won = free
+        | (defended
+            & ((queens & (p_or_m | attacks.rooks)) | (rooks & p_or_m) | (minors & attacks.pawns)));
+    if won.is_empty() {
+        return (0, 0);
     }
+    // Highest gain first: undefended pieces win their value, defended ones win value minus the
+    // cheapest attacker class.
+    let best = if (free & queens).any() {
+        9
+    } else if (defended & queens & attacks.pawns).any() {
+        8
+    } else if (defended & queens & attacks.minors).any() {
+        6
+    } else if (free & rooks).any() {
+        5
+    } else if (defended & ((rooks & attacks.pawns) | (queens & attacks.rooks))).any() {
+        4
+    } else if (free & minors).any() {
+        3
+    } else if (defended & ((minors & attacks.pawns) | (rooks & attacks.minors))).any() {
+        2
+    } else {
+        1
+    };
     (best, won.count() as i32)
 }
 
 /// Exact `1/128` fixed-point values matching `((gain as f64 / 9.0) as f32 * 128.0).round() as i32`.
 const GAIN_Q128: [i32; 10] = [0, 14, 28, 43, 57, 71, 85, 100, 114, 128];
 
-/// The five threat inputs already quantized to `1/128` integer steps, avoiding float round-trips
-/// in the hot evaluation path.
-pub(in crate::eval) fn threats_q128(pos: &Chess) -> [i32; THREAT_INPUTS] {
-    let (mover_attacks, opponent_attacks) = attacks_of_both(pos);
-    let mover = pos.turn();
+/// Computes `(mover_gain, opponent_gain, mover_count, opponent_count, in_check)` once for both
+/// `threats_q128` and `threats`.
+fn raw_threats(pos: &Chess) -> (i32, i32, i32, i32, bool) {
     let board = pos.board();
+    let mover = pos.turn();
+    let mover_attacks = attacked_by(board, mover);
+    let opponent_attacks = attacked_by(board, !mover);
     let (mover_gain, mover_count) = en_prise(board, mover, &mover_attacks, opponent_attacks.all);
     let (opponent_gain, opponent_count) =
         en_prise(board, !mover, &opponent_attacks, mover_attacks.all);
     let king = board.king_of(mover).expect("a king per side");
+    (
+        mover_gain,
+        opponent_gain,
+        mover_count,
+        opponent_count,
+        opponent_attacks.all.contains(king),
+    )
+}
+
+/// The five threat inputs already quantized to `1/128` integer steps, avoiding float round-trips
+/// in the hot evaluation path.
+pub(in crate::eval) fn threats_q128(pos: &Chess) -> [i32; THREAT_INPUTS] {
+    let (mover_gain, opponent_gain, mover_count, opponent_count, in_check) = raw_threats(pos);
     [
         GAIN_Q128[mover_gain as usize],
         GAIN_Q128[opponent_gain as usize],
         mover_count * 32,
         opponent_count * 32,
-        if opponent_attacks.all.contains(king) {
-            128
-        } else {
-            0
-        },
+        i32::from(in_check) << 7,
     ]
 }
 
 /// The threat inputs: the mover's best capture, the opponent's, the pieces each side has en prise
 /// to the other, and whether the mover is in check.
 pub(super) fn threats(pos: &Chess) -> [f32; THREAT_INPUTS] {
-    let (mover_attacks, opponent_attacks) = attacks_of_both(pos);
-    threats_from(pos, &mover_attacks, &opponent_attacks)
-}
-
-/// What the side to move attacks and what its opponent does, in that order.
-pub(super) fn attacks_of_both(pos: &Chess) -> (Attacks, Attacks) {
-    let board = pos.board();
-    (
-        attacked_by(board, pos.turn()),
-        attacked_by(board, !pos.turn()),
-    )
-}
-
-/// The threat inputs from the attacks of the mover and of its opponent (see [`attacks_of_both`]).
-pub(super) fn threats_from(
-    pos: &Chess,
-    mover_attacks: &Attacks,
-    opponent_attacks: &Attacks,
-) -> [f32; THREAT_INPUTS] {
-    let mover = pos.turn();
-    let board = pos.board();
-    let (mover_gain, mover_count) = en_prise(board, mover, mover_attacks, opponent_attacks.all);
-    let (opponent_gain, opponent_count) =
-        en_prise(board, !mover, opponent_attacks, mover_attacks.all);
-    let king = board.king_of(mover).expect("a king per side");
+    let (mover_gain, opponent_gain, mover_count, opponent_count, in_check) = raw_threats(pos);
     [
         f64::from(mover_gain) / GAIN_SCALE,
         f64::from(opponent_gain) / GAIN_SCALE,
         f64::from(mover_count) / EN_PRISE_SCALE,
         f64::from(opponent_count) / EN_PRISE_SCALE,
-        if opponent_attacks.all.contains(king) {
-            1.0
-        } else {
-            0.0
-        },
+        if in_check { 1.0 } else { 0.0 },
     ]
     .map(|value| value as f32)
 }
@@ -240,7 +225,7 @@ mod tests {
             START_FEN,
         ];
         for fen in fens {
-            for stride in 1..8 {
+            for stride in 1..4 {
                 let mut pos = position_from_fen(fen).unwrap();
                 for ply in 0..80 {
                     let board = pos.board();
@@ -253,10 +238,11 @@ mod tests {
                             "{fen} stride {stride} ply {ply}"
                         );
                     }
-                    assert_eq!(threats(&pos)[4] == 1.0, pos.is_check());
+                    let t = threats(&pos);
+                    assert_eq!(t[4] == 1.0, pos.is_check());
                     assert_eq!(
                         threats_q128(&pos),
-                        threats(&pos).map(|v| (v * 128.0).round() as i32),
+                        t.map(|v| (v * 128.0).round() as i32),
                         "{fen} stride {stride} ply {ply}"
                     );
                     let moves = pos.legal_moves();

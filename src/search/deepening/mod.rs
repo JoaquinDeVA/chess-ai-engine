@@ -13,13 +13,11 @@ use std::sync::Arc;
 #[repr(align(64))]
 struct CachePadded<T>(T);
 
-use shakmaty::Move;
-
 use super::control::Control;
 use super::memory::Memory;
 use super::options::*;
 use super::stats::*;
-use crate::board::GameState;
+use crate::board::{GameState, Move};
 use crate::eval::Net;
 use iteration::deepen;
 use lazy_smp::{helper, Helper};

@@ -229,11 +229,13 @@ fn slider_attacks_slow(sq: usize, occ: u64, dirs: &[(i32, i32); 4]) -> Bitboard 
     Bitboard(mask)
 }
 
+#[cfg(test)]
 #[inline(always)]
 fn rook_mask(sq: usize) -> u64 {
     relevant_mask(sq, &ROOK_DIRS)
 }
 
+#[cfg(test)]
 #[inline(always)]
 fn bishop_mask(sq: usize) -> u64 {
     relevant_mask(sq, &BISHOP_DIRS)

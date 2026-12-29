@@ -1,6 +1,6 @@
 //! What a search measured and why the deepening ended.
 
-use shakmaty::Move;
+use crate::board::Move;
 
 /// Why the deepening ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

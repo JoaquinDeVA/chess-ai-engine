@@ -1,8 +1,6 @@
 //! History heuristics: how often quiet moves caused a cut-off, alone and after the opponent's move.
 
-use shakmaty::{Color, Move};
-
-use crate::board::{move_id, MoveId};
+use crate::board::{move_id, Color, Move, MoveId, Position};
 use crate::search::params;
 
 /// Origin and target squares: 64 by 64.
@@ -55,7 +53,7 @@ impl Default for History {
 impl History {
     fn slot(color: Color, id: MoveId) -> usize {
         // The pair of squares, without the promotion: promotions are noisy, so history never sees them.
-        usize::from(color == Color::Black) * SQUARE_PAIRS + id.square_pair()
+        color.index() * SQUARE_PAIRS + id.square_pair()
     }
 
     pub fn clear(&mut self) {
@@ -67,18 +65,18 @@ impl History {
     }
 
     /// A quiet move caused a cut-off with `depth` plies left.
-    pub fn reward(&mut self, color: Color, m: &Move, depth: i32) {
+    pub fn reward(&mut self, color: Color, m: Move, depth: i32) {
         self.add(color, m, depth * depth);
     }
 
     /// A quiet move was tried before the one that cut, and failed to.
-    pub fn penalize(&mut self, color: Color, m: &Move, depth: i32) {
+    pub fn penalize(&mut self, color: Color, m: Move, depth: i32) {
         self.add(color, m, -depth * depth);
     }
 
     /// Move the score towards the bonus, the more slowly the closer it is to `history_bound`
     /// (history gravity): the scores stay inside `±history_bound` with no halving of the table.
-    fn add(&mut self, color: Color, m: &Move, amount: i32) {
+    fn add(&mut self, color: Color, m: Move, amount: i32) {
         apply_gravity(&mut self.scores[History::slot(color, move_id(m))], amount);
     }
 }
@@ -98,9 +96,10 @@ fn apply_gravity(score: &mut i16, amount: i32) {
 /// Piece-and-target squares: 6 roles by 64 squares.
 pub const PIECE_TO: usize = 6 * 64;
 
-/// Index of a move by the piece that moves and where it lands.
-pub fn piece_to(m: &Move) -> usize {
-    (m.role() as usize - 1) * 64 + m.to() as usize
+/// Index of a move by the piece that moves (from `pos`) and where it lands.
+#[inline(always)]
+pub fn piece_to(pos: &Position, m: Move) -> usize {
+    pos.mover_role(m).index() * 64 + m.to().index()
 }
 
 /// How often a quiet move (piece and target) caused a cut-off right after the opponent's move
@@ -119,27 +118,27 @@ impl Default for ContinuationHistory {
 }
 
 impl ContinuationHistory {
-    fn slot(color: Color, previous: usize, m: &Move) -> usize {
-        (usize::from(color == Color::Black) * PIECE_TO + previous) * PIECE_TO + piece_to(m)
+    fn slot(color: Color, previous: usize, pt: usize) -> usize {
+        (color.index() * PIECE_TO + previous) * PIECE_TO + pt
     }
 
     pub fn clear(&mut self) {
         self.scores.clear();
     }
 
-    pub fn score(&self, color: Color, previous: usize, m: &Move) -> i32 {
-        i32::from(self.scores[ContinuationHistory::slot(color, previous, m)])
+    pub fn score(&self, color: Color, previous: usize, pt: usize) -> i32 {
+        i32::from(self.scores[ContinuationHistory::slot(color, previous, pt)])
     }
 
     /// A quiet move caused a cut-off with `depth` plies left, right after the move `previous`.
-    pub fn reward(&mut self, color: Color, previous: usize, m: &Move, depth: i32) {
-        let idx = ContinuationHistory::slot(color, previous, m);
+    pub fn reward(&mut self, color: Color, previous: usize, pt: usize, depth: i32) {
+        let idx = ContinuationHistory::slot(color, previous, pt);
         apply_gravity(&mut self.scores[idx], depth * depth);
     }
 
     /// A quiet move was tried before the one that cut after `previous`, and failed to.
-    pub fn penalize(&mut self, color: Color, previous: usize, m: &Move, depth: i32) {
-        let idx = ContinuationHistory::slot(color, previous, m);
+    pub fn penalize(&mut self, color: Color, previous: usize, pt: usize, depth: i32) {
+        let idx = ContinuationHistory::slot(color, previous, pt);
         apply_gravity(&mut self.scores[idx], -depth * depth);
     }
 }
@@ -147,8 +146,8 @@ impl ContinuationHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::{Role, Square};
     use crate::search::ordering::test_support::quiet;
-    use shakmaty::Square;
 
     #[test]
     fn history_scores_each_color_apart_and_clears() {
@@ -158,15 +157,15 @@ mod tests {
             size_of_val(&*history.scores),
             2 * SQUARE_PAIRS * size_of::<i16>()
         );
-        history.reward(Color::White, &c, 4);
-        assert!(history.score(Color::White, move_id(&c)) > 0);
+        history.reward(Color::White, c, 4);
+        assert!(history.score(Color::White, move_id(c)) > 0);
         assert_eq!(
-            history.score(Color::Black, move_id(&c)),
+            history.score(Color::Black, move_id(c)),
             0,
             "the colors have their own scores"
         );
         history.clear();
-        assert_eq!(history.score(Color::White, move_id(&c)), 0);
+        assert_eq!(history.score(Color::White, move_id(c)), 0);
     }
 
     #[test]
@@ -175,10 +174,10 @@ mod tests {
         let mut history = History::default();
         let bound = params::history_bound();
         let expected = bound.min(i32::from(i16::MAX));
-        history.reward(Color::White, &c, 200);
-        assert_eq!(history.score(Color::White, move_id(&c)), expected);
-        history.penalize(Color::White, &c, 200);
-        assert_eq!(history.score(Color::White, move_id(&c)), -expected);
+        history.reward(Color::White, c, 200);
+        assert_eq!(history.score(Color::White, move_id(c)), expected);
+        history.penalize(Color::White, c, 200);
+        assert_eq!(history.score(Color::White, move_id(c)), -expected);
 
         let mut score = i16::MAX;
         apply_gravity(&mut score, i32::MAX);
@@ -190,19 +189,19 @@ mod tests {
 
     #[test]
     fn continuation_history_uses_gravity_and_penalties() {
-        let prev = piece_to(&quiet(Square::G8, Square::F6));
-        let c = quiet(Square::B1, Square::C3);
+        let prev = Role::Knight.index() * 64 + Square::F6.index();
+        let c = Role::Knight.index() * 64 + Square::C3.index();
         let mut cont = ContinuationHistory::default();
         assert_eq!(
             size_of_val(&*cont.scores),
             2 * PIECE_TO * PIECE_TO * size_of::<i16>()
         );
         let bound = params::history_bound();
-        cont.reward(Color::White, prev, &c, 200);
-        assert_eq!(cont.score(Color::White, prev, &c), bound);
-        cont.penalize(Color::White, prev, &c, 10);
-        assert!(cont.score(Color::White, prev, &c) < bound);
-        cont.penalize(Color::White, prev, &c, 200);
-        assert_eq!(cont.score(Color::White, prev, &c), -bound);
+        cont.reward(Color::White, prev, c, 200);
+        assert_eq!(cont.score(Color::White, prev, c), bound);
+        cont.penalize(Color::White, prev, c, 10);
+        assert!(cont.score(Color::White, prev, c) < bound);
+        cont.penalize(Color::White, prev, c, 200);
+        assert_eq!(cont.score(Color::White, prev, c), -bound);
     }
 }

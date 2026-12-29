@@ -1,11 +1,9 @@
 //! The search of one node: the stages in the order they run. Each stage lives in its own file.
 
-use shakmaty::{MoveList, Position};
-
 use super::principal_variation::MAX_PLY;
 use super::reductions::internal_iterative_reduction;
 use super::{NodeContext, NodeResult, PlyScratch, Search, Window, NULL_WINDOW_WIDTH};
-use crate::board::{legal_moves_into, noisy_moves, Outcome, FIFTY_MOVE_HALFMOVES};
+use crate::board::{legal_moves_into, noisy_moves, MoveList, Outcome, FIFTY_MOVE_HALFMOVES};
 
 impl Search<'_, '_> {
     /// Value of the node, searching `depth_remaining` more plies inside `window`.

@@ -65,14 +65,14 @@ fn under_a_repetition_the_table_orders_the_node_and_does_not_cut_it() {
     // A value no search of the start position gives, with a move that is not the first in order.
     let late = legal_moves(repeated.pos())
         .into_iter()
-        .find(|m| uci_string(m) == "h2h4")
+        .find(|&m| uci_string(m) == "h2h4")
         .unwrap();
     let search = |state: &mut GameState| {
         let mut memory = Memory::new(1);
         memory.table.store(
             state.key(),
             500,
-            Some(move_id(&late)),
+            Some(move_id(late)),
             6,
             (-1000, 1000),
             None,

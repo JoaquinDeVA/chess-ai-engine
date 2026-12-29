@@ -31,8 +31,8 @@ fn several_threads_return_a_legal_move_and_visit_nodes() {
         let legal = crate::board::legal_moves(game.pos());
         assert!(
             legal
-                .iter()
-                .any(|m| Some(uci_string(m)) == best.as_ref().map(uci_string)),
+                .into_iter()
+                .any(|m| Some(uci_string(m)) == best.map(uci_string)),
             "{fen}"
         );
         assert!(stats.nodes_visited > 0);
@@ -58,6 +58,6 @@ fn the_helpers_respect_the_moves_allowed_at_the_root() {
                 ..Control::new(&limits(1e9), &no_time)
             },
         );
-        assert_eq!(best.as_ref().map(uci_string).as_deref(), Some("e1f1"));
+        assert_eq!(best.map(uci_string).as_deref(), Some("e1f1"));
     }
 }

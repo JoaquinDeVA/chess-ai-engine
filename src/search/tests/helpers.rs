@@ -105,7 +105,7 @@ pub(super) fn run_with(
         &Options::default(),
         &control,
     );
-    (best.as_ref().map(uci_string), stats)
+    (best.map(uci_string), stats)
 }
 
 /// One search of `depth` plies with the material network and `quiescence_plies`.
@@ -143,8 +143,8 @@ pub(super) const HANGING_QUEEN: &str = "4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1";
 pub(super) fn ids(fen: &str, names: &[&str]) -> Vec<MoveId> {
     let state = state(fen);
     crate::board::legal_moves(state.pos())
-        .iter()
-        .filter(|m| names.contains(&uci_string(m).as_str()))
+        .into_iter()
+        .filter(|&m| names.contains(&uci_string(m).as_str()))
         .map(crate::board::move_id)
         .collect()
 }

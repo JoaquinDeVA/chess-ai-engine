@@ -1,7 +1,5 @@
 //! The transposition table at a node: what an entry can answer, and what the node stores.
 
-use shakmaty::Position;
-
 use super::{NodeResult, Search, Window};
 use crate::board::{MoveId, FIFTY_MOVE_HALFMOVES};
 use crate::search::scores::{at_ply, for_table};

@@ -16,14 +16,13 @@ pub use picker::MovePicker;
 pub use see::see_ge;
 
 use scoring::mvv_lva_score;
-use shakmaty::Move;
 
-use crate::board::{move_id, MoveId};
+use crate::board::{move_id, Move, MoveId};
 
 /// Put the move with the given identity first, if it is among `moves`.
 pub fn move_to_front(moves: &mut [Move], id: Option<MoveId>) {
     if let Some(id) = id {
-        if let Some(position) = moves.iter().position(|m| move_id(m) == id) {
+        if let Some(position) = moves.iter().position(|&m| move_id(m) == id) {
             moves[..=position].rotate_right(1);
         }
     }
@@ -31,23 +30,14 @@ pub fn move_to_front(moves: &mut [Move], id: Option<MoveId>) {
 
 #[cfg(test)]
 mod test_support {
-    use shakmaty::{fen::Fen, CastlingMode, Chess, Move, Role, Square};
+    use crate::board::{position_from_fen, Move, Position, Square};
 
-    pub fn position(fen: &str) -> Chess {
-        fen.parse::<Fen>()
-            .unwrap()
-            .into_position(CastlingMode::Standard)
-            .unwrap()
+    pub fn position(fen: &str) -> Position {
+        position_from_fen(fen).unwrap()
     }
 
     pub fn quiet(from: Square, to: Square) -> Move {
-        Move::Normal {
-            role: Role::Knight,
-            from,
-            capture: None,
-            to,
-            promotion: None,
-        }
+        Move::quiet(from, to)
     }
 }
 
@@ -55,7 +45,7 @@ mod test_support {
 mod tests {
     use super::test_support::quiet;
     use super::*;
-    use shakmaty::Square;
+    use crate::board::Square;
 
     #[test]
     fn the_table_move_goes_first() {
@@ -63,7 +53,7 @@ mod tests {
         let b = quiet(Square::G1, Square::F3);
         let c = quiet(Square::A2, Square::A3);
         let mut moves = vec![a, b, c];
-        move_to_front(&mut moves, Some(move_id(&c)));
+        move_to_front(&mut moves, Some(move_id(c)));
         assert_eq!(moves, vec![c, a, b]);
         move_to_front(&mut moves, Some(MoveId::MAX)); // not among the moves: nothing changes
         move_to_front(&mut moves, None);

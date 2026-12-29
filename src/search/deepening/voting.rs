@@ -1,8 +1,7 @@
 //! The vote of the threads: which move a Lazy SMP search returns.
 
-use shakmaty::Move;
-
 use super::lazy_smp::Report;
+use crate::board::Move;
 use crate::search::scores::MATE_BOUND;
 
 /// The move the threads vote for, with the depth and value of the thread that stands for it. The
@@ -70,15 +69,12 @@ const VOTE_MARGIN: i32 = 11;
 
 #[cfg(test)]
 mod tests {
-    use crate::board::START_FEN;
-    use shakmaty::Position;
-
     use super::*;
-    use crate::board::position_from_fen;
+    use crate::board::{legal_moves, position_from_fen, START_FEN};
 
     fn two_moves() -> (Move, Move) {
         let start = position_from_fen(START_FEN).unwrap();
-        let moves = start.legal_moves();
+        let moves = legal_moves(&start);
         (moves[0], moves[1])
     }
 

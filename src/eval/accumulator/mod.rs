@@ -7,7 +7,7 @@ mod logit;
 
 pub(crate) use logit::EVAL_LIMIT;
 
-use shakmaty::{Bitboard, Board, Chess, Color, Move, Piece, Position, Role, Square};
+use crate::board::{Bitboard, Color, Move, Piece, Position, Role, Square};
 
 use super::features::{king_view, piece_index, slot, KING_BUCKETS};
 use super::net::{AlignedI16, Net, WIDTH_MULTIPLE};
@@ -175,7 +175,7 @@ impl FinnyTable {
         net: &Net,
         view: Color,
         (mirror, bucket): (bool, usize),
-        board: &Board,
+        pos: &Position,
         out: &mut [i16],
     ) {
         let width = out.len();
@@ -184,8 +184,8 @@ impl FinnyTable {
         let cached = &mut self.pieces[entry];
         for color in [Color::White, Color::Black] {
             for role in Role::ALL {
-                let held = &mut cached[slot(color)][role as usize - 1];
-                let now = board.by_piece(Piece { color, role });
+                let held = &mut cached[slot(color)][role.index()];
+                let now = pos.by_piece(Piece::new(color, role));
                 for square in now & !*held {
                     add_row(
                         acc,
@@ -235,16 +235,16 @@ pub struct NetState<'a> {
 
 impl<'a> NetState<'a> {
     /// The accumulators of `pos`, built from the board.
-    pub fn new(net: &'a Net, pos: &Chess) -> NetState<'a> {
+    pub fn new(net: &'a Net, pos: &Position) -> NetState<'a> {
         NetState::with_frames(net, pos, FIRST_FRAMES)
     }
 
     /// A search-sized `NetState`, pre-allocating `SEARCH_FRAMES` frames up front.
-    pub(crate) fn for_search(net: &'a Net, pos: &Chess) -> NetState<'a> {
+    pub(crate) fn for_search(net: &'a Net, pos: &Position) -> NetState<'a> {
         NetState::with_frames(net, pos, SEARCH_FRAMES)
     }
 
-    fn with_frames(net: &'a Net, pos: &Chess, frames: usize) -> NetState<'a> {
+    fn with_frames(net: &'a Net, pos: &Position, frames: usize) -> NetState<'a> {
         let width = net.width();
         let mut state = NetState {
             net,
@@ -254,17 +254,16 @@ impl<'a> NetState<'a> {
             finny: None,
         };
         for view in [Color::White, Color::Black] {
-            state.refresh(view, pos.board());
+            state.refresh(view, pos);
         }
         state
     }
 
     /// Reset to `pos` while keeping the grown stack and warmed Finny table.
-    pub fn reset(&mut self, pos: &Chess) {
+    pub fn reset(&mut self, pos: &Position) {
         self.top = 0;
-        let board = pos.board();
         for view in [Color::White, Color::Black] {
-            self.refresh(view, board);
+            self.refresh(view, pos);
         }
     }
 
@@ -274,15 +273,16 @@ impl<'a> NetState<'a> {
         &mut self.stack[start..start + self.width]
     }
 
-    /// Build the accumulator of `view` from the bias and the row of every piece of `board`.
-    fn refresh(&mut self, view: Color, board: &Board) {
+    /// Build the accumulator of `view` from the bias and the row of every piece of `pos`.
+    fn refresh(&mut self, view: Color, pos: &Position) {
         let net = self.net;
-        let king = board.king_of(view).expect("a king per side");
+        let king = pos.king_of(view).expect("a king per side");
         let (mirror, bucket) = king_view(view, king);
         let acc = self.acc(view);
         acc.copy_from_slice(net.first_bias());
-        for (square, piece) in board {
-            let row = piece_index(view, mirror, bucket, piece.color, piece.role, square);
+        for square in pos.occupied() {
+            let piece = pos.piece_at(square).expect("occupied");
+            let row = piece_index(view, mirror, bucket, piece.color(), piece.role(), square);
             add_row(acc, net.first_row(row));
         }
     }
@@ -311,23 +311,21 @@ impl<'a> NetState<'a> {
 }
 
 impl NetState<'_> {
-    /// `mover` has played `m`, and `after` is the board after it. Each view adds the rows of the
+    /// `mover` has played `m`, and `after` is the position after it. Each view adds the rows of the
     /// pieces that change; the view of `mover` is refreshed through the Finny table instead when
     /// its king changed its mirror flag or bucket, since then every row of the view changes.
-    pub(crate) fn apply(&mut self, mover: Color, m: &Move, after: &Board) {
-        let move_changes = changes(mover, m);
+    pub(crate) fn apply(
+        &mut self,
+        mover: Color,
+        m: Move,
+        moved_role: Role,
+        captured: Option<Role>,
+        after: &Position,
+    ) {
+        let move_changes = changes(mover, m, moved_role, captured);
         let own_king = after.king_of(mover).expect("a king per side");
         let own_kv = king_view(mover, own_king);
-        // The origin of a castling king is `king`: its `to()` is the rook.
-        let king_from = match *m {
-            Move::Normal {
-                role: Role::King,
-                from,
-                ..
-            } => Some(from),
-            Move::Castle { king, .. } => Some(king),
-            _ => None,
-        };
+        let king_from = (moved_role == Role::King).then_some(m.from());
         let rebuilt = king_from.is_some_and(|from| king_view(mover, from) != own_kv);
         if rebuilt && self.finny.is_none() {
             self.finny = Some(Box::new(FinnyTable::new(self.net)));
@@ -356,7 +354,7 @@ impl NetState<'_> {
                 continue;
             }
             let row = |p: Piece, sq: Square| {
-                net.first_row(piece_index(view, mirror, bucket, p.color, p.role, sq))
+                net.first_row(piece_index(view, mirror, bucket, p.color(), p.role(), sq))
             };
             match move_changes {
                 MoveChanges::Quiet([(p0, sq0), (p1, sq1)]) => {
@@ -399,7 +397,6 @@ mod tests {
     use crate::board::START_FEN;
     use crate::board::{legal_moves, position_from_fen};
     use crate::eval::net::dummy::net;
-    use shakmaty::Role;
 
     /// What the random games of `check_net` went through.
     #[derive(Default)]
@@ -416,11 +413,11 @@ mod tests {
     }
 
     /// Whether the king of the side that moved from `before` to `after` changed its view.
-    fn king_view_changed(before: &Chess, after: &Chess) -> bool {
+    fn king_view_changed(before: &Position, after: &Position) -> bool {
         let mover = before.turn();
         let (from, to) = (
-            before.board().king_of(mover).unwrap(),
-            after.board().king_of(mover).unwrap(),
+            before.king_of(mover).unwrap(),
+            after.king_of(mover).unwrap(),
         );
         king_view(mover, from) != king_view(mover, to)
     }
@@ -450,12 +447,10 @@ mod tests {
                 let mut expected_raw = state.raw_output(&pos);
                 let mut trail = Vec::new();
                 for ply in 0..80 {
-                    // Every few plies the side to move passes, when it is not in check, and the
-                    // next move is played on top of the null one.
                     if ply % 7 == 3 && !pos.is_check() {
                         state.apply_null();
                         trail.push((pos.clone(), expected_raw));
-                        pos = pos.swap_turn().expect("not in check");
+                        pos.make_null();
                         expected_raw = NetState::new(net, &pos).raw_output(&pos);
                         assert_eq!(
                             state.raw_output(&pos),
@@ -470,15 +465,17 @@ mod tests {
                         break;
                     }
                     let m = moves[pick(moves.len())];
-                    seen.castles += usize::from(matches!(m, Move::Castle { .. }));
-                    seen.en_passant += usize::from(matches!(m, Move::EnPassant { .. }));
+                    seen.castles += usize::from(m.is_castle());
+                    seen.en_passant += usize::from(m.is_en_passant());
                     seen.underpromotions +=
                         usize::from(m.promotion().is_some_and(|role| role != Role::Queen));
                     seen.captures += usize::from(m.is_capture());
                     let mover = pos.turn();
+                    let moved_role = pos.mover_role(m);
+                    let captured = pos.captured_role(m);
                     trail.push((pos.clone(), expected_raw));
-                    pos.play_unchecked(m);
-                    state.apply(mover, &m, pos.board());
+                    pos.make_move(m);
+                    state.apply(mover, m, moved_role, captured, &pos);
                     seen.king_refreshes +=
                         usize::from(king_view_changed(&trail[trail.len() - 1].0, &pos));
                     expected_raw = NetState::new(net, &pos).raw_output(&pos);
@@ -509,8 +506,6 @@ mod tests {
     #[test]
     fn king_moves_that_change_the_view_keep_the_sums() {
         let net = net();
-        // e1 -> d1: bucket 1 both times, the mirror flag goes from true to false; e1 -> f1: the
-        // mirror stays; e1 -> e2: the bucket changes; e8 -> d8 is the same for Black.
         let cases = [
             ("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", "e1d1", true),
             ("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", "e1f1", false),
@@ -523,14 +518,16 @@ mod tests {
             let pos = position_from_fen(fen).unwrap();
             let m = legal_moves(&pos)
                 .into_iter()
-                .find(|m| crate::board::uci_string(m) == uci)
+                .find(|m| crate::board::uci_string(*m) == uci)
                 .unwrap_or_else(|| panic!("{uci} is not legal in {fen}"));
+            let moved_role = pos.mover_role(m);
+            let captured = pos.captured_role(m);
             let mut after = pos.clone();
-            after.play_unchecked(m);
+            after.make_move(m);
             assert_eq!(king_view_changed(&pos, &after), changes, "{uci}");
             let mut state = NetState::new(&net, &pos);
             let before = state.raw_output(&pos);
-            state.apply(pos.turn(), &m, after.board());
+            state.apply(pos.turn(), m, moved_role, captured, &after);
             let full = NetState::new(&net, &after).raw_output(&after);
             assert_eq!(state.raw_output(&after), full, "{uci}");
             state.undo();

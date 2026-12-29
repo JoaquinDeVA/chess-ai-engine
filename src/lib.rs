@@ -1,5 +1,5 @@
-//! Core of the chess engine: rules on top of `shakmaty`, evaluations, alpha-beta search and the
-//! knowledge (opening book).
+//! Core of the chess engine: self-contained chess rules, NNUE evaluation, alpha-beta search and
+//! opening book.
 
 pub mod board;
 pub mod eval;

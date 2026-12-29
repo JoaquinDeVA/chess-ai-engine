@@ -7,7 +7,7 @@ use super::attacks::{
 };
 use super::mv::Move;
 use super::types::{Bitboard, CastlingRights, Color, Piece, Rank, Role, Square};
-use super::zobrist_table::{castling_key, ep_file_key, piece_key, turn_key};
+use super::zobrist::{castling_key, ep_file_key, piece_key, turn_key};
 
 /// Saved state required to reverse a move or null move in O(1).
 #[derive(Clone, Copy, Debug)]
@@ -19,7 +19,6 @@ pub struct UndoInfo {
     halfmoves: u32,
     key: u64,
     checkers: Bitboard,
-    pinned: Bitboard,
 }
 
 impl UndoInfo {
@@ -50,12 +49,11 @@ pub struct Position {
     fullmoves: u32,
     key: u64,
     checkers: Bitboard,
-    pinned: Bitboard,
 }
 
 impl Default for Position {
     fn default() -> Position {
-        super::fen::position_from_fen(super::fen::START_FEN).expect("START_FEN is valid")
+        super::notation::position_from_fen(super::notation::START_FEN).expect("START_FEN is valid")
     }
 }
 
@@ -91,11 +89,10 @@ impl Position {
             fullmoves,
             key: 0,
             checkers: Bitboard::EMPTY,
-            pinned: Bitboard::EMPTY,
         };
         pos.has_legal_ep = pos.compute_has_legal_ep();
         pos.key = pos.compute_key();
-        pos.update_check_and_pins();
+        pos.update_checkers();
         pos
     }
 
@@ -259,9 +256,26 @@ impl Position {
         self.checkers
     }
 
-    #[inline(always)]
-    pub const fn pinned(&self) -> Bitboard {
-        self.pinned
+    /// Pieces of the side to move that stand alone between its king and an enemy slider.
+    #[inline]
+    pub fn pinned(&self) -> Bitboard {
+        let us = self.turn;
+        let Some(king) = self.king_of(us) else {
+            return Bitboard::EMPTY;
+        };
+        let them = self.by_color(!us);
+        let occupied = self.occupied();
+        let snipers = ((rook_attacks(king, Bitboard::EMPTY) & self.rooks_and_queens())
+            | (bishop_attacks(king, Bitboard::EMPTY) & self.bishops_and_queens()))
+            & them;
+        let mut pinned = Bitboard::EMPTY;
+        for sniper in snipers {
+            let between_bb = between(king, sniper) & occupied;
+            if between_bb.any() && !between_bb.more_than_one() {
+                pinned |= between_bb;
+            }
+        }
+        pinned & self.by_color(us)
     }
 
     #[inline(always)]
@@ -277,7 +291,7 @@ impl Position {
         (ours & !pawns_and_king) != 0
     }
 
-    /// Standard chess draw by insufficient material (matches `shakmaty` rules).
+    /// Standard chess draw by insufficient material.
     pub fn is_insufficient_material(&self) -> bool {
         if (self.pawns() | self.rooks() | self.queens()).any() {
             return false;
@@ -304,12 +318,12 @@ impl Position {
         att |= pawn_attacks(!side, sq) & self.pawns();
         att |= knight_attacks(sq) & self.knights();
         att |= king_attacks(sq) & self.kings();
-        let bq = self.bishops_and_queens();
-        if (bishop_attacks(sq, Bitboard::EMPTY) & bq & theirs).any() {
+        let bq = self.bishops_and_queens() & theirs;
+        if bq.any() {
             att |= bishop_attacks(sq, occ) & bq;
         }
-        let rq = self.rooks_and_queens();
-        if (rook_attacks(sq, Bitboard::EMPTY) & rq & theirs).any() {
+        let rq = self.rooks_and_queens() & theirs;
+        if rq.any() {
             att |= rook_attacks(sq, occ) & rq;
         }
         att & theirs
@@ -383,30 +397,15 @@ impl Position {
         false
     }
 
-    /// Recompute `checkers` and `pinned` for `self.turn`.
+    /// Recompute `checkers` for `self.turn`.
     #[inline]
-    fn update_check_and_pins(&mut self) {
+    fn update_checkers(&mut self) {
         let us = self.turn;
         let Some(king) = self.king_of(us) else {
             self.checkers = Bitboard::EMPTY;
-            self.pinned = Bitboard::EMPTY;
             return;
         };
-        let them = self.by_color(!us);
-        let occupied = self.occupied();
-        self.checkers = self.attacks_to(king, !us, occupied);
-
-        let snipers = ((rook_attacks(king, Bitboard::EMPTY) & self.rooks_and_queens())
-            | (bishop_attacks(king, Bitboard::EMPTY) & self.bishops_and_queens()))
-            & them;
-        let mut pinned = Bitboard::EMPTY;
-        for sniper in snipers {
-            let between_bb = between(king, sniper) & occupied;
-            if between_bb.any() && !between_bb.more_than_one() {
-                pinned |= between_bb;
-            }
-        }
-        self.pinned = pinned & self.by_color(us);
+        self.checkers = self.attacks_to(king, !us, self.occupied());
     }
 
     /// Whether playing the legal move `m` in this position gives check, without cloning or mutating.
@@ -520,7 +519,6 @@ impl Position {
             halfmoves: self.halfmoves,
             key: self.key,
             checkers: self.checkers,
-            pinned: self.pinned,
         };
 
         let mut key = self.key ^ turn_key();
@@ -597,7 +595,7 @@ impl Position {
         }
 
         self.key = key;
-        self.update_check_and_pins();
+        self.update_checkers();
         debug_assert_eq!(self.key, self.compute_key(), "incremental Zobrist mismatch");
         undo
     }
@@ -616,7 +614,6 @@ impl Position {
         self.halfmoves = undo.halfmoves;
         self.key = undo.key;
         self.checkers = undo.checkers;
-        self.pinned = undo.pinned;
         if us == Color::Black {
             self.fullmoves -= 1;
         }
@@ -654,7 +651,6 @@ impl Position {
             halfmoves: self.halfmoves,
             key: self.key,
             checkers: self.checkers,
-            pinned: self.pinned,
         };
         let mut key = self.key ^ turn_key();
         if self.has_legal_ep {
@@ -666,7 +662,7 @@ impl Position {
         self.has_legal_ep = false;
         self.turn = !self.turn;
         self.key = key;
-        self.update_check_and_pins();
+        self.checkers = Bitboard::EMPTY;
         debug_assert_eq!(self.key, self.compute_key(), "null Zobrist mismatch");
         undo
     }
@@ -678,7 +674,6 @@ impl Position {
         self.has_legal_ep = undo.has_legal_ep;
         self.key = undo.key;
         self.checkers = undo.checkers;
-        self.pinned = undo.pinned;
     }
 
     /// Precompute the child Zobrist key after `m` for TT prefetching before `make_move`.

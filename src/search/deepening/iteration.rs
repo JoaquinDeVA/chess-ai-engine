@@ -2,10 +2,8 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
-use shakmaty::Move;
-
 use super::clock_policy::{budget_spent, soft_scale};
-use crate::board::GameState;
+use crate::board::{GameState, Move};
 use crate::eval::{Net, EVAL_LIMIT};
 use crate::search::alpha_beta::{rotated_alpha_beta_with_scratch, SearchResult, SearchScratch};
 use crate::search::control::{Control, MIN_DEPTH};
@@ -211,6 +209,6 @@ mod tests {
         assert_eq!(stats_id.value, Some(full.value));
         assert!(best_id.is_some());
         // Verify bestmove is legal and achieves the same score family.
-        let _ = uci_string(&best_id.unwrap());
+        let _ = uci_string(best_id.unwrap());
     }
 }

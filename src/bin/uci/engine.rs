@@ -4,11 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use chess_core::board::{legal_moves, move_id, uci_string, MoveId, START_FEN};
+use chess_core::board::{legal_moves, move_id, uci_string, Color, MoveId, START_FEN};
 use chess_core::eval::{resolve_model_path, Net, NetState};
 use chess_core::knowledge::book::OpeningBook;
 use chess_core::search::{Memory, DEFAULT_HASH_MB};
-use shakmaty::Color;
 
 use crate::limits::parse_go_with_overhead;
 use crate::position::{self, UciPosition};
@@ -395,8 +394,8 @@ impl UciEngine {
             return Ok(None);
         }
         let ids: Vec<MoveId> = legal_moves(state.pos())
-            .iter()
-            .filter(|m| names.contains(&uci_string(m)))
+            .into_iter()
+            .filter(|m| names.contains(&uci_string(*m)))
             .map(move_id)
             .collect();
         if ids.is_empty() {
@@ -443,7 +442,7 @@ impl UciEngine {
             .book
             .as_ref()
             .and_then(|book| book.lookup(state.pos()))
-            .map(|m| uci_string(&m))
+            .map(uci_string)
     }
 }
 

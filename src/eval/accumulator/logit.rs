@@ -3,7 +3,7 @@
 //! command. The dense inputs of the threats are added to the mover's accumulator and the output
 //! layer is `Net::output`.
 
-use shakmaty::{Chess, Color, Position, Square};
+use crate::board::{Color, Position, Square};
 
 use super::{slot, NetState};
 use crate::eval::features::{threats_q128, THREAT_INPUTS};
@@ -58,14 +58,13 @@ fn king_manhattan(a: Square, b: Square) -> i32 {
 /// Mop-up bonus for pawnless winning endgames with at most 6 pieces, steering the losing king
 /// toward the edge/corner and the winning king closer. Returns a signed centipawn adjustment from
 /// the perspective of `pos.turn()`, or `0` when inactive.
-fn mop_up_bonus(pos: &Chess, raw_cp: i32) -> i32 {
-    let board = pos.board();
-    if board.occupied().count() > 6 || !board.pawns().is_empty() {
+fn mop_up_bonus(pos: &Position, raw_cp: i32) -> i32 {
+    if pos.occupied().count() > 6 || !pos.pawns().is_empty() {
         return 0;
     }
 
-    let white_lone = board.by_color(Color::White).count() == 1;
-    let black_lone = board.by_color(Color::Black).count() == 1;
+    let white_lone = pos.by_color(Color::White).count() == 1;
+    let black_lone = pos.by_color(Color::Black).count() == 1;
     let winner = match (white_lone, black_lone) {
         (true, true) => return 0,
         (true, false) | (false, true) => {
@@ -74,9 +73,9 @@ fn mop_up_bonus(pos: &Chess, raw_cp: i32) -> i32 {
             } else {
                 Color::White
             };
-            let theirs = board.by_color(winner);
-            let majors = (board.queens() | board.rooks()) & theirs;
-            let minors = (board.bishops() | board.knights()) & theirs;
+            let theirs = pos.by_color(winner);
+            let majors = (pos.queens() | pos.rooks()) & theirs;
+            let minors = (pos.bishops() | pos.knights()) & theirs;
             if majors.is_empty() && minors.count() < 2 {
                 return 0;
             }
@@ -97,8 +96,7 @@ fn mop_up_bonus(pos: &Chess, raw_cp: i32) -> i32 {
         }
     };
 
-    let (Some(winner_king), Some(loser_king)) = (board.king_of(winner), board.king_of(!winner))
-    else {
+    let (Some(winner_king), Some(loser_king)) = (pos.king_of(winner), pos.king_of(!winner)) else {
         return 0;
     };
     let bonus =
@@ -119,13 +117,13 @@ impl NetState<'_> {
     /// Score of the side to move in `pos`, the position the state is following: its logit in
     /// centipawns clipped to `±NET_EVAL_LIMIT`, plus a mop-up bonus in pawnless winning endgames,
     /// clamped to `±EVAL_LIMIT`.
-    pub(crate) fn score(&mut self, pos: &Chess) -> i32 {
+    pub(crate) fn score(&mut self, pos: &Position) -> i32 {
         let raw = centipawns_raw(self.raw_output(pos));
         (raw + mop_up_bonus(pos, raw)).clamp(-EVAL_LIMIT, EVAL_LIMIT)
     }
 
     /// Expected score of `player` in `pos`, in `[0.01, 0.99]`.
-    pub fn evaluate(&mut self, pos: &Chess, player: Color) -> f64 {
+    pub fn evaluate(&mut self, pos: &Position, player: Color) -> f64 {
         let mover = sigmoid(f64::from(self.logit(pos)));
         let expected = if pos.turn() == player {
             mover
@@ -136,21 +134,21 @@ impl NetState<'_> {
     }
 
     /// Network output before the logistic function, for the side to move in `pos`.
-    pub(super) fn logit(&mut self, pos: &Chess) -> f32 {
+    pub(super) fn logit(&mut self, pos: &Position) -> f32 {
         self.raw_output(pos) as f32 / OUTPUT_SCALE
     }
 
     /// The raw output, scaled by `OUTPUT_SCALE`, for the side to move in `pos`, the position the
     /// state is following. Both views read the same first layer: the mover's accumulator, with the
     /// dense inputs added in registers (they have no opponent view), and the rival's.
-    pub(super) fn raw_output(&mut self, pos: &Chess) -> i64 {
+    pub(super) fn raw_output(&mut self, pos: &Position) -> i64 {
         let net = self.net;
         let width = self.width;
         let own = (2 * self.top + slot(pos.turn())) * width;
         let rival = (2 * self.top + slot(!pos.turn())) * width;
         let own = &self.stack[own..own + width];
         let rival = &self.stack[rival..rival + width];
-        let pieces = pos.board().occupied().count();
+        let pieces = pos.occupied().count();
         let q = threats_q128(pos);
         if q == [0; THREAT_INPUTS] {
             return net.output_raw(own, rival, pieces);
@@ -175,11 +173,8 @@ mod tests {
         assert_eq!(centipawns_raw(i64::MIN), -NET_EVAL_LIMIT);
     }
 
-    fn pos(fen: &str) -> Chess {
-        fen.parse::<shakmaty::fen::Fen>()
-            .expect("valid fen")
-            .into_position(shakmaty::CastlingMode::Standard)
-            .expect("legal position")
+    fn pos(fen: &str) -> Position {
+        crate::board::position_from_fen(fen).expect("valid fen")
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::helpers::*;
 #[test]
 fn a_quicker_win_is_worth_more_than_a_slower_one() {
     let one = fixed(MATE_IN_ONE, 3);
-    assert_eq!(one.best.as_ref().map(uci_string).as_deref(), Some("a1a8"));
+    assert_eq!(one.best.map(uci_string).as_deref(), Some("a1a8"));
     assert_eq!(one.value, MATE - 1);
     // Depth 6, not 4: late move reductions search the quiet mating rook move a ply shallower.
     // The deepening reads the mates of the previous iteration from the table at other plies.
@@ -96,11 +96,8 @@ fn quiescence_sees_the_recapture_at_the_horizon() {
     let fen = "4k3/8/3p4/4p3/8/8/4Q3/4K3 w - - 0 1";
     let plain = fixed(fen, 1);
     let with = quiescent(fen, 1);
-    assert_ne!(
-        plain.best.as_ref().map(uci_string),
-        with.best.as_ref().map(uci_string)
-    );
-    assert_ne!(with.best.as_ref().map(uci_string).as_deref(), Some("e2e5"));
+    assert_ne!(plain.best.map(uci_string), with.best.map(uci_string));
+    assert_ne!(with.best.map(uci_string).as_deref(), Some("e2e5"));
 }
 
 #[test]
@@ -118,7 +115,7 @@ fn a_table_filled_by_a_search_of_one_colour_serves_the_other() {
     };
     let black = look(&mut game, &mut memory, 7);
     assert!(black.value < 0, "{}", black.value);
-    let reply = uci_string(&black.best.unwrap());
+    let reply = uci_string(black.best.unwrap());
     let mut next = GameState::from_moves(fen, &[reply]).unwrap();
     assert!(
         memory.table.probe(&next.key()).is_some(),

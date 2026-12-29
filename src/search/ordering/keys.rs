@@ -1,11 +1,7 @@
 //! Selection keys shared by the move pickers: a score with the position the move had before
 //! sorting in the low bits, so keys never tie.
 
-use shakmaty::Move;
-
-/// Most moves of a position, the capacity of `MoveList`: a game reaches 218 at most, but a FEN
-/// with too much material reaches 270.
-pub(super) const MAX_MOVES: usize = 270;
+use crate::board::{Move, MAX_MOVES};
 /// Bits of a key that hold the position before sorting.
 pub(super) const ORDER_BITS: u32 = 9;
 // The position before sorting must fit in those bits.

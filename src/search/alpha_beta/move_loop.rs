@@ -1,10 +1,8 @@
 //! The moves of a node: try each in order, keep the best, and reward the move that cuts.
 
-use shakmaty::{Move, MoveList};
-
 use super::child_search::Reducible;
 use super::{NodeContext, NodeResult, PlyScratch, Search, Window};
-use crate::board::{gives_check, is_noisy, move_id};
+use crate::board::{gives_check, is_noisy, move_id, Move, MoveList};
 use crate::eval::EVAL_LIMIT;
 use crate::search::ordering::piece_to;
 use crate::search::params;
@@ -41,8 +39,8 @@ impl Search<'_, '_> {
             let killers = &node_moves.killers;
             let index = tried;
             tried += 1;
-            let id = move_id(&m);
-            let quiet = !is_noisy(&m);
+            let id = move_id(m);
+            let quiet = !is_noisy(m);
             let ordinary = quiet && !killers.contains(&id);
             // Reducible: a quiet move, not a killer, in a node that is not in check; it carries
             // whether the history says the move has cut before. The late move reduction reads
@@ -60,7 +58,7 @@ impl Search<'_, '_> {
             // that loss as the value of the node.
             if allow_futility && index > 0 && ordinary && best_value >= -EVAL_LIMIT {
                 let value = self.cached_static_value(context);
-                if self.is_futile(&m, value, depth_remaining, window.alpha) {
+                if self.is_futile(m, value, depth_remaining, window.alpha) {
                     // Alpha only rises, so the quiet moves left are futile too unless they
                     // check: the others need no ordering. This lowers the `index` of the
                     // moves that follow, which changes nothing: a check is never reduced,
@@ -71,7 +69,7 @@ impl Search<'_, '_> {
                 }
             }
             let nodes_before = self.budget.nodes;
-            let piece_to = piece_to(&m);
+            let piece_to = piece_to(self.position.pos(), m);
             let undo = self.position.apply_and_prefetch(m, &self.memory.table);
             let next = context.child(&self.position, piece_to);
             let child = self.search_child(next, index, window, depth_remaining, reducible);
@@ -100,11 +98,11 @@ impl Search<'_, '_> {
             if window.raise(best_value) {
                 self.memory.diagnostics.cutoff(
                     index == 0,
-                    &m,
+                    m,
                     context.table_move,
                     &node_moves.killers,
                 );
-                self.reward_cutoff(context, &m, depth_remaining, failed);
+                self.reward_cutoff(context, m, piece_to, depth_remaining, failed);
                 break;
             }
             if quiet {
@@ -120,29 +118,31 @@ impl Search<'_, '_> {
     fn reward_cutoff(
         &mut self,
         context: &NodeContext,
-        m: &Move,
+        m: Move,
+        pt: usize,
         depth_remaining: i32,
         failed: &MoveList,
     ) {
         let (ply, mover) = (context.ply, context.mover);
         if !is_noisy(m) {
-            self.memory.killers.record(ply, *m);
+            self.memory.killers.record(ply, m);
             self.memory.history.reward(mover, m, depth_remaining);
             if let Some(previous) = context.previous_piece_to {
                 self.memory
                     .continuation_history
-                    .reward(mover, previous, m, depth_remaining);
-                for tried in failed {
+                    .reward(mover, previous, pt, depth_remaining);
+                for &tried in failed {
+                    let tried_pt = piece_to(self.position.pos(), tried);
                     self.memory.history.penalize(mover, tried, depth_remaining);
                     self.memory.continuation_history.penalize(
                         mover,
                         previous,
-                        tried,
+                        tried_pt,
                         depth_remaining,
                     );
                 }
             } else {
-                for tried in failed {
+                for &tried in failed {
                     self.memory.history.penalize(mover, tried, depth_remaining);
                 }
             }
@@ -175,10 +175,10 @@ mod tests {
         // The table suggests the mating reply, so it is the first one tried after Rxa2.
         let find = |state: &GameState, name: &str| {
             let moves = legal_moves(state.pos());
-            *moves.iter().find(|m| uci_string(m) == name).unwrap()
+            *moves.iter().find(|&&m| uci_string(m) == name).unwrap()
         };
         state.apply(find(&state, "a1a2"));
-        let mate = move_id(&find(&state, "e8e1"));
+        let mate = move_id(find(&state, "e8e1"));
         memory
             .table
             .store(state.key(), 0, Some(mate), 0, (-INFINITE, INFINITE), None);

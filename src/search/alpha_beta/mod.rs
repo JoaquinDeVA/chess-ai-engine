@@ -22,15 +22,15 @@ mod table_access;
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use shakmaty::{Chess, Color, Move, MoveList, Position};
-
 use super::control::Control;
 use super::memory::Memory;
 use super::options::Options;
 #[cfg(test)]
 use super::scores::INFINITE;
 use super::scores::MATE;
-use crate::board::{legal_moves, move_id, GameState, MoveId, Outcome};
+use crate::board::{
+    legal_moves, move_id, Color, GameState, Move, MoveId, MoveList, Outcome, Position,
+};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
 use move_list::NodeMoves;
 use position::EvaluatedPosition;
@@ -184,7 +184,8 @@ struct Search<'a, 'b> {
     root_nodes: Option<&'a mut Vec<(MoveId, u64)>>,
     /// The line each node found best, the one of the root being the answer (`None` for helpers).
     pv: Option<&'a mut PrincipalVariation>,
-    /// Reusable off-stack per-ply move and picker buffers.
+    /// Reusable off-stack per-ply move and picker buffers (boxed for cheap 8-byte pop/push).
+    #[allow(clippy::vec_box)]
     ply_pool: &'a mut Vec<Box<PlyScratch>>,
     /// Reusable off-stack move lists for quiescence nodes, indexed by recursion depth.
     q_pool: &'a mut Vec<MoveList>,
@@ -284,13 +285,18 @@ pub(in crate::search) struct SearchScratch<'a> {
     net: NetState<'a>,
     pv: Option<PrincipalVariation>,
     root_nodes: Option<Vec<(MoveId, u64)>>,
+    #[allow(clippy::vec_box)]
     ply_pool: Vec<Box<PlyScratch>>,
     q_pool: Vec<MoveList>,
 }
 
 impl<'a> SearchScratch<'a> {
     /// Scratch storage for the main thread (tracks PV and root node shares) or a helper thread.
-    pub(in crate::search) fn new(net: &'a Net, pos: &Chess, track_pv: bool) -> SearchScratch<'a> {
+    pub(in crate::search) fn new(
+        net: &'a Net,
+        pos: &Position,
+        track_pv: bool,
+    ) -> SearchScratch<'a> {
         SearchScratch {
             net: NetState::for_search(net, pos),
             pv: track_pv.then(PrincipalVariation::new),
@@ -341,7 +347,7 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
     reset_net: bool,
     window: (i32, i32),
 ) -> SearchResult {
-    let root: Chess = state.pos().clone();
+    let root: Position = state.pos().clone();
     if reset_net {
         scratch.net.reset(&root);
     }
@@ -408,7 +414,7 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
         }
         None => Vec::new(),
     };
-    let best = best.and_then(|id| legal_moves(&root).into_iter().find(|m| move_id(m) == id));
+    let best = best.and_then(|id| legal_moves(&root).into_iter().find(|&m| move_id(m) == id));
     SearchResult {
         value,
         best,
@@ -421,17 +427,17 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
 }
 
 /// The moves of `line` played from `root`, up to the first that is not legal there.
-fn playable_line(root: &Chess, line: &[MoveId]) -> Vec<Move> {
+fn playable_line(root: &Position, line: &[MoveId]) -> Vec<Move> {
     let mut position = root.clone();
     let mut moves = Vec::with_capacity(line.len());
     for &id in line {
         let Some(m) = legal_moves(&position)
             .into_iter()
-            .find(|m| move_id(m) == id)
+            .find(|&m| move_id(m) == id)
         else {
             break;
         };
-        position.play_unchecked(m);
+        position.make_move(m);
         moves.push(m);
     }
     moves

@@ -1,9 +1,10 @@
-//! A game in progress: the position, its history and whether it is over.
+//! A game in progress: the position, its history, and whether it is over.
 
-use shakmaty::{Chess, Color, Move, Position, Role};
-
-use super::zobrist::zobrist_after_null;
-use super::{has_legal_move, parse_move, position_from_fen, zobrist, zobrist_after_move, Key};
+use super::mv::Move;
+use super::position::{Position, UndoInfo};
+use super::types::{Color, Role};
+use super::zobrist::Key;
+use super::{has_legal_move, parse_move, position_from_fen};
 
 /// Halfmoves without a capture or pawn move at which the game is drawn.
 pub(crate) const FIFTY_MOVE_HALFMOVES: u32 = 100;
@@ -15,13 +16,21 @@ pub enum Outcome {
     Drawn,
 }
 
+#[derive(Clone, Copy)]
+struct GameUndo {
+    mv: Option<Move>,
+    undo: UndoInfo,
+    irreversible_from: usize,
+    has_repeated: bool,
+}
+
 /// A position together with the keys of the positions since the last irreversible move.
 pub struct GameState {
-    pos: Chess,
+    pos: Position,
     keys: Vec<Key>,
     irreversible_from: usize,
     has_repeated: bool,
-    undo_stack: Vec<Undo>,
+    undo_stack: Vec<GameUndo>,
 }
 
 /// A clone keeps room to search from it without reallocating.
@@ -41,18 +50,11 @@ impl Clone for GameState {
     }
 }
 
-#[derive(Clone)]
-struct Undo {
-    pos: Chess,
-    irreversible_from: usize,
-    has_repeated: bool,
-}
-
 impl GameState {
     /// A state whose history is just the position itself.
-    pub(crate) fn new(pos: Chess) -> GameState {
+    pub(crate) fn new(pos: Position) -> GameState {
         let mut keys = Vec::with_capacity(256);
-        keys.push(zobrist(&pos));
+        keys.push(pos.key());
         GameState {
             keys,
             pos,
@@ -80,83 +82,72 @@ impl GameState {
     }
 
     /// The position.
-    pub fn pos(&self) -> &Chess {
+    #[inline(always)]
+    pub fn pos(&self) -> &Position {
         &self.pos
     }
 
     /// Side to move.
+    #[inline(always)]
     pub fn turn(&self) -> Color {
         self.pos.turn()
     }
 
     /// Key for the transposition table.
+    #[inline(always)]
     pub(crate) fn key(&self) -> Key {
-        *self.keys.last().expect("the history is never empty")
+        self.pos.key()
     }
 
     /// Whether some position of the history since the last irreversible move occurred twice.
+    #[inline(always)]
     pub(crate) fn has_repeated(&self) -> bool {
         self.has_repeated
     }
 
-    /// Play a legal move, extending the history.
+    /// Play a legal move in place, extending the history.
     pub(crate) fn apply(&mut self, m: Move) {
-        let (key, had_legal_ep, preplayed) =
-            zobrist_after_move(&self.pos, self.keys[self.keys.len() - 1], &m);
-        self.apply_precomputed(m, key, had_legal_ep, preplayed);
-    }
-
-    /// Like apply, reusing the key, previous en-passant flag, and (when already cloned) child
-    /// position computed by [`zobrist_after_move`].
-    pub(crate) fn apply_precomputed(
-        &mut self,
-        m: Move,
-        key: Key,
-        had_legal_ep: bool,
-        preplayed: Option<Chess>,
-    ) {
-        let rights = self.pos.castles().castling_rights();
-        let zeroing = m.role() == Role::Pawn || m.is_capture();
-        let previous = match preplayed {
-            Some(child) => std::mem::replace(&mut self.pos, child),
-            None => {
-                let prev = self.pos.clone();
-                self.pos.play_unchecked(m);
-                prev
-            }
-        };
-        debug_assert_eq!(
+        let zeroing = self.pos.mover_role(m) == Role::Pawn || m.is_capture();
+        let prev_irreversible = self.irreversible_from;
+        let prev_repeated = self.has_repeated;
+        let undo = self.pos.make_move(m);
+        let key = self.pos.key();
+        let irreversible = zeroing || undo.had_legal_ep() || self.pos.castling() != undo.castling();
+        self.push(
+            Some(m),
+            undo,
             key,
-            zobrist(&self.pos),
-            "the key is not that of the position"
+            irreversible,
+            prev_irreversible,
+            prev_repeated,
         );
-        let irreversible =
-            zeroing || had_legal_ep || self.pos.castles().castling_rights() != rights;
-        self.push(previous, key, irreversible);
     }
 
-    /// Pass the turn (a null move): the same position with the other side to move and no en passant
-    /// square. It extends the history like a reversible move. Must not be used when the side to
-    /// move is in check.
+    /// Pass the turn (a null move): same position with the other side to move and no en passant
+    /// square. It extends the history like a reversible move. Must not be used when in check.
     pub(crate) fn apply_null(&mut self) {
-        let key = zobrist_after_null(&self.pos, self.key());
-        let passed = self
-            .pos
-            .clone()
-            .swap_turn()
-            .or_else(shakmaty::PositionError::ignore_too_much_material)
-            .expect("a null move is only played when the side to move is not in check");
-        let previous = std::mem::replace(&mut self.pos, passed);
-        self.push(previous, key, false);
+        let prev_irreversible = self.irreversible_from;
+        let prev_repeated = self.has_repeated;
+        let undo = self.pos.make_null();
+        let key = self.pos.key();
+        self.push(None, undo, key, false, prev_irreversible, prev_repeated);
     }
 
-    /// Extend the history with `key`, the position after a move from `previous`; an irreversible
-    /// move starts the history over.
-    fn push(&mut self, previous: Chess, key: Key, irreversible: bool) {
-        self.undo_stack.push(Undo {
-            pos: previous,
-            irreversible_from: self.irreversible_from,
-            has_repeated: self.has_repeated,
+    #[inline(always)]
+    fn push(
+        &mut self,
+        mv: Option<Move>,
+        undo: UndoInfo,
+        key: Key,
+        irreversible: bool,
+        prev_irreversible: usize,
+        prev_repeated: bool,
+    ) {
+        self.undo_stack.push(GameUndo {
+            mv,
+            undo,
+            irreversible_from: prev_irreversible,
+            has_repeated: prev_repeated,
         });
         if irreversible {
             self.irreversible_from = self.keys.len();
@@ -167,9 +158,7 @@ impl GameState {
         self.keys.push(key);
     }
 
-    /// Whether `key`, the position about to follow the last of the history, is already in it. Every
-    /// ply changes the side to move, which the key includes, so only every second position back
-    /// can match.
+    /// Whether `key`, the position about to follow the last of the history, is already in it.
     fn occurred_before(&self, key: Key) -> bool {
         self.keys[self.irreversible_from..]
             .iter()
@@ -182,15 +171,16 @@ impl GameState {
     /// Take back the last move played with [`GameState::apply`] or [`GameState::apply_null`].
     pub(crate) fn undo(&mut self) {
         self.keys.pop();
-        let previous = self.undo_stack.pop().expect("undo without a move");
-        self.pos = previous.pos;
-        self.irreversible_from = previous.irreversible_from;
-        self.has_repeated = previous.has_repeated;
+        let prev = self.undo_stack.pop().expect("undo without a move");
+        match prev.mv {
+            Some(m) => self.pos.unmake_move(m, prev.undo),
+            None => self.pos.unmake_null(prev.undo),
+        }
+        self.irreversible_from = prev.irreversible_from;
+        self.has_repeated = prev.has_repeated;
     }
 
     /// Whether the game is over and who won, given the legal moves of the position.
-    ///
-    /// `None`: not over.
     pub fn outcome(&self, moves: &[Move]) -> Option<Outcome> {
         if moves.is_empty() {
             return Some(if self.pos.is_check() {
@@ -202,22 +192,18 @@ impl GameState {
         self.drawn_by_rule().then_some(Outcome::Drawn)
     }
 
-    /// Like [`GameState::outcome`] for a side to move that is not in check, which can only draw,
-    /// without listing its moves.
+    /// Like [`GameState::outcome`] for a side to move that is not in check, without listing moves.
     pub(crate) fn is_drawn_out_of_check(&self) -> bool {
         self.drawn_by_rule() || !has_legal_move(&self.pos)
     }
 
-    /// Draws that do not depend on the legal moves.
     fn drawn_by_rule(&self) -> bool {
         self.pos.is_insufficient_material()
             || self.pos.halfmoves() >= FIFTY_MOVE_HALFMOVES
             || self.occurred_three_times()
     }
 
-    /// Whether the current position has occurred three times.
     fn occurred_three_times(&self) -> bool {
-        // Without a repeated position nothing can occur three times.
         if !self.has_repeated {
             return false;
         }
@@ -251,7 +237,6 @@ mod tests {
 
     #[test]
     fn moves_played_later_give_the_game_built_from_scratch() {
-        // A repetition, so the history matters and not only the last position.
         let moves: Vec<String> = "g1f3 g8f6 f3g1 f6g8 g1f3 g8f6"
             .split(' ')
             .map(String::from)
@@ -273,7 +258,7 @@ mod tests {
         let before = s.key();
         s.apply_null();
         assert_eq!(s.turn(), Color::Black);
-        assert_eq!(s.key(), zobrist(s.pos()));
+        assert_eq!(s.key(), s.pos().compute_key());
         s.undo();
         assert_eq!(s.key(), before);
     }
@@ -316,13 +301,11 @@ mod tests {
             .split(' ')
             .map(String::from)
             .collect();
-        let start = START_FEN;
-        let after_seven = GameState::from_moves(start, &shuffle[..7]).unwrap();
-        // f6g8 would reach the start a third time, but until it is played the game goes on
+        let after_seven = GameState::from_moves(START_FEN, &shuffle[..7]).unwrap();
         assert_eq!(outcome_of(&after_seven), None);
-        let after_eight = GameState::from_moves(start, &shuffle).unwrap();
+        let after_eight = GameState::from_moves(START_FEN, &shuffle).unwrap();
         assert_eq!(outcome_of(&after_eight), Some(Outcome::Drawn));
-        let after_four = GameState::from_moves(start, &shuffle[..4]).unwrap();
+        let after_four = GameState::from_moves(START_FEN, &shuffle[..4]).unwrap();
         assert_eq!(outcome_of(&after_four), None);
     }
 
@@ -333,7 +316,6 @@ mod tests {
         s.apply_null();
         assert_eq!(s.turn(), Color::Black);
         assert_ne!(s.key(), before);
-        // passing twice in a row repeats the first position
         s.apply_null();
         assert_eq!(s.key(), before);
         let moves = legal_moves(s.pos());
@@ -358,7 +340,6 @@ mod tests {
         let mut s = state("4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1");
         s.play_moves(&["e2e4".into()]).unwrap();
         assert_eq!(s.irreversible_from, 1);
-        // A king move, reversible but for the capture it gives up.
         s.play_moves(&["e8d8".into()]).unwrap();
         assert_eq!(s.irreversible_from, 2);
     }
@@ -366,9 +347,9 @@ mod tests {
     #[test]
     fn losing_a_castling_right_to_a_rook_capture_starts_the_history_over() {
         let mut s = state("r3k3/8/8/8/8/8/8/R3K3 w Qq - 0 1");
-        let rights = s.pos().castles().castling_rights();
+        let rights = s.pos().castling();
         s.play_moves(&["a1a8".into()]).unwrap();
-        assert_ne!(s.pos().castles().castling_rights(), rights);
+        assert_ne!(s.pos().castling(), rights);
         assert_eq!(s.irreversible_from, 1);
     }
 

@@ -1,10 +1,10 @@
 //! The move picker of the quiescence search: captures and promotions by gain.
 
 use arrayvec::ArrayVec;
-use shakmaty::{Move, MoveList};
 
-use super::keys::{select, MAX_MOVES, ORDER_BITS};
+use super::keys::{select, ORDER_BITS};
 use super::mvv_lva_score;
+use crate::board::{Move, MoveList, Position, MAX_MOVES};
 
 /// The captures and promotions of a position handed out most valuable first, selecting each move
 /// when asked so a node that cuts early never orders the rest. Equal scores keep the incoming
@@ -29,9 +29,9 @@ impl<'a> NoisyPicker<'a> {
     }
 
     /// Give every move its key, once, before the first is asked for.
-    pub fn score(&mut self) {
-        let keys = self.moves.iter().enumerate().map(|(incoming, m)| {
-            (mvv_lva_score(m) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i32
+    pub fn score(&mut self, pos: &Position) {
+        let keys = self.moves.iter().enumerate().map(|(incoming, &m)| {
+            (mvv_lva_score(pos, m) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i32
         });
         self.keys.extend(keys);
     }
@@ -53,9 +53,8 @@ impl Iterator for NoisyPicker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{is_noisy, noisy_moves};
+    use crate::board::{is_noisy, noisy_moves, uci_string};
     use crate::search::ordering::test_support::position;
-    use shakmaty::CastlingMode;
 
     #[test]
     fn the_quiescence_tries_the_biggest_gain_first() {
@@ -64,18 +63,15 @@ mod tests {
         let mut moves = MoveList::new();
         noisy_moves(&pos, &mut moves);
         let mut picker = NoisyPicker::unscored(&mut moves);
-        picker.score();
+        picker.score(&pos);
         let ordered: Vec<Move> = picker.collect();
-        let names: Vec<String> = ordered
-            .iter()
-            .map(|m| m.to_uci(CastlingMode::Standard).to_string())
-            .collect();
+        let names: Vec<String> = ordered.iter().copied().map(uci_string).collect();
         let at = |uci: &str| names.iter().position(|n| n == uci).unwrap();
         assert_eq!(names[0], "a7b8q", "{names:?}");
         assert!(at("c4d5") < at("a7a8q"), "{names:?}");
         assert!(ordered
             .windows(2)
-            .all(|w| mvv_lva_score(&w[0]) >= mvv_lva_score(&w[1])));
-        assert!(ordered.iter().all(is_noisy), "{names:?}");
+            .all(|w| mvv_lva_score(&pos, w[0]) >= mvv_lva_score(&pos, w[1])));
+        assert!(ordered.iter().copied().all(is_noisy), "{names:?}");
     }
 }

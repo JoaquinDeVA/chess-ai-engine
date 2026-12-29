@@ -245,8 +245,7 @@ fn a_pondered_bestmove_carries_its_ponder_move() {
 /// begins with the move the engine plays.
 #[test]
 fn every_iteration_reports_a_legal_line_that_ends_in_the_best_move() {
-    use shakmaty::uci::UciMove;
-    use shakmaty::{Chess, Position};
+    use chess_core::board::{parse_move, Position};
 
     let mut engine = Engine::start();
     engine.send("position startpos");
@@ -271,14 +270,11 @@ fn every_iteration_reports_a_legal_line_that_ends_in_the_best_move() {
         }
         let line = &words[words.iter().position(|w| *w == "pv").unwrap() + 1..];
         assert!(!line.is_empty(), "{report}");
-        let mut position = Chess::default();
+        let mut position = Position::default();
         for text in line {
-            let m = text
-                .parse::<UciMove>()
-                .unwrap()
-                .to_move(&position)
+            let m = parse_move(&position, text)
                 .unwrap_or_else(|_| panic!("illegal {text} in {report}"));
-            position.play_unchecked(m);
+            position.make_move(m);
         }
         if index == 3 {
             assert_eq!(line[0], best);

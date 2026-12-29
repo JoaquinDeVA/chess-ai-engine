@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use shakmaty::{Chess, Move};
-
-use crate::board::{fen_of, parse_move};
+use crate::board::{fen_key_of, parse_move, Move, Position};
 
 /// The first four fields of a FEN (placement, side to move, castling, en passant): the key of the
 /// book, which lets transpositions hit the same entry.
@@ -81,12 +79,9 @@ impl OpeningBook {
     }
 
     /// The book move for `pos` if there is one and it is legal.
-    pub fn lookup(&self, pos: &Chess) -> Option<Move> {
-        let mut fen = fen_of(pos);
-        if let Some((idx, _)) = fen.match_indices(' ').nth(3) {
-            fen.truncate(idx);
-        }
-        let uci = self.moves.get(&fen)?;
+    pub fn lookup(&self, pos: &Position) -> Option<Move> {
+        let key = fen_key_of(pos);
+        let uci = self.moves.get(&key)?;
         parse_move(pos, uci).ok()
     }
 }
@@ -109,7 +104,7 @@ mod tests {
             ),
         ]);
         let pos = position_from_fen(START).unwrap();
-        assert_eq!(uci_string(&book.lookup(&pos).unwrap()), "e2e4");
+        assert_eq!(uci_string(book.lookup(&pos).unwrap()), "e2e4");
         let after =
             position_from_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")
                 .unwrap();
@@ -132,7 +127,7 @@ mod tests {
         ]);
         assert_eq!(book.len(), 1);
         assert_eq!(
-            uci_string(&book.lookup(&position_from_fen(START).unwrap()).unwrap()),
+            uci_string(book.lookup(&position_from_fen(START).unwrap()).unwrap()),
             "d2d4"
         );
     }
@@ -145,8 +140,8 @@ mod tests {
         assert_eq!(book.len(), 1);
         let full = OpeningBook::from_json(&format!("{{\"{START}\": \"d2d4\"}}")).unwrap();
         let pos = position_from_fen(START).unwrap();
-        assert_eq!(uci_string(&full.lookup(&pos).unwrap()), "d2d4");
-        assert_eq!(uci_string(&book.lookup(&pos).unwrap()), "e2e4");
+        assert_eq!(uci_string(full.lookup(&pos).unwrap()), "d2d4");
+        assert_eq!(uci_string(book.lookup(&pos).unwrap()), "e2e4");
     }
 
     #[test]

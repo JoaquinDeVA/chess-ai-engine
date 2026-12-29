@@ -1,12 +1,10 @@
 //! The quiescence search: at the horizon, only captures and promotions that do not lose material.
 
-use shakmaty::{Move, Position};
-
 use super::principal_variation::MAX_PLY;
 use super::{NodeContext, Search, Window};
 #[cfg(feature = "search-diagnostics")]
 use crate::board::has_legal_move;
-use crate::board::{legal_moves_into, noisy_moves};
+use crate::board::{legal_moves_into, noisy_moves, Move};
 use crate::search::ordering::{see_ge, NoisyPicker};
 use crate::search::scores::INFINITE;
 
@@ -37,7 +35,7 @@ impl Search<'_, '_> {
             } else {
                 // Captures and promotions first; the quiet evasions keep their order.
                 let mut ordered = NoisyPicker::unscored(&mut evasions);
-                ordered.score();
+                ordered.score(self.position.pos());
                 self.search_horizon(window, plies_left, context, &mut ordered, -INFINITE)
             };
             self.q_pool.push(evasions);
@@ -59,7 +57,7 @@ impl Search<'_, '_> {
         moves.clear();
         noisy_moves(self.position.pos(), &mut moves);
         let mut noisy = NoisyPicker::unscored(&mut moves);
-        noisy.score();
+        noisy.score(self.position.pos());
         let result = self.search_horizon(window, plies_left, context, &mut noisy, value);
         self.q_pool.push(moves);
         result
@@ -76,7 +74,7 @@ impl Search<'_, '_> {
         mut best_value: i32,
     ) -> i32 {
         for m in candidates {
-            if !context.in_check && !see_ge(self.position.pos(), &m, 0) {
+            if !context.in_check && !see_ge(self.position.pos(), m, 0) {
                 continue;
             }
             let undo = self.position.apply(m);

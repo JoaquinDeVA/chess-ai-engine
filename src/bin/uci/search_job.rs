@@ -261,7 +261,7 @@ fn info_line(progress: &Progress, show_wdl: bool) -> String {
     if progress.pv.is_empty() {
         return base;
     }
-    let line: Vec<String> = progress.pv.iter().map(uci_string).collect();
+    let line: Vec<String> = progress.pv.iter().copied().map(uci_string).collect();
     format!("{base} pv {}", line.join(" "))
 }
 
@@ -319,17 +319,17 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
         .with_report(&report);
     let (best, stats) = search::iterative_deepening(&mut state, net, memory, &options, &control);
     // A root that is already drawn gives no move: the first one allowed, else the first legal.
-    let best_name = best.as_ref().map(uci_string).unwrap_or_else(|| {
+    let best_name = best.map(uci_string).unwrap_or_else(|| {
         let moves = legal_moves(state.pos());
         first_allowed
-            .and_then(|id| moves.iter().find(|m| move_id(m) == id))
-            .or_else(|| moves.first())
+            .and_then(|id| moves.iter().copied().find(|&m| move_id(m) == id))
+            .or_else(|| moves.first().copied())
             .map_or("0000".to_string(), uci_string)
     });
     // The ponder move is the reply the table keeps for the position after the best one.
     let ponder = best
         .and_then(|m| memory.reply_to(&mut state, m))
-        .map(|reply| uci_string(&reply));
+        .map(uci_string);
     Ok(BestMove {
         best: best_name,
         ponder,

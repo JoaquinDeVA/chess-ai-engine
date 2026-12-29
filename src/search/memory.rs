@@ -2,13 +2,11 @@
 
 use std::sync::Arc;
 
-use shakmaty::Move;
-
 use super::diagnostics::SearchDiagnostics;
 use super::options::DEFAULT_HASH_MB;
 use super::ordering::{ContinuationHistory, History, Killers};
 use super::transposition_table::Table;
-use crate::board::{legal_moves, move_id, GameState};
+use crate::board::{legal_moves, move_id, GameState, Move};
 
 /// Per-thread heuristic state persisted across searches of the same game without holding an
 /// `Arc<Table>` clone (so `Memory::clear` always uses `Table::clear_mut`).
@@ -125,7 +123,7 @@ impl Memory {
             .and_then(|id| {
                 legal_moves(state.pos())
                     .into_iter()
-                    .find(|reply| move_id(reply) == id)
+                    .find(|&reply| move_id(reply) == id)
             });
         state.undo();
         reply
@@ -141,41 +139,28 @@ impl Default for Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::ordering::piece_to;
-    use shakmaty::{Color, Role, Square};
+    use crate::board::{Color, Role, Square};
 
     #[test]
     fn helpers_share_table_persist_across_searches_and_clear_with_memory() {
-        let quiet = Move::Normal {
-            role: Role::Knight,
-            from: Square::G1,
-            capture: None,
-            to: Square::F3,
-            promotion: None,
-        };
-        let previous = piece_to(&Move::Normal {
-            role: Role::Knight,
-            from: Square::B8,
-            capture: None,
-            to: Square::C6,
-            promotion: None,
-        });
-        let id = move_id(&quiet);
+        let quiet = Move::quiet(Square::G1, Square::F3);
+        let previous = Role::Knight.index() * 64 + Square::C6.index();
+        let id = move_id(quiet);
 
         let mut memory = Memory::new(1);
         let mut helpers = memory.take_helpers(3);
         assert_eq!(helpers.len(), 3);
         assert_eq!(Arc::strong_count(&memory.table), 1);
 
-        helpers[1].history.reward(Color::White, &quiet, 4);
+        helpers[1].history.reward(Color::White, quiet, 4);
         helpers[1]
             .continuation_history
-            .reward(Color::White, previous, &quiet, 3);
+            .reward(Color::White, previous, previous, 3);
         helpers[1].killers.record(2, quiet);
         let saved_history = helpers[1].history.score(Color::White, id);
         let saved_cont = helpers[1]
             .continuation_history
-            .score(Color::White, previous, &quiet);
+            .score(Color::White, previous, previous);
         assert!(saved_history > 0);
         assert!(saved_cont > 0);
         assert_eq!(helpers[1].killers.get(2), &[id]);
@@ -194,7 +179,7 @@ mod tests {
         assert_eq!(
             helpers[1]
                 .continuation_history
-                .score(Color::White, previous, &quiet),
+                .score(Color::White, previous, previous),
             saved_cont
         );
         assert_eq!(helpers[1].killers.get(2), &[id]);
@@ -210,7 +195,7 @@ mod tests {
             assert_eq!(
                 helper
                     .continuation_history
-                    .score(Color::White, previous, &quiet),
+                    .score(Color::White, previous, previous),
                 0
             );
             assert!(helper.killers.get(2).is_empty());

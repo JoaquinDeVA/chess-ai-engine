@@ -1,9 +1,8 @@
 //! Killer moves: quiet moves that cut a sibling node at the same ply.
 
 use arrayvec::ArrayVec;
-use shakmaty::Move;
 
-use crate::board::{move_id, MoveId};
+use crate::board::{move_id, Move, MoveId};
 
 /// Number of killer moves remembered per ply.
 pub const MAX_KILLERS_PER_PLY: usize = 3;
@@ -41,7 +40,7 @@ impl Killers {
         let Some(ids) = self.by_ply.get_mut(ply as usize) else {
             return;
         };
-        let id = move_id(&m);
+        let id = move_id(m);
         if let Some(pos) = ids.iter().position(|&k| k == id) {
             ids.remove(pos);
             ids.push(id);
@@ -57,8 +56,8 @@ impl Killers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::Square;
     use crate::search::ordering::test_support::quiet;
-    use shakmaty::Square;
 
     #[test]
     fn killers_keep_three_per_ply_without_repeats_and_promote_on_reuse() {
@@ -66,19 +65,19 @@ mod tests {
         let moves: Vec<Move> = (0..5)
             .map(|i| quiet(Square::new(i), Square::new(i + 16)))
             .collect();
-        for m in &moves {
-            killers.record(4, *m);
+        for &m in &moves {
+            killers.record(4, m);
         }
         killers.record(4, moves[4]);
         assert_eq!(
             killers.get(4),
-            &moves[2..5].iter().map(move_id).collect::<Vec<_>>()[..]
+            &moves[2..5].iter().copied().map(move_id).collect::<Vec<_>>()[..]
         );
         // Re-recording the oldest killer promotes it to the newest slot.
         killers.record(4, moves[2]);
         assert_eq!(
             killers.get(4),
-            &[move_id(&moves[3]), move_id(&moves[4]), move_id(&moves[2])]
+            &[move_id(moves[3]), move_id(moves[4]), move_id(moves[2])]
         );
         assert!(killers.get(2).is_empty());
         assert!(killers.get(MAX_PLY as i32 + 5).is_empty());

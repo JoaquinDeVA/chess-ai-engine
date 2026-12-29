@@ -3,10 +3,10 @@
 //! evaluation and only reach the mover's half of the accumulator. `docs/RESULTS.md` has the
 //! SPRT that decided them (`sp_threats_both_vs_both_opt`).
 
-use shakmaty::attacks::{
-    bishop_attacks, king_attacks, knight_attacks, queen_attacks, rook_attacks,
+use crate::board::{
+    bishop_attacks, king_attacks, knight_attacks, queen_attacks, rook_attacks, Bitboard, Color,
+    Position,
 };
-use shakmaty::{Bitboard, Board, Chess, Color, File, Position};
 
 /// Dense threat inputs: two best capture gains, two en-prise counts and the check flag.
 pub const THREAT_INPUTS: usize = 5;
@@ -25,34 +25,32 @@ struct Attacks {
 }
 
 /// What `side` attacks. Pawns by shifting the whole set, each other piece by its attack table.
-fn attacked_by(board: &Board, side: Color) -> Attacks {
-    let occupied = board.occupied();
-    let mine = board.by_color(side);
-    let pawns = (board.pawns() & mine).0;
+fn attacked_by(pos: &Position, side: Color) -> Attacks {
+    let occupied = pos.occupied();
+    let mine = pos.by_color(side);
+    let pawns = (pos.pawns() & mine).0;
     let (towards_h, towards_a) = if side == Color::White {
         (pawns << 9, pawns << 7)
     } else {
         (pawns >> 7, pawns >> 9)
     };
-    let pawns = Bitboard(
-        (towards_h & !Bitboard::from(File::A).0) | (towards_a & !Bitboard::from(File::H).0),
-    );
+    let pawns = Bitboard((towards_h & !Bitboard::FILE_A.0) | (towards_a & !Bitboard::FILE_H.0));
     let mut minors = Bitboard::EMPTY;
-    for from in board.knights() & mine {
+    for from in pos.knights() & mine {
         minors |= knight_attacks(from);
     }
-    for from in board.bishops() & mine {
+    for from in pos.bishops() & mine {
         minors |= bishop_attacks(from, occupied);
     }
     let mut rooks = Bitboard::EMPTY;
-    for from in board.rooks() & mine {
+    for from in pos.rooks() & mine {
         rooks |= rook_attacks(from, occupied);
     }
     let mut queens = Bitboard::EMPTY;
-    for from in board.queens() & mine {
+    for from in pos.queens() & mine {
         queens |= queen_attacks(from, occupied);
     }
-    let king = king_attacks(board.king_of(side).expect("a king per side"));
+    let king = king_attacks(pos.king_of(side).expect("a king per side"));
     Attacks {
         pawns,
         minors,
@@ -66,15 +64,15 @@ fn attacked_by(board: &Board, side: Color) -> Attacks {
 /// piece defends it, else its value minus that of the cheapest attacker when that is positive.
 /// Attacks are those on the board as it stands: no x-rays, pins or en passant. `attacks` are those
 /// of `attacker` and `defences` the squares the other side attacks.
-fn en_prise(board: &Board, attacker: Color, attacks: &Attacks, defences: Bitboard) -> (i32, i32) {
-    let targets = board.by_color(!attacker) & !board.kings() & attacks.all;
+fn en_prise(pos: &Position, attacker: Color, attacks: &Attacks, defences: Bitboard) -> (i32, i32) {
+    let targets = pos.by_color(!attacker) & !pos.kings() & attacks.all;
     if targets.is_empty() {
         return (0, 0);
     }
     let free = targets & !defences;
     let defended = targets & defences;
-    let (rooks, queens) = (board.rooks(), board.queens());
-    let minors = board.knights() | board.bishops();
+    let (rooks, queens) = (pos.rooks(), pos.queens());
+    let minors = pos.knights() | pos.bishops();
     let p_or_m = attacks.pawns | attacks.minors;
     let won = free
         | (defended
@@ -109,15 +107,14 @@ const GAIN_Q128: [i32; 10] = [0, 14, 28, 43, 57, 71, 85, 100, 114, 128];
 
 /// Computes `(mover_gain, opponent_gain, mover_count, opponent_count, in_check)` once for both
 /// `threats_q128` and `threats`.
-fn raw_threats(pos: &Chess) -> (i32, i32, i32, i32, bool) {
-    let board = pos.board();
+fn raw_threats(pos: &Position) -> (i32, i32, i32, i32, bool) {
     let mover = pos.turn();
-    let mover_attacks = attacked_by(board, mover);
-    let opponent_attacks = attacked_by(board, !mover);
-    let (mover_gain, mover_count) = en_prise(board, mover, &mover_attacks, opponent_attacks.all);
+    let mover_attacks = attacked_by(pos, mover);
+    let opponent_attacks = attacked_by(pos, !mover);
+    let (mover_gain, mover_count) = en_prise(pos, mover, &mover_attacks, opponent_attacks.all);
     let (opponent_gain, opponent_count) =
-        en_prise(board, !mover, &opponent_attacks, mover_attacks.all);
-    let king = board.king_of(mover).expect("a king per side");
+        en_prise(pos, !mover, &opponent_attacks, mover_attacks.all);
+    let king = pos.king_of(mover).expect("a king per side");
     (
         mover_gain,
         opponent_gain,
@@ -129,7 +126,7 @@ fn raw_threats(pos: &Chess) -> (i32, i32, i32, i32, bool) {
 
 /// The five threat inputs already quantized to `1/128` integer steps, avoiding float round-trips
 /// in the hot evaluation path.
-pub(in crate::eval) fn threats_q128(pos: &Chess) -> [i32; THREAT_INPUTS] {
+pub(in crate::eval) fn threats_q128(pos: &Position) -> [i32; THREAT_INPUTS] {
     let (mover_gain, opponent_gain, mover_count, opponent_count, in_check) = raw_threats(pos);
     [
         GAIN_Q128[mover_gain as usize],
@@ -142,7 +139,7 @@ pub(in crate::eval) fn threats_q128(pos: &Chess) -> [i32; THREAT_INPUTS] {
 
 /// The threat inputs: the mover's best capture, the opponent's, the pieces each side has en prise
 /// to the other, and whether the mover is in check.
-pub(super) fn threats(pos: &Chess) -> [f32; THREAT_INPUTS] {
+pub(super) fn threats(pos: &Position) -> [f32; THREAT_INPUTS] {
     let (mover_gain, opponent_gain, mover_count, opponent_count, in_check) = raw_threats(pos);
     [
         f64::from(mover_gain) / GAIN_SCALE,
@@ -193,16 +190,16 @@ mod tests {
     }
 
     /// The definition piece by piece, which the bitboard algebra of `en_prise` must give.
-    fn en_prise_piece_by_piece(board: &Board, attacker: Color) -> (i32, i32) {
-        let occupied = board.occupied();
-        let defences = attacked_by(board, !attacker).all;
+    fn en_prise_piece_by_piece(pos: &Position, attacker: Color) -> (i32, i32) {
+        let occupied = pos.occupied();
+        let defences = attacked_by(pos, !attacker).all;
         let (mut best, mut count) = (0, 0);
-        for square in board.by_color(!attacker) & !board.kings() {
-            let Some((cheapest, _)) = least_valuable_attacker(board, square, attacker, occupied)
+        for square in pos.by_color(!attacker) & !pos.kings() {
+            let Some((cheapest, _)) = least_valuable_attacker(pos, square, attacker, occupied)
             else {
                 continue;
             };
-            let target = piece_value(board.role_at(square).expect("occupied"));
+            let target = piece_value(pos.role_at(square).expect("occupied"));
             let gain = if defences.contains(square) {
                 target - piece_value(cheapest)
             } else {
@@ -228,13 +225,12 @@ mod tests {
             for stride in 1..4 {
                 let mut pos = position_from_fen(fen).unwrap();
                 for ply in 0..80 {
-                    let board = pos.board();
                     for side in Color::ALL {
-                        let attacks = attacked_by(board, side);
-                        let defences = attacked_by(board, !side).all;
+                        let attacks = attacked_by(&pos, side);
+                        let defences = attacked_by(&pos, !side).all;
                         assert_eq!(
-                            en_prise(board, side, &attacks, defences),
-                            en_prise_piece_by_piece(board, side),
+                            en_prise(&pos, side, &attacks, defences),
+                            en_prise_piece_by_piece(&pos, side),
                             "{fen} stride {stride} ply {ply}"
                         );
                     }
@@ -245,11 +241,11 @@ mod tests {
                         t.map(|v| (v * 128.0).round() as i32),
                         "{fen} stride {stride} ply {ply}"
                     );
-                    let moves = pos.legal_moves();
+                    let moves = crate::board::legal_moves(&pos);
                     if moves.is_empty() {
                         break;
                     }
-                    pos.play_unchecked(moves[(ply * stride + stride) % moves.len()]);
+                    pos.make_move(moves[(ply * stride + stride) % moves.len()]);
                 }
             }
         }

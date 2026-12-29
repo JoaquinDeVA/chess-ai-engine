@@ -1,9 +1,7 @@
 //! The counters of the search beyond nodes and depth, recorded only with `search-diagnostics`.
 
-use shakmaty::Move;
-
 use super::ordering::MAX_KILLERS_PER_PLY;
-use crate::board::{is_noisy, move_id, MoveId};
+use crate::board::{is_noisy, move_id, Move, MoveId};
 
 /// Counters collected over every search made with one [`Memory`](super::Memory). Without the
 /// `search-diagnostics` feature they stay at zero and recording them costs nothing.
@@ -73,7 +71,7 @@ impl SearchDiagnostics {
     pub(super) fn cutoff(
         &mut self,
         first_move: bool,
-        m: &Move,
+        m: Move,
         table_move: Option<MoveId>,
         killers: &[MoveId],
     ) {

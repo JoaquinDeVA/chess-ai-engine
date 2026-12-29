@@ -1,10 +1,9 @@
 //! Techniques that skip work: reverse futility, null move and futility pruning.
 
-use shakmaty::{Chess, Color, Move, Position};
+use crate::board::{gives_check, Color, Move, Position};
 
 use super::reductions::null_move_reduction;
 use super::{NodeContext, NodeResult, Search, Window, NULL_WINDOW_WIDTH};
-use crate::board::gives_check;
 use crate::eval::EVAL_LIMIT;
 use crate::search::params;
 
@@ -91,7 +90,7 @@ impl Search<'_, '_> {
     /// window that a move cannot bring it back, and the move gives no check.
     pub(super) fn is_futile(
         &self,
-        m: &Move,
+        m: Move,
         static_value: i32,
         depth_remaining: i32,
         alpha: i32,
@@ -107,9 +106,8 @@ impl Search<'_, '_> {
 
 /// Whether `color` has a piece other than pawns and the king in `pos` (otherwise passing the turn
 /// can be the worst thing to do, and a null move is not tried).
-fn has_pieces(pos: &Chess, color: Color) -> bool {
-    let board = pos.board();
-    (board.by_color(color) & !(board.pawns() | board.kings())).any()
+fn has_pieces(pos: &Position, color: Color) -> bool {
+    pos.has_non_pawn_material(color)
 }
 
 #[cfg(test)]

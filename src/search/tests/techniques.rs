@@ -14,7 +14,6 @@ fn the_search_techniques_keep_the_forced_mate_and_the_hanging_queen() {
         assert_eq!(
             quiescent(HANGING_QUEEN, depth)
                 .best
-                .as_ref()
                 .map(uci_string)
                 .as_deref(),
             Some("d2d5")
@@ -25,10 +24,7 @@ fn the_search_techniques_keep_the_forced_mate_and_the_hanging_queen() {
 #[test]
 fn a_mate_in_one_is_found_at_depth_one_without_quiescence() {
     let result = fixed(MATE_IN_ONE, 1);
-    assert_eq!(
-        result.best.as_ref().map(uci_string).as_deref(),
-        Some("a1a8")
-    );
+    assert_eq!(result.best.map(uci_string).as_deref(), Some("a1a8"));
     assert_eq!(result.value, MATE - 1);
 }
 

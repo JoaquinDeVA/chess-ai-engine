@@ -11,7 +11,7 @@ mod threats;
 pub use encode::{encode, Encoded};
 pub use threats::THREAT_INPUTS;
 
-use shakmaty::{Color, Role, Square};
+use crate::board::{Color, Role, Square};
 pub(in crate::eval) use threats::threats_q128;
 
 /// Name of the inputs of the network, the `features` of its model file.
@@ -45,14 +45,14 @@ const _: () = assert!(INPUTS < u16::MAX as usize);
 /// Whether the board of `view` is mirrored left-right, and its king bucket (0..8), for the king of
 /// the color `view` on `king_sq`.
 pub(in crate::eval) fn king_view(view: Color, king_sq: Square) -> (bool, usize) {
-    let mirror = (u32::from(king_sq) & 7) >= 4;
+    let mirror = (king_sq.index() & 7) >= 4;
     let k = if view == Color::Black {
         king_sq.flip_vertical()
     } else {
         king_sq
     };
     let k = if mirror { k.flip_horizontal() } else { k };
-    let (rank, file) = (u32::from(k) >> 3, u32::from(k) & 7);
+    let (rank, file) = (k.rank().index(), k.file().index());
     let right = usize::from(file >= 2);
     let bucket = match rank {
         0 => right,
@@ -83,7 +83,7 @@ pub(in crate::eval) fn piece_index(
     if mirror {
         sq = sq.flip_horizontal();
     }
-    let mut base = (role as usize - 1) * 64 + u32::from(sq) as usize;
+    let mut base = role.index() * 64 + sq.index();
     if color != view {
         base += SIDE_PIECE_INPUTS;
     }
@@ -108,7 +108,7 @@ mod tests {
             [7; 8],
         ];
         for square in Square::ALL {
-            let (rank, file) = (usize::from(square) / 8, usize::from(square) % 8);
+            let (rank, file) = (square.rank().index(), square.file().index());
             let expected = (file >= 4, ranks[rank][file]);
             assert_eq!(king_view(Color::White, square), expected, "{square}");
             let flipped = square.flip_vertical();

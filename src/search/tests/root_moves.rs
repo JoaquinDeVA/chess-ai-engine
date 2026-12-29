@@ -22,7 +22,6 @@ fn the_root_only_searches_the_moves_it_is_given() {
             &Control::new(&limits(f64::INFINITY), &no_time),
         )
         .best
-        .as_ref()
         .map(uci_string)
     };
     assert_eq!(search_with(None).as_deref(), Some("a1a8"));
@@ -56,7 +55,6 @@ fn a_table_entry_does_not_bring_back_a_move_the_root_list_excludes() {
             &Control::new(&limits(f64::INFINITY), &no_time),
         )
         .best
-        .as_ref()
         .map(uci_string)
     };
     // The unrestricted search stores the mate in the table.
@@ -83,7 +81,6 @@ fn a_restricted_root_does_not_store_its_subset_result_in_the_table() {
             &Control::new(&limits(f64::INFINITY), &no_time),
         )
         .best
-        .as_ref()
         .map(uci_string)
     };
     // The restricted search goes first: if it stored its root, the later unrestricted search

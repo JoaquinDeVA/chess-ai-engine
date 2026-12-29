@@ -72,7 +72,7 @@ fn bench_once(net: &Net, memory: &mut Memory, print_positions: bool) -> (u64, f6
         );
 
         elapsed_seconds += search_started.elapsed().as_secs_f64();
-        let best_move_uci = best_move.as_ref().map_or("0000".to_string(), uci_string);
+        let best_move_uci = best_move.map_or_else(|| "0000".to_string(), uci_string);
         if print_positions {
             println!(
                 "{position_fen} nodes {} bestmove {best_move_uci}",

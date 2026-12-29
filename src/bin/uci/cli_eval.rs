@@ -3,9 +3,8 @@
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
 
-use chess_core::board::position_from_fen;
+use chess_core::board::{position_from_fen, Color};
 use chess_core::eval::NetState;
-use shakmaty::Color;
 
 use crate::load_model_file;
 

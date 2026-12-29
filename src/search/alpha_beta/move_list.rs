@@ -1,10 +1,9 @@
 //! The moves of a node in the order they are tried.
 
 use arrayvec::ArrayVec;
-use shakmaty::MoveList;
 
 use super::{NodeContext, Search};
-use crate::board::{move_id, quiet_moves, MoveId};
+use crate::board::{move_id, quiet_moves, MoveId, MoveList};
 use crate::search::ordering::{move_to_front, MovePicker, MAX_KILLERS_PER_PLY};
 
 /// The moves of a node, handed out in the order they are tried, and the killers of its ply (they
@@ -52,6 +51,7 @@ impl Search<'_, '_> {
         let helper_root = context.ply == 0 && self.root_rotation > 0;
         let listed = restricted || helper_root;
         picker.fill(
+            self.position.pos(),
             moves,
             killers,
             if listed { None } else { table_move },
@@ -80,7 +80,7 @@ impl Search<'_, '_> {
         if let Some(allowed) = self.options.root_moves.as_ref().filter(|_| restricted) {
             let kept: MoveList = ordered
                 .iter()
-                .filter(|m| allowed.contains(&move_id(m)))
+                .filter(|&&m| allowed.contains(&move_id(m)))
                 .copied()
                 .collect();
             // A list that matches no legal move is a mistake of the caller: search everything.
@@ -109,6 +109,7 @@ impl Search<'_, '_> {
         quiets.clear();
         quiet_moves(self.position.pos(), quiets);
         node_moves.picker.add_quiets(
+            self.position.pos(),
             quiets,
             &node_moves.killers,
             (&self.memory.history, context.mover),
@@ -167,14 +168,14 @@ mod tests {
     }
 
     fn base_picker(game: &GameState) -> (MovePicker, MoveList) {
-        let moves = legal_moves(game.pos());
+        let pos = game.pos();
+        let moves = legal_moves(pos);
         let memory = Memory::new(1);
         let mut picker = MovePicker::empty();
-        picker.fill(&moves, &[], None, (&memory.history, game.turn()), None);
-        let pos = game.pos();
+        picker.fill(pos, &moves, &[], None, (&memory.history, game.turn()), None);
         let baseline: MoveList = std::iter::from_fn(|| picker.next(pos)).collect();
         picker.clear();
-        picker.fill(&moves, &[], None, (&memory.history, game.turn()), None);
+        picker.fill(pos, &moves, &[], None, (&memory.history, game.turn()), None);
         (picker, baseline)
     }
 
@@ -186,11 +187,11 @@ mod tests {
         let table_move = baseline[3];
 
         let mut expected = baseline.clone();
-        move_to_front(&mut expected, Some(move_id(&table_move)));
+        move_to_front(&mut expected, Some(move_id(table_move)));
         let shift = 2 % (expected.len() - 1);
         expected[1..].rotate_left(shift);
 
-        let result = collect_listed(&mut game, &mut picker, 2, true, Some(move_id(&table_move)));
+        let result = collect_listed(&mut game, &mut picker, 2, true, Some(move_id(table_move)));
         assert_eq!(result[0], table_move);
         assert_eq!(result, expected);
     }
@@ -217,7 +218,7 @@ mod tests {
         let (mut picker, baseline) = base_picker(&two_moves);
         assert_eq!(baseline.len(), 2);
         let second = baseline[1];
-        let result = collect_listed(&mut two_moves, &mut picker, 3, true, Some(move_id(&second)));
+        let result = collect_listed(&mut two_moves, &mut picker, 3, true, Some(move_id(second)));
         assert_eq!(result.as_slice(), &[second, baseline[0]]);
 
         let (mut picker, _) = base_picker(&two_moves);

@@ -2,9 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
-use shakmaty::Move;
-
-use crate::board::GameState;
+use crate::board::{GameState, Move};
 use crate::eval::Net;
 use crate::search::alpha_beta::{rotated_alpha_beta_with_scratch, SearchScratch};
 use crate::search::control::Control;

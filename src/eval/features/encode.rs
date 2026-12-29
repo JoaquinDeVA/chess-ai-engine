@@ -2,8 +2,8 @@
 //! of the side to move's view, those of its rival's view, and the five dense threats. It is the one
 //! encoder of the laboratory; `chess_lab.features.encode_many_python`, in the laboratory, is its slow reference.
 
+use crate::board::Position;
 use arrayvec::ArrayVec;
-use shakmaty::{Chess, Position};
 
 use super::threats::threats;
 use super::{king_view, piece_index, too_many_entries, MAX_ENTRIES, THREAT_INPUTS};
@@ -22,27 +22,26 @@ pub struct Encoded {
 /// The active entries of `pos`: for each view the pieces from the highest square down (as
 /// `piece_map` lists them), then the threats. A position with more than 32 pieces, or without a
 /// king of each color, is an error.
-pub fn encode(pos: &Chess) -> Result<Encoded, String> {
-    let board = pos.board();
-    let occupied = board.occupied();
+pub fn encode(pos: &Position) -> Result<Encoded, String> {
+    let occupied = pos.occupied();
     if occupied.count() > MAX_ENTRIES {
         return Err(too_many_entries());
     }
     let mover = pos.turn();
     let mut views = [ArrayVec::new(), ArrayVec::new()];
     for (list, view) in views.iter_mut().zip([mover, !mover]) {
-        let king = board
+        let king = pos
             .king_of(view)
             .ok_or_else(|| format!("{view:?} has no king"))?;
         let (mirror, bucket) = king_view(view, king);
         for square in occupied.into_iter().rev() {
-            let piece = board.piece_at(square).expect("occupied");
+            let piece = pos.piece_at(square).expect("occupied");
             list.push(piece_index(
                 view,
                 mirror,
                 bucket,
-                piece.color,
-                piece.role,
+                piece.color(),
+                piece.role(),
                 square,
             ));
         }

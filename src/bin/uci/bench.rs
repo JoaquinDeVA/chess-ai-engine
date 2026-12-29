@@ -28,8 +28,9 @@ const BENCH_DEPTH: usize = 6;
 pub fn bench(net: &Net, repetitions: usize) {
     let mut elapsed_seconds: Vec<f64> = Vec::new();
     let mut total_nodes = 0u64;
+    let mut memory = Memory::new(DEFAULT_HASH_MB);
     for run in 0..repetitions {
-        let (nodes, elapsed) = bench_once(net, run == 0);
+        let (nodes, elapsed) = bench_once(net, &mut memory, run == 0);
         total_nodes = nodes; // Every run searches the same nodes; only the time varies
         elapsed_seconds.push(elapsed);
     }
@@ -47,12 +48,11 @@ pub fn bench(net: &Net, repetitions: usize) {
 /// total nodes and the time of the searches: the table is cleared outside the clock, as a game does
 /// it once and not per move (clearing also brings its pages into memory, which a fresh table would
 /// do mid-search).
-fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
+fn bench_once(net: &Net, memory: &mut Memory, print_positions: bool) -> (u64, f64) {
     let search_options = Options::default();
     let limits = TimeLimits::new(f64::INFINITY, f64::INFINITY);
     let unlimited_clock = || 0.0;
     let search_control = Control::new(&limits, &unlimited_clock).with_max_depth(BENCH_DEPTH);
-    let mut memory = Memory::new(DEFAULT_HASH_MB);
     let mut elapsed_seconds = 0.0;
     let mut total_nodes = 0u64;
     let mut nodes_by_depth = [0u64; BENCH_DEPTH + 1];
@@ -66,7 +66,7 @@ fn bench_once(net: &Net, print_positions: bool) -> (u64, f64) {
         let (best_move, stats) = search::iterative_deepening(
             &mut game_state,
             net,
-            &mut memory,
+            memory,
             &search_options,
             &search_control,
         );

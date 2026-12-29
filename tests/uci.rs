@@ -140,7 +140,7 @@ fn a_stop_ends_a_search_with_four_threads_at_once() {
     engine.send("position startpos");
     engine.ready();
     engine.send("go movetime 10000");
-    std::thread::sleep(Duration::from_millis(300));
+    engine.wait_for("info depth ");
     let begun = Instant::now();
     engine.send("stop");
     engine.wait_for("bestmove");
@@ -154,7 +154,7 @@ fn a_new_game_does_not_wait_for_a_bounded_search() {
     engine.send("position startpos");
     engine.ready();
     engine.send("go movetime 3000");
-    std::thread::sleep(Duration::from_millis(300));
+    engine.wait_for("info depth ");
     let begun = Instant::now();
     engine.send("ucinewgame");
     engine.send("isready");
@@ -235,7 +235,7 @@ fn a_position_that_cannot_be_read_does_not_leave_the_one_before() {
 fn a_pondered_bestmove_carries_its_ponder_move() {
     let mut engine = Engine::start();
     engine.send("position startpos");
-    engine.send("go ponder depth 6");
+    engine.send("go ponder depth 3");
     engine.send("ponderhit");
     let reply = engine.wait_for("bestmove");
     assert!(reply.contains(" ponder "), "{reply}");

@@ -30,9 +30,13 @@ const DEFAULT_MOVE_OVERHEAD_MS: usize = 50;
 const CONTEMPT: RangeInclusive<i32> = -100..=100;
 const DEFAULT_CONTEMPT: i32 = 0;
 
-/// The number of an option that takes one, within its range.
-fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<usize, String> {
-    match value.parse::<usize>() {
+/// The value of a numeric option, within its range.
+fn in_range<T: std::str::FromStr + PartialOrd + std::fmt::Display>(
+    name: &str,
+    range: &RangeInclusive<T>,
+    value: &str,
+) -> Result<T, String> {
+    match value.parse::<T>() {
         Ok(number) if range.contains(&number) => Ok(number),
         _ => Err(format!(
             "{name} needs a number from {} to {}",
@@ -42,16 +46,11 @@ fn in_range(name: &str, range: &RangeInclusive<usize>, value: &str) -> Result<us
     }
 }
 
-/// The signed number of an option that takes one, within its range.
-fn in_i32_range(name: &str, range: &RangeInclusive<i32>, value: &str) -> Result<i32, String> {
-    match value.parse::<i32>() {
-        Ok(number) if range.contains(&number) => Ok(number),
-        _ => Err(format!(
-            "{name} needs a number from {} to {}",
-            range.start(),
-            range.end()
-        )),
-    }
+/// The value of a boolean option (`true` or `false`).
+fn parse_bool(name: &str, value: &str) -> Result<bool, String> {
+    value
+        .parse::<bool>()
+        .map_err(|_| format!("{name} needs true or false"))
 }
 
 /// Settings changed with `setoption`.
@@ -66,8 +65,6 @@ struct EngineSettings {
     contempt: i32,
     /// Whether `info` lines include the `wdl` field (`UCI_ShowWDL`).
     show_wdl: bool,
-    /// Whether `debug on` was requested.
-    debug: bool,
     /// Whether the engine may play from its loaded opening book (`OwnBook`).
     own_book: bool,
     /// Where `Model` names are resolved: the `ModelsDir` option or `CHESS_MODELS_DIR`.
@@ -100,7 +97,6 @@ impl UciEngine {
             move_overhead_ms: DEFAULT_MOVE_OVERHEAD_MS,
             contempt: DEFAULT_CONTEMPT,
             show_wdl: false,
-            debug: false,
             own_book: true,
             models_dir: std::env::var_os("CHESS_MODELS_DIR")
                 .filter(|v| !v.is_empty())
@@ -199,21 +195,20 @@ impl UciEngine {
     }
 
     fn set_debug(&mut self, args: &[&str]) {
-        match args.first().copied() {
-            Some("on") => {
-                self.settings.debug = true;
-                emit("info string debug on");
-            }
-            Some("off") => self.settings.debug = false,
-            _ => {}
+        if matches!(args.first().copied(), Some("on")) {
+            emit("info string debug on");
+        }
+    }
+
+    fn clear_memory(&mut self) {
+        if let Some(memory) = self.memory.as_mut() {
+            memory.clear();
         }
     }
 
     fn new_game(&mut self) {
         self.abandon_search();
-        if let Some(memory) = self.memory.as_mut() {
-            memory.clear();
-        }
+        self.clear_memory();
     }
 
     fn set_option(&mut self, args: &[&str]) {
@@ -237,49 +232,29 @@ impl UciEngine {
             "hash" => {
                 let mb = in_range("Hash", &HASH_MB, value)?;
                 if mb == self.settings.hash_mb {
-                    if let Some(memory) = self.memory.as_mut() {
-                        memory.clear();
-                    }
+                    self.clear_memory();
                 } else {
                     self.memory = Some(Memory::new(mb));
                     self.settings.hash_mb = mb;
                 }
             }
-            "clear hash" => {
-                if let Some(memory) = self.memory.as_mut() {
-                    memory.clear();
-                }
-            }
+            "clear hash" => self.clear_memory(),
             "threads" => self.settings.threads = in_range("Threads", &THREADS, value)?,
-            "ponder" => {
-                self.settings.ponder = value
-                    .parse::<bool>()
-                    .map_err(|_| "Ponder needs true or false")?;
-            }
+            "ponder" => self.settings.ponder = parse_bool("Ponder", value)?,
             "move overhead" => {
                 self.settings.move_overhead_ms =
                     in_range("Move Overhead", &MOVE_OVERHEAD_MS, value)?;
             }
             "contempt" => {
-                let contempt = in_i32_range("Contempt", &CONTEMPT, value)?;
+                let contempt = in_range("Contempt", &CONTEMPT, value)?;
                 if contempt != self.settings.contempt {
                     self.settings.contempt = contempt;
                     // Cached entries store draw scores computed with the previous contempt.
-                    if let Some(memory) = self.memory.as_mut() {
-                        memory.clear();
-                    }
+                    self.clear_memory();
                 }
             }
-            "uci_showwdl" => {
-                self.settings.show_wdl = value
-                    .parse::<bool>()
-                    .map_err(|_| "UCI_ShowWDL needs true or false")?;
-            }
-            "ownbook" => {
-                self.settings.own_book = value
-                    .parse::<bool>()
-                    .map_err(|_| "OwnBook needs true or false")?;
-            }
+            "uci_showwdl" => self.settings.show_wdl = parse_bool("UCI_ShowWDL", value)?,
+            "ownbook" => self.settings.own_book = parse_bool("OwnBook", value)?,
             "modelsdir" => {
                 self.settings.models_dir = match value {
                     "" | "<empty>" => None,
@@ -294,9 +269,7 @@ impl UciEngine {
                     Arc::new(Net::from_path(&path)?)
                 };
                 // The table holds values of the network before.
-                if let Some(memory) = self.memory.as_mut() {
-                    memory.clear();
-                }
+                self.clear_memory();
             }
             "book" => {
                 self.settings.book = match value {
@@ -327,9 +300,23 @@ impl UciEngine {
             Some(&"startpos") => {
                 self.position = position::parse(START_FEN.into(), &args[1..], Some(&self.position));
             }
-            Some(&"fen") if args.len() >= 7 => {
-                self.position =
-                    position::parse(args[1..7].join(" "), &args[7..], Some(&self.position));
+            Some(&"fen") => {
+                let moves_idx = args[1..]
+                    .iter()
+                    .position(|&w| w == "moves")
+                    .map_or(args.len(), |i| i + 1);
+                let fen_fields = &args[1..moves_idx];
+                if fen_fields.len() < 4 {
+                    let error = "position needs startpos or a fen of at least four fields";
+                    emit(&format!("info string {error}"));
+                    self.position = UciPosition::invalid(error);
+                } else {
+                    self.position = position::parse(
+                        fen_fields.join(" "),
+                        &args[moves_idx..],
+                        Some(&self.position),
+                    );
+                }
             }
             _ => {
                 let error = "position needs startpos or a fen of six fields";

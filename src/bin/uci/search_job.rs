@@ -218,7 +218,7 @@ fn uci_score(value: i32) -> String {
 
 /// Expected `(win, draw, loss)` probabilities in permille (`w + d + l == 1000`) for `value`
 /// from the side to move's perspective, calibrated to the Lichess logistic scale (`1 logit ≈ 272 cp`).
-pub(crate) fn wdl_permille(value: i32) -> (u32, u32, u32) {
+fn wdl_permille(value: i32) -> (u32, u32, u32) {
     if value >= MATE_BOUND {
         return (1000, 0, 0);
     }
@@ -272,7 +272,7 @@ fn clock_line(stats: &Stats, budget: (f64, f64), pondered: Option<f64>, time: f6
     let (soft, hard) = budget;
     let stop = match stats.stop_reason {
         StopReason::Truncated
-            if pondered.is_some_and(|seconds| seconds >= soft * stats.soft_scale.max(1.0)) =>
+            if pondered.is_some_and(|seconds| seconds >= soft * stats.soft_scale) =>
         {
             "ponderhit"
         }

@@ -43,7 +43,7 @@ impl SearchLimits {
 }
 
 /// Parses the UCI `go` arguments for the side to move with the default move overhead (50 ms).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub fn parse_go(
     args: &[&str],
     white_to_move: bool,

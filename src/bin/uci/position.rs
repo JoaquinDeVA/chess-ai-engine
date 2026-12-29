@@ -5,8 +5,8 @@ use shakmaty::Position;
 /// builds, made once per `position`.
 #[derive(Clone)]
 pub struct UciPosition {
-    pub fen: String,
-    pub moves: Vec<String>,
+    fen: String,
+    moves: Vec<String>,
     state: Result<GameState, String>,
 }
 

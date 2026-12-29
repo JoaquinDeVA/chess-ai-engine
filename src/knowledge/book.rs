@@ -82,7 +82,11 @@ impl OpeningBook {
 
     /// The book move for `pos` if there is one and it is legal.
     pub fn lookup(&self, pos: &Chess) -> Option<Move> {
-        let uci = self.moves.get(&fen_key(&fen_of(pos)))?;
+        let mut fen = fen_of(pos);
+        if let Some((idx, _)) = fen.match_indices(' ').nth(3) {
+            fen.truncate(idx);
+        }
+        let uci = self.moves.get(&fen)?;
         parse_move(pos, uci).ok()
     }
 }

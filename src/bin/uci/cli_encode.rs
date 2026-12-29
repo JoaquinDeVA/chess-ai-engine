@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead, Read, Write};
 
-use chess_core::board::GameState;
+use chess_core::board::position_from_fen;
 use chess_core::eval::{encode, FEATURES, MAX_ENTRIES, THREAT_INPUTS};
 
 /// One encoded position: the 1-based feature columns (0 pads) of the view of the side to move
@@ -14,8 +14,8 @@ struct Row {
 }
 
 fn encode_fen(fen: &str) -> Result<Row, String> {
-    let state = GameState::from_moves(fen, &[])?;
-    let encoded = encode(state.pos())?;
+    let pos = position_from_fen(fen)?;
+    let encoded = encode(&pos)?;
     let columns = |rows: &[usize]| {
         let mut index = [0u16; MAX_ENTRIES];
         for (slot, row) in index.iter_mut().zip(rows) {
@@ -32,17 +32,22 @@ fn encode_fen(fen: &str) -> Result<Row, String> {
 
 /// The three blocks of a batch: every mover row, every rival row, every dense row.
 fn write_batch(out: &mut impl Write, rows: &[Row]) -> io::Result<()> {
-    for view in [|r: &Row| r.mover, |r: &Row| r.rival] {
+    let mut col_buf = [0u8; MAX_ENTRIES * 2];
+    let views: [fn(&Row) -> &[u16; MAX_ENTRIES]; 2] = [|r| &r.mover, |r| &r.rival];
+    for view in views {
         for row in rows {
-            for v in view(row) {
-                out.write_all(&v.to_le_bytes())?;
+            for (dst, &v) in col_buf.as_chunks_mut::<2>().0.iter_mut().zip(view(row)) {
+                *dst = v.to_le_bytes();
             }
+            out.write_all(&col_buf)?;
         }
     }
+    let mut dense_buf = [0u8; THREAT_INPUTS * 4];
     for row in rows {
-        for v in row.dense {
-            out.write_all(&v.to_le_bytes())?;
+        for (dst, &v) in dense_buf.as_chunks_mut::<4>().0.iter_mut().zip(&row.dense) {
+            *dst = v.to_le_bytes();
         }
+        out.write_all(&dense_buf)?;
     }
     Ok(())
 }
@@ -124,9 +129,10 @@ fn run_stream() -> Result<(), String> {
             return Ok(());
         }
         let mut rows = Vec::with_capacity(count);
+        let mut line = Vec::new();
         let mut error: Option<String> = None;
         for i in 0..count {
-            let mut line = Vec::new();
+            line.clear();
             let read = stdin.read_until(b'\n', &mut line).map_err(io_err)?;
             if read == 0 {
                 return Err(format!("stdin ended in the middle of a batch (row {i})"));

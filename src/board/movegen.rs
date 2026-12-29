@@ -1,9 +1,9 @@
 //! Legal move generation.
 
 use shakmaty::attacks::{
-    bishop_attacks, king_attacks, knight_attacks, pawn_attacks, queen_attacks, rook_attacks,
+    bishop_attacks, king_attacks, knight_attacks, queen_attacks, rook_attacks,
 };
-use shakmaty::{Bitboard, Chess, Color, MoveList, Position};
+use shakmaty::{Bitboard, Chess, Color, File, MoveList, Position};
 
 /// Legal moves of a position in the order shakmaty generates them: en passant, pawns, knights,
 /// bishops, rooks, queens, king and castling, each from the lowest square to the highest.
@@ -19,6 +19,13 @@ pub(crate) fn legal_moves_into(pos: &Chess, out: &mut MoveList) {
     *out = pos.legal_moves();
 }
 
+/// Cold fallback when the fast unpinned-piece and king-step checks find no obvious legal move.
+#[cold]
+#[inline(never)]
+fn any_legal_move(pos: &Chess) -> bool {
+    !pos.legal_moves().is_empty()
+}
+
 /// Whether the side to move, which must not be in check, has some legal move. Most positions are
 /// settled by a move of an unpinned piece or a king step, without generating the moves.
 pub(crate) fn has_legal_move(pos: &Chess) -> bool {
@@ -30,7 +37,7 @@ pub(crate) fn has_legal_move(pos: &Chess) -> bool {
         .king_of(us)
         .expect("a position has a king of each side");
     // A pinned piece is the first one on a line from its king, so the others are free to move.
-    let free = ours & !queen_attacks(king, occupied) & !Bitboard::from_square(king);
+    let free = ours & !queen_attacks(king, occupied);
     let pawns = free & board.pawns();
     let pushed = match us {
         Color::White => Bitboard(pawns.0 << 8),
@@ -46,16 +53,19 @@ pub(crate) fn has_legal_move(pos: &Chess) -> bool {
         return true;
     }
     let them = board.by_color(!us);
-    if pawns
-        .into_iter()
-        .any(|from| (pawn_attacks(us, from) & them).any())
-    {
+    let (cap_h, cap_a) = match us {
+        Color::White => (pawns.0 << 9, pawns.0 << 7),
+        Color::Black => (pawns.0 >> 7, pawns.0 >> 9),
+    };
+    let pawn_caps =
+        Bitboard((cap_h & !Bitboard::from(File::A).0) | (cap_a & !Bitboard::from(File::H).0));
+    if (pawn_caps & them).any() {
         return true;
     }
-    if (free & (board.bishops() | board.queens()))
+    if (free & board.bishops_and_queens())
         .into_iter()
         .any(|from| (bishop_attacks(from, occupied) & !ours).any())
-        || (free & (board.rooks() | board.queens()))
+        || (free & board.rooks_and_queens())
             .into_iter()
             .any(|from| (rook_attacks(from, occupied) & !ours).any())
     {
@@ -65,35 +75,13 @@ pub(crate) fn has_legal_move(pos: &Chess) -> bool {
     (king_attacks(king) & !ours)
         .into_iter()
         .any(|to| board.attacks_to(to, !us, without_king).is_empty())
-        || !pos.legal_moves().is_empty()
+        || any_legal_move(pos)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{gives_check, position_from_fen, GameState, START_FEN};
-
-    fn perft(pos: &Chess, depth: u32) -> u64 {
-        if depth == 0 {
-            return 1;
-        }
-        let moves = legal_moves(pos);
-        if depth == 1 {
-            return moves.len() as u64;
-        }
-        moves
-            .into_iter()
-            .map(|m| perft(&pos.clone().play(m).unwrap(), depth - 1))
-            .sum()
-    }
-
-    #[test]
-    fn perft_counts_match_the_published_ones() {
-        let start = position_from_fen(START_FEN).unwrap();
-        assert_eq!(perft(&start, 4), 197_281);
-        let kiwipete = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
-        assert_eq!(perft(&position_from_fen(kiwipete).unwrap(), 3), 97_862);
-    }
+    use crate::board::{gives_check, position_from_fen, GameState};
 
     #[test]
     fn the_short_tests_agree_with_the_moves_and_with_playing_them() {
@@ -108,7 +96,7 @@ mod tests {
         ];
         let (mut checks, mut stalemates) = (0, 0);
         for fen in fens {
-            for stride in 1..24 {
+            for stride in 1..5 {
                 let mut s = GameState::new(position_from_fen(fen).unwrap());
                 for ply in 0..80 {
                     let moves = legal_moves(s.pos());

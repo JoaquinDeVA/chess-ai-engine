@@ -5,7 +5,7 @@
 use shakmaty::attacks::{
     bishop_attacks, king_attacks, knight_attacks, pawn_attacks, queen_attacks, rook_attacks,
 };
-use shakmaty::{Bitboard, Board, Chess, Color, File, Move, Position, Role, Square};
+use shakmaty::{Bitboard, Board, CastlingSide, Chess, Color, Move, Position, Role, Square};
 
 /// Material value of a role in pawns; the king is worth more than any gain.
 pub(crate) fn piece_value(role: Role) -> i32 {
@@ -35,12 +35,24 @@ pub(crate) fn least_valuable_attacker(
             .first()
             .map(|from| (role, from))
     };
-    first(Role::Pawn, pawn_attacks(!side, square))
-        .or_else(|| first(Role::Knight, knight_attacks(square)))
-        .or_else(|| first(Role::Bishop, bishop_attacks(square, occupied)))
-        .or_else(|| first(Role::Rook, rook_attacks(square, occupied)))
-        .or_else(|| first(Role::Queen, queen_attacks(square, occupied)))
-        .or_else(|| first(Role::King, king_attacks(square)))
+    if let Some(m) = first(Role::Pawn, pawn_attacks(!side, square)) {
+        return Some(m);
+    }
+    if let Some(m) = first(Role::Knight, knight_attacks(square)) {
+        return Some(m);
+    }
+    let diag = bishop_attacks(square, occupied);
+    if let Some(m) = first(Role::Bishop, diag) {
+        return Some(m);
+    }
+    let ortho = rook_attacks(square, occupied);
+    if let Some(m) = first(Role::Rook, ortho) {
+        return Some(m);
+    }
+    if let Some(m) = first(Role::Queen, diag | ortho) {
+        return Some(m);
+    }
+    first(Role::King, king_attacks(square))
 }
 
 /// Whether the move is a capture or a promotion, the moves of the quiescence search.
@@ -71,25 +83,60 @@ pub(crate) fn gives_check(pos: &Chess, m: &Move) -> bool {
         .king_of(!us)
         .expect("a position has a king of each side");
     let left = Bitboard::from_square(from);
-    let occupied = (board.occupied() ^ left) | Bitboard::from_square(to);
-    let direct = match role {
-        Role::Pawn => pawn_attacks(us, to),
-        Role::Knight => knight_attacks(to),
-        Role::Bishop => bishop_attacks(to, occupied),
-        Role::Rook => rook_attacks(to, occupied),
-        Role::Queen => queen_attacks(to, occupied),
-        Role::King => Bitboard::EMPTY,
+    let direct_non_slider = match role {
+        Role::Pawn => pawn_attacks(us, to).contains(king),
+        Role::Knight => knight_attacks(to).contains(king),
+        Role::King => false,
+        Role::Bishop | Role::Rook | Role::Queen => {
+            let occupied = (board.occupied() ^ left) | Bitboard::from_square(to);
+            let direct = match role {
+                Role::Bishop => bishop_attacks(to, occupied),
+                Role::Rook => rook_attacks(to, occupied),
+                _ => queen_attacks(to, occupied),
+            };
+            if direct.contains(king) {
+                return true;
+            }
+            return discovered_check(board, us, king, left, occupied);
+        }
     };
-    if direct.contains(king) {
+    if direct_non_slider {
         return true;
     }
-    // A check uncovered by the piece that left.
-    if (queen_attacks(king, Bitboard::EMPTY) & left).is_empty() {
-        return false;
+    // Check if vacating `from` could lie on a diagonal or rank/file through the enemy king.
+    if (bishop_attacks(king, Bitboard::EMPTY) & left).any() {
+        let occupied = (board.occupied() ^ left) | Bitboard::from_square(to);
+        return (bishop_attacks(king, occupied)
+            & (board.by_color(us) & !left)
+            & board.bishops_and_queens())
+        .any();
     }
+    if (rook_attacks(king, Bitboard::EMPTY) & left).any() {
+        let occupied = (board.occupied() ^ left) | Bitboard::from_square(to);
+        return (rook_attacks(king, occupied)
+            & (board.by_color(us) & !left)
+            & board.rooks_and_queens())
+        .any();
+    }
+    false
+}
+
+/// Whether vacating `left` uncovers a slider check against `king` in `occupied`.
+fn discovered_check(
+    board: &Board,
+    us: Color,
+    king: Square,
+    left: Bitboard,
+    occupied: Bitboard,
+) -> bool {
     let behind = board.by_color(us) & !left;
-    (bishop_attacks(king, occupied) & behind & (board.bishops() | board.queens())).any()
-        || (rook_attacks(king, occupied) & behind & (board.rooks() | board.queens())).any()
+    if (bishop_attacks(king, Bitboard::EMPTY) & left).any() {
+        return (bishop_attacks(king, occupied) & behind & board.bishops_and_queens()).any();
+    }
+    if (rook_attacks(king, Bitboard::EMPTY) & left).any() {
+        return (rook_attacks(king, occupied) & behind & board.rooks_and_queens()).any();
+    }
+    false
 }
 
 /// Whether castling `king` with `rook` gives check, along a line to the rook's new square or
@@ -100,20 +147,16 @@ fn castle_gives_check(pos: &Chess, king: Square, rook: Square) -> bool {
     let enemy_king = board
         .king_of(!us)
         .expect("a position has a king of each side");
-    let (king_file, rook_file) = if rook.file() > king.file() {
-        (File::G, File::F)
-    } else {
-        (File::C, File::D)
-    };
-    let king_to = Square::from_coords(king_file, king.rank());
-    let rook_to = Square::from_coords(rook_file, king.rank());
+    let side = CastlingSide::from_king_side(rook.file() > king.file());
+    let king_to = side.king_to(us);
+    let rook_to = side.rook_to(us);
     let after = (board.occupied() ^ Bitboard::from_square(king) ^ Bitboard::from_square(rook))
         | Bitboard::from_square(king_to)
         | Bitboard::from_square(rook_to);
-    let ours = board.by_color(us) & !Bitboard::from_square(rook);
-    let straight = (ours & (board.rooks() | board.queens())) | Bitboard::from_square(rook_to);
+    // Castling only vacates back-rank squares, so it can only give direct/discovered rook checks.
+    let straight = (board.by_color(us) & !Bitboard::from_square(rook) & board.rooks_and_queens())
+        | Bitboard::from_square(rook_to);
     (rook_attacks(enemy_king, after) & straight).any()
-        || (bishop_attacks(enemy_king, after) & ours & (board.bishops() | board.queens())).any()
 }
 
 #[cfg(test)]

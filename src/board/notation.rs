@@ -8,7 +8,8 @@ use shakmaty::{CastlingMode, Chess, EnPassantMode, Move};
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 /// Position of a FEN string.
-pub(crate) fn position_from_fen(fen: &str) -> Result<Chess, String> {
+#[allow(clippy::result_large_err)] // `shakmaty::PositionError` is large
+pub fn position_from_fen(fen: &str) -> Result<Chess, String> {
     let parsed: Fen = fen
         .parse()
         .map_err(|e| format!("invalid FEN {fen:?}: {e}"))?;

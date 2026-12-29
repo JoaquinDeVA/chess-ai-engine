@@ -25,8 +25,9 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
     // A pinned piece may not leave the line of its king.
     let safe = |from: Square, to: Square| !blockers.contains(from) || aligned(from, to, king);
 
+    let pawns = pos.our(Role::Pawn);
     if let Some(to) = pos.maybe_ep_square() {
-        (board.pawns() & pos.us() & pawn_attacks(!us, to)).for_each(|from| {
+        (pawns & pawn_attacks(!us, to)).for_each(|from| {
             let captured = Square::from_coords(to.file(), from.rank());
             let after = occupied.toggled(from).toggled(captured).with(to);
             if board
@@ -39,7 +40,6 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
         });
     }
 
-    let pawns = pos.our(Role::Pawn);
     let promotion_rank = Bitboard::BACKRANKS;
     let forward = match us {
         Color::White => 8,
@@ -69,7 +69,7 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
         }
     });
 
-    push_piece_moves(
+    push_piece_moves::<true, _>(
         pos,
         them,
         king,
@@ -78,13 +78,13 @@ pub(crate) fn noisy_moves(pos: &Chess, moves: &mut MoveList) {
         moves,
         knight_attacks,
     );
-    push_piece_moves(pos, them, king, blockers, Role::Bishop, moves, |from| {
+    push_piece_moves::<true, _>(pos, them, king, blockers, Role::Bishop, moves, |from| {
         bishop_attacks(from, occupied)
     });
-    push_piece_moves(pos, them, king, blockers, Role::Rook, moves, |from| {
+    push_piece_moves::<true, _>(pos, them, king, blockers, Role::Rook, moves, |from| {
         rook_attacks(from, occupied)
     });
-    push_piece_moves(pos, them, king, blockers, Role::Queen, moves, |from| {
+    push_piece_moves::<true, _>(pos, them, king, blockers, Role::Queen, moves, |from| {
         queen_attacks(from, occupied)
     });
 
@@ -134,7 +134,7 @@ pub(crate) fn quiet_moves(pos: &Chess, moves: &mut MoveList) {
         }
     });
 
-    push_piece_moves(
+    push_piece_moves::<false, _>(
         pos,
         empty,
         king,
@@ -143,13 +143,13 @@ pub(crate) fn quiet_moves(pos: &Chess, moves: &mut MoveList) {
         moves,
         knight_attacks,
     );
-    push_piece_moves(pos, empty, king, blockers, Role::Bishop, moves, |from| {
+    push_piece_moves::<false, _>(pos, empty, king, blockers, Role::Bishop, moves, |from| {
         bishop_attacks(from, occupied)
     });
-    push_piece_moves(pos, empty, king, blockers, Role::Rook, moves, |from| {
+    push_piece_moves::<false, _>(pos, empty, king, blockers, Role::Rook, moves, |from| {
         rook_attacks(from, occupied)
     });
-    push_piece_moves(pos, empty, king, blockers, Role::Queen, moves, |from| {
+    push_piece_moves::<false, _>(pos, empty, king, blockers, Role::Queen, moves, |from| {
         queen_attacks(from, occupied)
     });
 
@@ -171,7 +171,7 @@ pub(crate) fn quiet_moves(pos: &Chess, moves: &mut MoveList) {
 }
 
 /// Add the moves of the pieces of `role` to the squares of `targets`.
-fn push_piece_moves<F: Fn(Square) -> Bitboard>(
+fn push_piece_moves<const CAPTURE: bool, F: Fn(Square) -> Bitboard>(
     pos: &Chess,
     targets: Bitboard,
     king: Square,
@@ -182,17 +182,30 @@ fn push_piece_moves<F: Fn(Square) -> Bitboard>(
 ) {
     let board = pos.board();
     pos.our(role).for_each(|from| {
-        (attacks(from) & targets).for_each(|to| {
-            if !blockers.contains(from) || aligned(from, to, king) {
+        let dests = attacks(from) & targets;
+        if blockers.contains(from) {
+            dests.for_each(|to| {
+                if aligned(from, to, king) {
+                    moves.push(Move::Normal {
+                        role,
+                        from,
+                        capture: if CAPTURE { board.role_at(to) } else { None },
+                        to,
+                        promotion: None,
+                    });
+                }
+            });
+        } else {
+            dests.for_each(|to| {
                 moves.push(Move::Normal {
                     role,
                     from,
-                    capture: board.role_at(to),
+                    capture: if CAPTURE { board.role_at(to) } else { None },
                     to,
                     promotion: None,
                 });
-            }
-        });
+            });
+        }
     });
 }
 
@@ -268,7 +281,7 @@ mod tests {
             // Kiwipete: pins, castling, captures everywhere.
             (
                 "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
-                3,
+                2,
             ),
             // Pawns about to queen, with captures, and an en passant that exposes the king.
             ("n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1", 3),

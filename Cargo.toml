@@ -21,7 +21,6 @@ tune = []
 
 [dependencies]
 arrayvec = "0.7"
-shakmaty = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

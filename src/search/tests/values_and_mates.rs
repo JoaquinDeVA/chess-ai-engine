@@ -26,12 +26,29 @@ fn a_check_is_searched_a_ply_further() {
 }
 
 #[test]
-fn the_quiescence_sees_mate_and_stalemate_without_listing_the_moves_first() {
-    // Depth 1: what the root move leads to is judged by the quiescence search.
+fn the_quiescence_sees_mate_and_rule_draw_and_main_search_sees_stalemate() {
+    // Depth 1: checkmate at the horizon is detected inside quiescence.
     let mate = quiescent("r5k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", 1);
     assert_eq!(mate.value, MATE - 1);
 
-    // Qxf7 takes the rook and leaves black without a move.
+    // Depth 1: rule draw (50-move clock reaching 100) is detected inside quiescence.
+    let draw_fen = "7k/8/6K1/8/8/8/8/R7 w - - 99 80";
+    let draw_options = Options {
+        quiescence_plies: 4,
+        root_moves: Some(ids(draw_fen, &["a1a2"])),
+        contempt: 0,
+    };
+    let rule_draw = alpha_beta(
+        &mut state(draw_fen),
+        material(),
+        &mut Memory::new(1),
+        &draw_options,
+        1,
+        &Control::new(&limits(f64::INFINITY), &no_time),
+    );
+    assert_eq!(rule_draw.value, 0);
+
+    // Depth 2: Qxf7 takes the rook and leaves black stalemated; main search detects it via tried == 0.
     let fen = "7k/5r2/6K1/8/8/8/8/5Q2 w - - 0 1";
     let options = Options {
         quiescence_plies: 4,
@@ -43,7 +60,7 @@ fn the_quiescence_sees_mate_and_stalemate_without_listing_the_moves_first() {
         material(),
         &mut Memory::new(1),
         &options,
-        1,
+        2,
         &Control::new(&limits(f64::INFINITY), &no_time),
     );
     assert_eq!(stalemate.value, 0);

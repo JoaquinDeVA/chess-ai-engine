@@ -4,7 +4,7 @@ use super::mv::Move;
 use super::position::{Position, UndoInfo};
 use super::types::{Color, Role};
 use super::zobrist::Key;
-use super::{has_legal_move, parse_move, position_from_fen};
+use super::{parse_move, position_from_fen};
 
 /// Halfmoves without a capture or pawn move at which the game is drawn.
 pub(crate) const FIFTY_MOVE_HALFMOVES: u32 = 100;
@@ -201,8 +201,9 @@ impl GameState {
     }
 
     /// Like [`GameState::outcome`] for a side to move that is not in check, without listing moves.
+    #[cfg(test)]
     pub(crate) fn is_drawn_out_of_check(&self) -> bool {
-        self.drawn_by_rule() || !has_legal_move(&self.pos)
+        self.drawn_by_rule() || !super::has_legal_move(&self.pos)
     }
 
     pub(crate) fn drawn_by_rule(&self) -> bool {

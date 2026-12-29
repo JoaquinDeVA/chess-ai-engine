@@ -1,39 +1,38 @@
-//! The move picker of the quiescence search: captures and promotions by gain.
+//! The move picker of the quiescence search: captures and promotions by MVV-LVA gain.
 
 use arrayvec::ArrayVec;
 
-use super::keys::{select, ORDER_BITS};
+use super::keys::select;
 use super::mvv_lva_score;
 use crate::board::{Move, MoveList, Position, MAX_MOVES};
 
 /// The captures and promotions of a position handed out most valuable first, selecting each move
-/// when asked so a node that cuts early never orders the rest. Equal scores keep the incoming
-/// order: the key carries the position before selecting, so keys never tie and the selection
-/// gives the order of a stable sort.
+/// lazily from pooled buffers so quiescence recursion frames stay small.
 pub struct NoisyPicker<'a> {
     moves: &'a mut MoveList,
-    keys: ArrayVec<i32, MAX_MOVES>,
+    scores: &'a mut ArrayVec<i16, MAX_MOVES>,
     cursor: usize,
 }
 
 impl<'a> NoisyPicker<'a> {
-    /// A picker of `moves` yet to be scored with [`NoisyPicker::score`], where it stands:
-    /// returning a scored one would copy its 1 KB.
+    /// A picker borrowing `moves` and `scores` from the quiescence pool.
     #[inline(always)]
-    pub fn unscored(moves: &'a mut MoveList) -> NoisyPicker<'a> {
+    pub fn unscored(
+        moves: &'a mut MoveList,
+        scores: &'a mut ArrayVec<i16, MAX_MOVES>,
+    ) -> NoisyPicker<'a> {
+        scores.clear();
         NoisyPicker {
             moves,
-            keys: ArrayVec::new(),
+            scores,
             cursor: 0,
         }
     }
 
-    /// Give every move its key, once, before the first is asked for.
+    /// Score every move by MVV-LVA once before selection starts.
     pub fn score(&mut self, pos: &Position) {
-        let keys = self.moves.iter().enumerate().map(|(incoming, &m)| {
-            (mvv_lva_score(pos, m) << ORDER_BITS) | (MAX_MOVES - 1 - incoming) as i32
-        });
-        self.keys.extend(keys);
+        self.scores
+            .extend(self.moves.iter().map(|&m| mvv_lva_score(pos, m) as i16));
     }
 }
 
@@ -44,7 +43,7 @@ impl Iterator for NoisyPicker<'_> {
         if self.cursor >= self.moves.len() {
             return None;
         }
-        let m = select(self.moves, &mut self.keys, self.cursor);
+        let m = select(self.moves, self.scores, self.cursor);
         self.cursor += 1;
         Some(m)
     }
@@ -61,8 +60,9 @@ mod tests {
         // Capturing and queening (79), pawn takes queen (49) and queening alone (39), among others.
         let pos = position("1r2k3/P7/8/3q4/2P1N3/8/8/4K3 w - - 0 1");
         let mut moves = MoveList::new();
+        let mut scores = ArrayVec::new();
         noisy_moves(&pos, &mut moves);
-        let mut picker = NoisyPicker::unscored(&mut moves);
+        let mut picker = NoisyPicker::unscored(&mut moves, &mut scores);
         picker.score(&pos);
         let ordered: Vec<Move> = picker.collect();
         let names: Vec<String> = ordered.iter().copied().map(uci_string).collect();

@@ -1,17 +1,14 @@
 //! The quiescence search: at the horizon, only captures and promotions that do not lose material.
 
 use super::principal_variation::MAX_PLY;
-use super::{NodeContext, Search, Window};
-#[cfg(feature = "search-diagnostics")]
-use crate::board::has_legal_move;
+use super::{NodeContext, QScratch, Search, Window};
 use crate::board::{legal_moves_into, noisy_moves, Move};
 use crate::search::ordering::{see_ge, NoisyPicker};
 use crate::search::scores::INFINITE;
 
 impl Search<'_, '_> {
-    /// Value of a position at or past the horizon: the end of the game, or else forced evasions
-    /// in check, otherwise captures and promotions. Out of check the moves are listed only when
-    /// they are going to be searched.
+    /// Value of a position at or past the horizon: check evasions when in check, rule draws,
+    /// otherwise stand-pat plus captures and promotions. Stalemate is deferred to the main search.
     pub(super) fn quiescence(
         &mut self,
         window: Window,
@@ -27,25 +24,23 @@ impl Search<'_, '_> {
             return self.static_value();
         }
         if context.in_check {
-            let mut evasions = self.q_pool.pop().unwrap_or_default();
-            evasions.clear();
-            legal_moves_into(self.position.pos(), &mut evasions);
-            let result = if let Some(value) = self.finished_game_value(&evasions, context.ply) {
+            let mut scratch = self.q_pool.pop().unwrap_or_else(QScratch::new_boxed);
+            scratch.clear();
+            legal_moves_into(self.position.pos(), &mut scratch.moves);
+            let result = if let Some(value) = self.finished_game_value(&scratch.moves, context.ply)
+            {
                 value
             } else {
                 // Captures and promotions first; the quiet evasions keep their order.
-                let mut ordered = NoisyPicker::unscored(&mut evasions);
+                let mut ordered = NoisyPicker::unscored(&mut scratch.moves, &mut scratch.scores);
                 ordered.score(self.position.pos());
                 self.search_horizon(window, plies_left, context, &mut ordered, -INFINITE)
             };
-            self.q_pool.push(evasions);
+            self.q_pool.push(scratch);
             return result;
         }
-        if self.position.is_drawn_out_of_check() {
-            #[cfg(feature = "search-diagnostics")]
-            if has_legal_move(self.position.pos()) {
-                self.count_repetition_draw();
-            }
+        if self.position.drawn_by_rule() {
+            self.count_repetition_draw();
             return self.draw_value();
         }
         let mut window = window;
@@ -53,13 +48,13 @@ impl Search<'_, '_> {
         if plies_left == 0 || window.raise(value) {
             return value;
         }
-        let mut moves = self.q_pool.pop().unwrap_or_default();
-        moves.clear();
-        noisy_moves(self.position.pos(), &mut moves);
-        let mut noisy = NoisyPicker::unscored(&mut moves);
+        let mut scratch = self.q_pool.pop().unwrap_or_else(QScratch::new_boxed);
+        scratch.clear();
+        noisy_moves(self.position.pos(), &mut scratch.moves);
+        let mut noisy = NoisyPicker::unscored(&mut scratch.moves, &mut scratch.scores);
         noisy.score(self.position.pos());
         let result = self.search_horizon(window, plies_left, context, &mut noisy, value);
-        self.q_pool.push(moves);
+        self.q_pool.push(scratch);
         result
     }
 

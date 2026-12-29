@@ -2,7 +2,7 @@
 
 use super::child_search::Reducible;
 use super::{NodeContext, NodeResult, PlyScratch, Search, Window};
-use crate::board::{gives_check, is_noisy, Move, MoveList};
+use crate::board::{is_noisy, Move, MoveList, Outcome};
 use crate::eval::EVAL_LIMIT;
 use crate::search::ordering::piece_to;
 use crate::search::params;
@@ -19,22 +19,21 @@ impl Search<'_, '_> {
         depth_remaining: i32,
         allow_futility: bool,
     ) -> NodeResult {
-        let PlyScratch {
-            moves: scratch_moves,
-            node_moves,
-            failed,
-        } = buf;
+        let PlyScratch { node_moves, failed } = buf;
         let (ply, mover) = (context.ply, context.mover);
         let mut best_value = -INFINITE;
         let mut best_move = None;
         let mut tried = 0;
         loop {
-            let Some(m) = node_moves.picker.next(self.position.pos()) else {
-                if !node_moves.picker.awaits_quiets() {
-                    break;
-                }
-                self.add_quiet_moves(context, node_moves, scratch_moves);
-                continue;
+            let cont = context
+                .previous_piece_to
+                .map(|previous| (&self.memory.continuation_history, previous));
+            let Some(m) =
+                node_moves
+                    .picker
+                    .next(self.position.pos(), (&self.memory.history, mover), cont)
+            else {
+                break;
             };
             let killers = &node_moves.killers;
             let index = tried;
@@ -63,7 +62,7 @@ impl Search<'_, '_> {
                     // moves that follow, which changes nothing: a check is never reduced,
                     // nor is a capture.
                     let pos = self.position.pos();
-                    node_moves.picker.retain_quiets(|m| gives_check(pos, m));
+                    node_moves.picker.skip_non_check_quiets(pos);
                     continue;
                 }
             }
@@ -107,6 +106,14 @@ impl Search<'_, '_> {
             if quiet {
                 failed.push(m);
             }
+        }
+        if tried == 0 && !self.budget.truncated {
+            let outcome = if context.in_check {
+                Outcome::Won(!mover)
+            } else {
+                Outcome::Drawn
+            };
+            return (self.terminal_value(outcome, ply), None);
         }
         (best_value, best_move)
     }

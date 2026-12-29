@@ -43,6 +43,7 @@ pub fn quiet_moves(pos: &Position, out: &mut MoveList) {
 
 /// Whether `pos` (which must not be in check) has at least one legal move, settled fast without
 /// building the full move list in almost all positions.
+#[cfg(test)]
 pub fn has_legal_move(pos: &Position) -> bool {
     let us = pos.turn();
     let ours = pos.by_color(us);

@@ -1,9 +1,10 @@
-//! The moves of a node in the order they are tried.
+//! The moves of a node, handed out lazily by the staged picker, and the killers of its ply
+//! (kept oldest-first for diagnostics and non-reduction checks).
 
 use arrayvec::ArrayVec;
 
 use super::{NodeContext, Search};
-use crate::board::{quiet_moves, Move, MoveList};
+use crate::board::{Move, MoveList};
 use crate::search::ordering::{move_to_front, MovePicker, MAX_KILLERS_PER_PLY};
 
 /// The moves of a node, handed out in the order they are tried, and the killers of its ply (they
@@ -14,7 +15,7 @@ pub(super) struct NodeMoves {
 }
 
 impl NodeMoves {
-    /// No moves yet, for [`Search::node_moves`] to fill.
+    /// No moves yet, for [`Search::node_moves`] to initialize.
     #[inline]
     pub(super) fn empty() -> NodeMoves {
         NodeMoves {
@@ -32,16 +33,9 @@ impl NodeMoves {
 }
 
 impl Search<'_, '_> {
-    /// Put in `node_moves` the legal `moves` in the order they are tried: table move, captures
-    /// that do not lose material, killers, quiet moves by history, and the losing captures. The
-    /// root keeps only the moves it is allowed; helper threads keep the first move and rotate the
-    /// remaining root moves.
-    pub(super) fn node_moves(
-        &self,
-        context: &NodeContext,
-        moves: &MoveList,
-        node_moves: &mut NodeMoves,
-    ) {
+    /// Initialize `node_moves` for staged generation without touching movegen or history tables.
+    /// Restricted or helper-rotated roots fall back to building their ordered root list up front.
+    pub(super) fn node_moves(&self, context: &NodeContext, node_moves: &mut NodeMoves) {
         let table_move = context.table_move;
         let NodeMoves { picker, killers } = node_moves;
         killers
@@ -49,19 +43,11 @@ impl Search<'_, '_> {
             .expect("a ply keeps at most MAX_KILLERS_PER_PLY killers");
         let restricted = self.is_restricted_root(context.ply);
         let helper_root = context.ply == 0 && self.root_rotation > 0;
-        let listed = restricted || helper_root;
-        picker.fill(
-            self.position.pos(),
-            moves,
-            killers,
-            if listed { None } else { table_move },
-            (&self.memory.history, context.mover),
-            context
-                .previous_piece_to
-                .map(|previous| (&self.memory.continuation_history, previous)),
-        );
-        if listed {
-            self.apply_listed_root(picker, restricted, helper_root, table_move);
+        if restricted || helper_root {
+            picker.init(None, killers, context.in_check);
+            self.apply_listed_root(context, picker, restricted, helper_root, table_move);
+        } else {
+            picker.init(table_move, killers, context.in_check);
         }
     }
 
@@ -70,13 +56,19 @@ impl Search<'_, '_> {
     #[inline(never)]
     fn apply_listed_root(
         &self,
+        context: &NodeContext,
         picker: &mut MovePicker,
         restricted: bool,
         helper_root: bool,
         table_move: Option<Move>,
     ) {
         let pos = self.position.pos();
-        let mut ordered: MoveList = std::iter::from_fn(|| picker.next(pos)).collect();
+        let cont = context
+            .previous_piece_to
+            .map(|previous| (&self.memory.continuation_history, previous));
+        let mut ordered: MoveList =
+            std::iter::from_fn(|| picker.next(pos, (&self.memory.history, context.mover), cont))
+                .collect();
         if let Some(allowed) = self.options.root_moves.as_ref().filter(|_| restricted) {
             let kept: MoveList = ordered
                 .iter()
@@ -96,27 +88,6 @@ impl Search<'_, '_> {
             ordered[1..].rotate_left(shift);
         }
         picker.replace_with(ordered);
-    }
-
-    /// Complete the moves of a node that listed its captures alone, reusing `quiets`.
-    #[inline(never)]
-    pub(super) fn add_quiet_moves(
-        &self,
-        context: &NodeContext,
-        node_moves: &mut NodeMoves,
-        quiets: &mut MoveList,
-    ) {
-        quiets.clear();
-        quiet_moves(self.position.pos(), quiets);
-        node_moves.picker.add_quiets(
-            self.position.pos(),
-            quiets,
-            &node_moves.killers,
-            (&self.memory.history, context.mover),
-            context
-                .previous_piece_to
-                .map(|previous| (&self.memory.continuation_history, previous)),
-        );
     }
 }
 
@@ -162,20 +133,22 @@ mod tests {
             ply_pool: &mut ply_pool,
             q_pool: &mut q_pool,
         };
-        search.apply_listed_root(picker, false, helper_root, table_move);
+        let context = NodeContext::new(&search.position, 0, search.position.pos().is_check());
+        search.apply_listed_root(&context, picker, false, helper_root, table_move);
         let pos = search.position.pos();
-        std::iter::from_fn(|| picker.next(pos)).collect()
+        std::iter::from_fn(|| picker.next(pos, (&search.memory.history, context.mover), None))
+            .collect()
     }
 
     fn base_picker(game: &GameState) -> (MovePicker, MoveList) {
         let pos = game.pos();
-        let moves = legal_moves(pos);
         let memory = Memory::new(1);
         let mut picker = MovePicker::empty();
-        picker.fill(pos, &moves, &[], None, (&memory.history, game.turn()), None);
-        let baseline: MoveList = std::iter::from_fn(|| picker.next(pos)).collect();
+        picker.init(None, &[], pos.is_check());
+        let baseline: MoveList =
+            std::iter::from_fn(|| picker.next(pos, (&memory.history, game.turn()), None)).collect();
         picker.clear();
-        picker.fill(pos, &moves, &[], None, (&memory.history, game.turn()), None);
+        picker.init(None, &[], pos.is_check());
         (picker, baseline)
     }
 
@@ -232,9 +205,12 @@ mod tests {
         let result = collect_listed(&mut one_move, &mut picker, 5, true, None);
         assert_eq!(result, baseline);
 
-        // Zero moves in picker.
+        // Zero legal moves (stalemate position).
+        let mut zero_moves = state("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
+        assert!(legal_moves(zero_moves.pos()).is_empty());
         let mut empty_picker = MovePicker::empty();
-        let result = collect_listed(&mut one_move, &mut empty_picker, 5, true, None);
+        empty_picker.init(None, &[], false);
+        let result = collect_listed(&mut zero_moves, &mut empty_picker, 5, true, None);
         assert!(result.is_empty());
     }
 }

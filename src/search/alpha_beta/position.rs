@@ -86,8 +86,9 @@ impl<'a, 'b> EvaluatedPosition<'a, 'b> {
         self.state.has_repeated()
     }
 
-    pub(super) fn is_drawn_out_of_check(&self) -> bool {
-        self.state.is_drawn_out_of_check()
+    #[inline(always)]
+    pub(super) fn drawn_by_rule(&self) -> bool {
+        self.state.drawn_by_rule()
     }
 
     pub(super) fn outcome(&self, moves: &[Move]) -> Option<Outcome> {

@@ -3,7 +3,7 @@
 use super::principal_variation::MAX_PLY;
 use super::reductions::internal_iterative_reduction;
 use super::{NodeContext, NodeResult, PlyScratch, Search, Window, NULL_WINDOW_WIDTH};
-use crate::board::{legal_moves_into, noisy_moves, MoveList, Outcome, FIFTY_MOVE_HALFMOVES};
+use crate::board::{legal_moves, MoveList, Outcome, FIFTY_MOVE_HALFMOVES};
 
 impl Search<'_, '_> {
     /// Value of the node, searching `depth_remaining` more plies inside `window`.
@@ -132,15 +132,24 @@ impl Search<'_, '_> {
     ) -> NodeResult {
         let ply = context.ply;
         if !deferred {
-            legal_moves_into(self.position.pos(), &mut buf.moves);
-            if let Some(value) = self.finished_game_value(&buf.moves, ply) {
-                return (value, None);
-            }
             if depth_remaining <= 0 {
+                // Only reached when `quiescence_plies == 0`.
+                let moves = legal_moves(self.position.pos());
+                if let Some(value) = self.finished_game_value(&moves, ply) {
+                    return (value, None);
+                }
                 return (self.static_value(), None);
             }
-            // Checked after the horizon test so a cut never hides a quiescence value, and before any
-            // move is searched so a cut node stores nothing in the table.
+            if self.position.drawn_by_rule() {
+                // Checkmate takes precedence over 50-move/repetition draws when in check.
+                if context.in_check && legal_moves(self.position.pos()).is_empty() {
+                    return (self.terminal_value(Outcome::Won(!context.mover), ply), None);
+                }
+                self.count_repetition_draw();
+                return (self.terminal_value(Outcome::Drawn, ply), None);
+            }
+            // Checked after the horizon and rule-draw tests so a cut never hides a terminal value,
+            // and before any move is searched so a cut node stores nothing in the table.
             if self.budget.out_of_budget() {
                 self.budget.truncated = true;
                 return (self.static_value(), None);
@@ -162,27 +171,10 @@ impl Search<'_, '_> {
                 return cut;
             }
         }
-        // One ply from the horizon most nodes cut on a capture, so the captures are listed
-        // alone and the quiet moves only if none cuts. Only there: the children are quiescence
-        // searches, which leave the history as it is, so the quiet moves get the same order.
-        // That invariant rests on the `depth_remaining > 0` guard of the check extension above:
-        // without it a child in check at depth zero would search a full ply and update the
-        // history. Each thread keeps its own private history, continuation history, and killers,
-        // so this holds even with `Threads > 1`.
-        let captures_first = deferred && depth_remaining == 1 && context.table_move.is_none() && {
-            noisy_moves(self.position.pos(), &mut buf.moves);
-            !buf.moves.is_empty()
-        };
-        if deferred && !captures_first {
-            legal_moves_into(self.position.pos(), &mut buf.moves);
-            if buf.moves.is_empty() {
-                return (self.terminal_value(Outcome::Drawn, ply), None);
-            }
-        }
-        self.node_moves(&context, &buf.moves, &mut buf.node_moves);
-        if captures_first {
-            buf.node_moves.picker.expect_quiets();
-        }
+        // Staged generation: TT move and killers are validated via `is_legal`, noisy and quiet
+        // moves are generated and scored only if earlier stages fail to cut, and mate/stalemate
+        // are settled when `tried == 0`.
+        self.node_moves(&context, &mut buf.node_moves);
         let depth_remaining =
             internal_iterative_reduction(depth_remaining, ply, context.table_move);
         let allow_futility = self.can_futility(&context, depth_remaining, window);

@@ -20,6 +20,7 @@ mod quiescence;
 mod reductions;
 mod table_access;
 
+use arrayvec::ArrayVec;
 use std::sync::atomic::Ordering::Relaxed;
 
 use super::control::Control;
@@ -28,7 +29,7 @@ use super::options::Options;
 #[cfg(test)]
 use super::scores::INFINITE;
 use super::scores::MATE;
-use crate::board::{Color, GameState, Move, MoveList, Outcome, Position};
+use crate::board::{Color, GameState, Move, MoveList, Outcome, Position, MAX_MOVES};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
 use move_list::NodeMoves;
 use position::EvaluatedPosition;
@@ -185,8 +186,9 @@ struct Search<'a, 'b> {
     /// Reusable off-stack per-ply move and picker buffers (boxed for cheap 8-byte pop/push).
     #[allow(clippy::vec_box)]
     ply_pool: &'a mut Vec<Box<PlyScratch>>,
-    /// Reusable off-stack move lists for quiescence nodes, indexed by recursion depth.
-    q_pool: &'a mut Vec<MoveList>,
+    /// Reusable off-stack move and score buffers for quiescence nodes.
+    #[allow(clippy::vec_box)]
+    q_pool: &'a mut Vec<Box<QScratch>>,
 }
 
 impl Search<'_, '_> {
@@ -252,9 +254,31 @@ pub struct SearchResult {
     pub pv: Vec<Move>,
 }
 
-/// Off-stack reusable move and picker buffers borrowed by a single active ply.
-pub(super) struct PlyScratch {
+/// Off-stack reusable move and score buffers borrowed by a single quiescence node.
+pub(super) struct QScratch {
     pub(in crate::search::alpha_beta) moves: MoveList,
+    pub(in crate::search::alpha_beta) scores: ArrayVec<i16, MAX_MOVES>,
+}
+
+impl QScratch {
+    #[cold]
+    #[inline(never)]
+    pub(in crate::search::alpha_beta) fn new_boxed() -> Box<QScratch> {
+        Box::new(QScratch {
+            moves: MoveList::new(),
+            scores: ArrayVec::new(),
+        })
+    }
+
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.moves.clear();
+        self.scores.clear();
+    }
+}
+
+/// Off-stack reusable picker and failed-quiet buffers borrowed by a single active ply.
+pub(super) struct PlyScratch {
     pub(in crate::search::alpha_beta) node_moves: NodeMoves,
     pub(in crate::search::alpha_beta) failed: MoveList,
 }
@@ -264,7 +288,6 @@ impl PlyScratch {
     #[inline(never)]
     pub(in crate::search::alpha_beta) fn new_boxed() -> Box<PlyScratch> {
         Box::new(PlyScratch {
-            moves: MoveList::new(),
             node_moves: NodeMoves::empty(),
             failed: MoveList::new(),
         })
@@ -272,7 +295,6 @@ impl PlyScratch {
 
     #[inline]
     pub(super) fn clear(&mut self) {
-        self.moves.clear();
         self.node_moves.clear();
         self.failed.clear();
     }
@@ -285,7 +307,8 @@ pub(in crate::search) struct SearchScratch<'a> {
     root_nodes: Option<Vec<(Move, u64)>>,
     #[allow(clippy::vec_box)]
     ply_pool: Vec<Box<PlyScratch>>,
-    q_pool: Vec<MoveList>,
+    #[allow(clippy::vec_box)]
+    q_pool: Vec<Box<QScratch>>,
 }
 
 impl<'a> SearchScratch<'a> {
@@ -300,7 +323,7 @@ impl<'a> SearchScratch<'a> {
             pv: track_pv.then(PrincipalVariation::new),
             root_nodes: track_pv.then(Vec::new),
             ply_pool: (0..16).map(|_| PlyScratch::new_boxed()).collect(),
-            q_pool: (0..8).map(|_| MoveList::new()).collect(),
+            q_pool: (0..8).map(|_| QScratch::new_boxed()).collect(),
         }
     }
 }

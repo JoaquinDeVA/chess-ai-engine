@@ -114,13 +114,19 @@ fn raw_threats(pos: &Position) -> (i32, i32, i32, i32, bool) {
     let (mover_gain, mover_count) = en_prise(pos, mover, &mover_attacks, opponent_attacks.all);
     let (opponent_gain, opponent_count) =
         en_prise(pos, !mover, &opponent_attacks, mover_attacks.all);
-    let king = pos.king_of(mover).expect("a king per side");
+    let in_check = pos.is_check();
+    debug_assert_eq!(
+        in_check,
+        opponent_attacks
+            .all
+            .contains(pos.king_of(mover).expect("a king per side"))
+    );
     (
         mover_gain,
         opponent_gain,
         mover_count,
         opponent_count,
-        opponent_attacks.all.contains(king),
+        in_check,
     )
 }
 

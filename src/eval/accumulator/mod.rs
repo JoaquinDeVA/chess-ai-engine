@@ -15,6 +15,7 @@ use changes::{changes, MoveChanges};
 
 /// Adds `row` to `acc`. The sums wrap, so that adding and taking off rows in any order gives the
 /// same value.
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline]
 fn add_row(acc: &mut [i16], row: &[i16]) {
     debug_assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && row.len() >= acc.len());
@@ -30,7 +31,39 @@ fn add_row(acc: &mut [i16], row: &[i16]) {
     }
 }
 
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline]
+fn add_row(acc: &mut [i16], row: &[i16]) {
+    use std::arch::x86_64::*;
+    let len = acc.len();
+    debug_assert!(len.is_multiple_of(WIDTH_MULTIPLE) && row.len() >= len);
+    debug_assert_eq!(acc.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(row.as_ptr() as usize % 32, 0);
+    // SAFETY: AVX2 is enabled, pointers are 32-byte aligned, and `len` is a multiple of 16 `i16`.
+    unsafe {
+        let a_ptr = acc.as_mut_ptr();
+        let w_ptr = row.as_ptr();
+        let mut i = 0;
+        while i + 2 * WIDTH_MULTIPLE <= len {
+            let va0 = _mm256_load_si256(a_ptr.add(i).cast());
+            let vw0 = _mm256_load_si256(w_ptr.add(i).cast());
+            _mm256_store_si256(a_ptr.add(i).cast(), _mm256_add_epi16(va0, vw0));
+            let j = i + WIDTH_MULTIPLE;
+            let va1 = _mm256_load_si256(a_ptr.add(j).cast());
+            let vw1 = _mm256_load_si256(w_ptr.add(j).cast());
+            _mm256_store_si256(a_ptr.add(j).cast(), _mm256_add_epi16(va1, vw1));
+            i += 2 * WIDTH_MULTIPLE;
+        }
+        if i < len {
+            let va = _mm256_load_si256(a_ptr.add(i).cast());
+            let vw = _mm256_load_si256(w_ptr.add(i).cast());
+            _mm256_store_si256(a_ptr.add(i).cast(), _mm256_add_epi16(va, vw));
+        }
+    }
+}
+
 /// Takes `row` off `acc`.
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline]
 fn sub_row(acc: &mut [i16], row: &[i16]) {
     debug_assert!(acc.len().is_multiple_of(WIDTH_MULTIPLE) && row.len() >= acc.len());
@@ -46,7 +79,39 @@ fn sub_row(acc: &mut [i16], row: &[i16]) {
     }
 }
 
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline]
+fn sub_row(acc: &mut [i16], row: &[i16]) {
+    use std::arch::x86_64::*;
+    let len = acc.len();
+    debug_assert!(len.is_multiple_of(WIDTH_MULTIPLE) && row.len() >= len);
+    debug_assert_eq!(acc.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(row.as_ptr() as usize % 32, 0);
+    // SAFETY: AVX2 is enabled, pointers are 32-byte aligned, and `len` is a multiple of 16 `i16`.
+    unsafe {
+        let a_ptr = acc.as_mut_ptr();
+        let w_ptr = row.as_ptr();
+        let mut i = 0;
+        while i + 2 * WIDTH_MULTIPLE <= len {
+            let va0 = _mm256_load_si256(a_ptr.add(i).cast());
+            let vw0 = _mm256_load_si256(w_ptr.add(i).cast());
+            _mm256_store_si256(a_ptr.add(i).cast(), _mm256_sub_epi16(va0, vw0));
+            let j = i + WIDTH_MULTIPLE;
+            let va1 = _mm256_load_si256(a_ptr.add(j).cast());
+            let vw1 = _mm256_load_si256(w_ptr.add(j).cast());
+            _mm256_store_si256(a_ptr.add(j).cast(), _mm256_sub_epi16(va1, vw1));
+            i += 2 * WIDTH_MULTIPLE;
+        }
+        if i < len {
+            let va = _mm256_load_si256(a_ptr.add(i).cast());
+            let vw = _mm256_load_si256(w_ptr.add(i).cast());
+            _mm256_store_si256(a_ptr.add(i).cast(), _mm256_sub_epi16(va, vw));
+        }
+    }
+}
+
 /// Sets `to` to `from - sub + add` in one pass.
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline]
 fn sub_add_from(to: &mut [i16], from: &[i16], sub: &[i16], add: &[i16]) {
     debug_assert!(
@@ -69,7 +134,60 @@ fn sub_add_from(to: &mut [i16], from: &[i16], sub: &[i16], add: &[i16]) {
     }
 }
 
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline]
+fn sub_add_from(to: &mut [i16], from: &[i16], sub: &[i16], add: &[i16]) {
+    use std::arch::x86_64::*;
+    let len = to.len();
+    debug_assert!(
+        len.is_multiple_of(WIDTH_MULTIPLE)
+            && from.len() >= len
+            && sub.len() >= len
+            && add.len() >= len
+    );
+    debug_assert_eq!(to.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(from.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(sub.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(add.as_ptr() as usize % 32, 0);
+    // SAFETY: AVX2 is enabled, pointers are 32-byte aligned, and `len` is a multiple of 16 `i16`.
+    unsafe {
+        let t_ptr = to.as_mut_ptr();
+        let f_ptr = from.as_ptr();
+        let s_ptr = sub.as_ptr();
+        let a_ptr = add.as_ptr();
+        let mut i = 0;
+        while i + 2 * WIDTH_MULTIPLE <= len {
+            let f0 = _mm256_load_si256(f_ptr.add(i).cast());
+            let s0 = _mm256_load_si256(s_ptr.add(i).cast());
+            let a0 = _mm256_load_si256(a_ptr.add(i).cast());
+            _mm256_store_si256(
+                t_ptr.add(i).cast(),
+                _mm256_add_epi16(_mm256_sub_epi16(f0, s0), a0),
+            );
+            let j = i + WIDTH_MULTIPLE;
+            let f1 = _mm256_load_si256(f_ptr.add(j).cast());
+            let s1 = _mm256_load_si256(s_ptr.add(j).cast());
+            let a1 = _mm256_load_si256(a_ptr.add(j).cast());
+            _mm256_store_si256(
+                t_ptr.add(j).cast(),
+                _mm256_add_epi16(_mm256_sub_epi16(f1, s1), a1),
+            );
+            i += 2 * WIDTH_MULTIPLE;
+        }
+        if i < len {
+            let f = _mm256_load_si256(f_ptr.add(i).cast());
+            let s = _mm256_load_si256(s_ptr.add(i).cast());
+            let a = _mm256_load_si256(a_ptr.add(i).cast());
+            _mm256_store_si256(
+                t_ptr.add(i).cast(),
+                _mm256_add_epi16(_mm256_sub_epi16(f, s), a),
+            );
+        }
+    }
+}
+
 /// Sets `to` to `from - sub1 + add - sub2` in one pass.
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline]
 fn sub_add_sub_from(to: &mut [i16], from: &[i16], sub1: &[i16], add: &[i16], sub2: &[i16]) {
     debug_assert!(
@@ -97,7 +215,66 @@ fn sub_add_sub_from(to: &mut [i16], from: &[i16], sub1: &[i16], add: &[i16], sub
     }
 }
 
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline]
+fn sub_add_sub_from(to: &mut [i16], from: &[i16], sub1: &[i16], add: &[i16], sub2: &[i16]) {
+    use std::arch::x86_64::*;
+    let len = to.len();
+    debug_assert!(
+        len.is_multiple_of(WIDTH_MULTIPLE)
+            && from.len() >= len
+            && sub1.len() >= len
+            && add.len() >= len
+            && sub2.len() >= len
+    );
+    debug_assert_eq!(to.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(from.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(sub1.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(add.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(sub2.as_ptr() as usize % 32, 0);
+    // SAFETY: AVX2 is enabled, pointers are 32-byte aligned, and `len` is a multiple of 16 `i16`.
+    unsafe {
+        let t_ptr = to.as_mut_ptr();
+        let f_ptr = from.as_ptr();
+        let s1_ptr = sub1.as_ptr();
+        let a_ptr = add.as_ptr();
+        let s2_ptr = sub2.as_ptr();
+        let mut i = 0;
+        while i + 2 * WIDTH_MULTIPLE <= len {
+            let f0 = _mm256_load_si256(f_ptr.add(i).cast());
+            let s10 = _mm256_load_si256(s1_ptr.add(i).cast());
+            let a0 = _mm256_load_si256(a_ptr.add(i).cast());
+            let s20 = _mm256_load_si256(s2_ptr.add(i).cast());
+            _mm256_store_si256(
+                t_ptr.add(i).cast(),
+                _mm256_sub_epi16(_mm256_add_epi16(_mm256_sub_epi16(f0, s10), a0), s20),
+            );
+            let j = i + WIDTH_MULTIPLE;
+            let f1 = _mm256_load_si256(f_ptr.add(j).cast());
+            let s11 = _mm256_load_si256(s1_ptr.add(j).cast());
+            let a1 = _mm256_load_si256(a_ptr.add(j).cast());
+            let s21 = _mm256_load_si256(s2_ptr.add(j).cast());
+            _mm256_store_si256(
+                t_ptr.add(j).cast(),
+                _mm256_sub_epi16(_mm256_add_epi16(_mm256_sub_epi16(f1, s11), a1), s21),
+            );
+            i += 2 * WIDTH_MULTIPLE;
+        }
+        if i < len {
+            let f = _mm256_load_si256(f_ptr.add(i).cast());
+            let s1 = _mm256_load_si256(s1_ptr.add(i).cast());
+            let a = _mm256_load_si256(a_ptr.add(i).cast());
+            let s2 = _mm256_load_si256(s2_ptr.add(i).cast());
+            _mm256_store_si256(
+                t_ptr.add(i).cast(),
+                _mm256_sub_epi16(_mm256_add_epi16(_mm256_sub_epi16(f, s1), a), s2),
+            );
+        }
+    }
+}
+
 /// Sets `to` to `from - sub1 + add1 - sub2 + add2` in one pass (castling).
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline]
 fn sub_add_sub_add_from(
     to: &mut [i16],
@@ -132,6 +309,57 @@ fn sub_add_sub_add_from(
                 .wrapping_add(a1[i])
                 .wrapping_sub(s2[i])
                 .wrapping_add(a2[i]);
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline]
+fn sub_add_sub_add_from(
+    to: &mut [i16],
+    from: &[i16],
+    sub1: &[i16],
+    add1: &[i16],
+    sub2: &[i16],
+    add2: &[i16],
+) {
+    use std::arch::x86_64::*;
+    let len = to.len();
+    debug_assert!(
+        len.is_multiple_of(WIDTH_MULTIPLE)
+            && from.len() >= len
+            && sub1.len() >= len
+            && add1.len() >= len
+            && sub2.len() >= len
+            && add2.len() >= len
+    );
+    debug_assert_eq!(to.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(from.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(sub1.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(add1.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(sub2.as_ptr() as usize % 32, 0);
+    debug_assert_eq!(add2.as_ptr() as usize % 32, 0);
+    // SAFETY: AVX2 is enabled, pointers are 32-byte aligned, and `len` is a multiple of 16 `i16`.
+    unsafe {
+        let t_ptr = to.as_mut_ptr();
+        let f_ptr = from.as_ptr();
+        let s1_ptr = sub1.as_ptr();
+        let a1_ptr = add1.as_ptr();
+        let s2_ptr = sub2.as_ptr();
+        let a2_ptr = add2.as_ptr();
+        let mut i = 0;
+        while i < len {
+            let f = _mm256_load_si256(f_ptr.add(i).cast());
+            let s1 = _mm256_load_si256(s1_ptr.add(i).cast());
+            let a1 = _mm256_load_si256(a1_ptr.add(i).cast());
+            let s2 = _mm256_load_si256(s2_ptr.add(i).cast());
+            let a2 = _mm256_load_si256(a2_ptr.add(i).cast());
+            let v = _mm256_add_epi16(
+                _mm256_sub_epi16(_mm256_add_epi16(_mm256_sub_epi16(f, s1), a1), s2),
+                a2,
+            );
+            _mm256_store_si256(t_ptr.add(i).cast(), v);
+            i += WIDTH_MULTIPLE;
         }
     }
 }
@@ -205,29 +433,21 @@ impl FinnyTable {
     }
 }
 
-/// The accumulator of the first layer for both sides to move, updated move by move.
+/// The accumulator of the first layer for both sides to move, updated eagerly on every move.
 ///
-/// The inputs depend on the king of each side, so two accumulators are kept, one for each view
-/// (the color whose king buckets the rows); the position is evaluated with the one of the side to
-/// move. Playing a move touches the two to four pieces that change in each view, instead of adding
-/// the rows of every piece again; when a king changes its mirror flag or bucket, its view is
-/// refreshed through a lazily allocated [`FinnyTable`].
-///
-/// The accumulators of every ply of the line being searched are kept in a stack: a move copies the
-/// top frame into the next one and changes the copy, and taking it back only steps down.
-///
-/// The dense inputs (the threats) are not pieces: they are computed and added at every evaluation.
-///
-/// The search calls `apply` for every move it plays and `undo` when it takes it back, and `score`
-/// for the position it is in; the result equals that of a state built from scratch for the same
-/// position, exactly: the sums are integers.
+/// Playing a move updates both views immediately (overlapping cleanly with child TT prefetching).
+/// Passing the turn (`apply_null`) aliases the parent slot index with zero memory copy.
+/// When a king changes its mirror flag or bucket, its view is refreshed through a lazily allocated
+/// [`FinnyTable`]. Results are bit-exact identical to full evaluation.
 pub struct NetState<'a> {
     net: &'a Net,
     width: usize,
-    /// One frame of `2 * width` sums per ply, the white mover's accumulator first.
+    /// One frame of `2 * width` sums per slot, the white mover's accumulator first.
     stack: AlignedI16,
-    /// Frame of the current position.
-    top: usize,
+    /// Number of allocated accumulator slots in `stack`.
+    slots_cap: usize,
+    /// Stack mapping each active search ply to its slot index (null moves alias the parent slot).
+    ply_slots: Vec<u16>,
     /// Allocated at the first refresh through it, so that a state built for one evaluation stays
     /// light.
     finny: Option<Box<FinnyTable>>,
@@ -246,11 +466,14 @@ impl<'a> NetState<'a> {
 
     fn with_frames(net: &'a Net, pos: &Position, frames: usize) -> NetState<'a> {
         let width = net.width();
+        let mut ply_slots = Vec::with_capacity(frames + 16);
+        ply_slots.push(0);
         let mut state = NetState {
             net,
             width,
             stack: AlignedI16::zeros(2 * width * frames),
-            top: 0,
+            slots_cap: frames,
+            ply_slots,
             finny: None,
         };
         for view in [Color::White, Color::Black] {
@@ -261,19 +484,26 @@ impl<'a> NetState<'a> {
 
     /// Reset to `pos` while keeping the grown stack and warmed Finny table.
     pub fn reset(&mut self, pos: &Position) {
-        self.top = 0;
+        self.ply_slots.clear();
+        self.ply_slots.push(0);
         for view in [Color::White, Color::Black] {
             self.refresh(view, pos);
         }
     }
 
-    /// The accumulator of `view` in the current frame.
+    /// Slot index in `stack` for the current ply.
+    #[inline(always)]
+    pub(super) fn current_slot(&self) -> usize {
+        *self.ply_slots.last().expect("root slot") as usize
+    }
+
+    /// The accumulator of `view` in slot 0 (used by initial refresh/reset).
     fn acc(&mut self, view: Color) -> &mut [i16] {
-        let start = (2 * self.top + slot(view)) * self.width;
+        let start = slot(view) * self.width;
         &mut self.stack[start..start + self.width]
     }
 
-    /// Build the accumulator of `view` from the bias and the row of every piece of `pos`.
+    /// Build the accumulator of `view` at slot 0 from the bias and the row of every piece of `pos`.
     fn refresh(&mut self, view: Color, pos: &Position) {
         let net = self.net;
         let king = pos.king_of(view).expect("a king per side");
@@ -287,33 +517,20 @@ impl<'a> NetState<'a> {
         }
     }
 
-    /// Step up one frame, with room for it in the stack; the new frame holds whatever was there.
-    #[inline(always)]
-    fn step_up(&mut self) {
-        if (self.top + 2) * 2 * self.width > self.stack.len() {
-            self.grow_stack();
-        }
-        self.top += 1;
-    }
-
     #[cold]
     #[inline(never)]
     fn grow_stack(&mut self) {
-        self.stack.resize_zero(self.stack.len() * 2);
-    }
-
-    /// The current frame and the one above it, to build the child from its parent.
-    fn parent_and_child(&mut self) -> (&[i16], &mut [i16]) {
-        let frame = 2 * self.width;
-        let (below, above) = self.stack.split_at_mut(self.top * frame);
-        (&below[(self.top - 1) * frame..], &mut above[..frame])
+        let new_cap = self.slots_cap * 2;
+        assert!(new_cap <= u16::MAX as usize);
+        self.stack.resize_zero(2 * self.width * new_cap);
+        self.slots_cap = new_cap;
     }
 }
 
 impl NetState<'_> {
-    /// `mover` has played `m`, and `after` is the position after it. Each view adds the rows of the
-    /// pieces that change; the view of `mover` is refreshed through the Finny table instead when
-    /// its king changed its mirror flag or bucket, since then every row of the view changes.
+    /// `mover` has played `m`, and `after` is the position after it. Each view updates eagerly
+    /// from the parent slot; the mover's view refreshes through the Finny table when its king
+    /// changed mirror flag or bucket.
     pub(crate) fn apply(
         &mut self,
         mover: Color,
@@ -325,20 +542,22 @@ impl NetState<'_> {
         let move_changes = changes(mover, m, moved_role, captured);
         let own_king = after.king_of(mover).expect("a king per side");
         let own_kv = king_view(mover, own_king);
-        let king_from = (moved_role == Role::King).then_some(m.from());
-        let rebuilt = king_from.is_some_and(|from| king_view(mover, from) != own_kv);
+        let rebuilt = moved_role == Role::King && king_view(mover, m.from()) != own_kv;
         if rebuilt && self.finny.is_none() {
             self.finny = Some(Box::new(FinnyTable::new(self.net)));
         }
-        self.step_up();
+        let parent_slot = self.current_slot();
+        let next_slot = parent_slot + 1;
+        if next_slot >= self.slots_cap {
+            self.grow_stack();
+        }
+        self.ply_slots.push(next_slot as u16);
         let net = self.net;
         let width = self.width;
         let frame = 2 * width;
-        let (below, above) = self.stack.split_at_mut(self.top * frame);
-        let (parent, child) = (&below[(self.top - 1) * frame..], &mut above[..frame]);
+        let (below, above) = self.stack.split_at_mut(next_slot * frame);
+        let (parent, child) = (&below[parent_slot * frame..], &mut above[..frame]);
         let finny = &mut self.finny;
-        // The first change writes the child from its parent, the rest update it in place: the
-        // frame is not copied first. Each element sees the same sums in the same order.
         for view in [Color::White, Color::Black] {
             let range = slot(view) * width..(slot(view) + 1) * width;
             let (from, to) = (&parent[range.clone()], &mut child[range]);
@@ -377,17 +596,18 @@ impl NetState<'_> {
         }
     }
 
-    /// The side to move passes (a null move): the accumulators of both sides stay as they are.
+    /// Pass the turn (a null move): aliases the parent slot with zero memory copy.
+    #[inline(always)]
     pub(crate) fn apply_null(&mut self) {
-        self.step_up();
-        let (parent, child) = self.parent_and_child();
-        child.copy_from_slice(parent);
+        let cur = *self.ply_slots.last().expect("root slot");
+        self.ply_slots.push(cur);
     }
 
     /// Take back the last move played with `apply` or `apply_null`.
+    #[inline(always)]
     pub(crate) fn undo(&mut self) {
-        debug_assert!(self.top > 0);
-        self.top -= 1;
+        debug_assert!(self.ply_slots.len() > 1);
+        self.ply_slots.pop();
     }
 }
 

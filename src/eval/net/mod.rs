@@ -396,9 +396,48 @@ unsafe fn add_screlu_with_dense_avx2(
             ptrs[k] = active[k].0.as_ptr();
             vqs[k] = _mm256_set1_epi32(active[k].1);
         }
-        let mut sum = zero;
+        let mut sum0 = zero;
+        let mut sum1 = zero;
         let mut i = 0;
-        while i < len {
+        while i + 2 * WIDTH_MULTIPLE <= len {
+            let mut va0 = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
+            let j = i + WIDTH_MULTIPLE;
+            let mut va1 = _mm256_loadu_si256(acc.as_ptr().add(j).cast());
+            for k in 0..count {
+                let row_ptr = ptrs[k];
+                let v_q_vec = vqs[k];
+                let r0 = row_ptr.add(i);
+                let w0_lo = _mm256_cvtepi16_epi32(_mm_loadu_si128(r0.cast()));
+                let w0_hi = _mm256_cvtepi16_epi32(_mm_loadu_si128(r0.add(8).cast()));
+                let d0_lo =
+                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w0_lo, v_q_vec), half), 7);
+                let d0_hi =
+                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w0_hi, v_q_vec), half), 7);
+                let delta0 = _mm256_permute4x64_epi64(_mm256_packs_epi32(d0_lo, d0_hi), 0xD8);
+                va0 = _mm256_adds_epi16(va0, delta0);
+
+                let r1 = row_ptr.add(j);
+                let w1_lo = _mm256_cvtepi16_epi32(_mm_loadu_si128(r1.cast()));
+                let w1_hi = _mm256_cvtepi16_epi32(_mm_loadu_si128(r1.add(8).cast()));
+                let d1_lo =
+                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w1_lo, v_q_vec), half), 7);
+                let d1_hi =
+                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w1_hi, v_q_vec), half), 7);
+                let delta1 = _mm256_permute4x64_epi64(_mm256_packs_epi32(d1_lo, d1_hi), 0xD8);
+                va1 = _mm256_adds_epi16(va1, delta1);
+            }
+            let vw0 = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
+            let clamped0 = _mm256_min_epi16(_mm256_max_epi16(va0, zero), qa);
+            let squared0 = _mm256_mullo_epi16(clamped0, clamped0);
+            sum0 = _mm256_add_epi32(sum0, _mm256_madd_epi16(squared0, vw0));
+
+            let vw1 = _mm256_loadu_si256(weights.as_ptr().add(j).cast());
+            let clamped1 = _mm256_min_epi16(_mm256_max_epi16(va1, zero), qa);
+            let squared1 = _mm256_mullo_epi16(clamped1, clamped1);
+            sum1 = _mm256_add_epi32(sum1, _mm256_madd_epi16(squared1, vw1));
+            i += 2 * WIDTH_MULTIPLE;
+        }
+        if i < len {
             let mut va = _mm256_loadu_si256(acc.as_ptr().add(i).cast());
             for k in 0..count {
                 let row_ptr = ptrs[k].add(i);
@@ -416,10 +455,9 @@ unsafe fn add_screlu_with_dense_avx2(
             let vw = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
             let clamped = _mm256_min_epi16(_mm256_max_epi16(va, zero), qa);
             let squared = _mm256_mullo_epi16(clamped, clamped);
-            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(squared, vw));
-            i += WIDTH_MULTIPLE;
+            sum0 = _mm256_add_epi32(sum0, _mm256_madd_epi16(squared, vw));
         }
-        hsum_i32_to_i64(sum)
+        hsum_i32_to_i64(_mm256_add_epi32(sum0, sum1))
     }
 }
 

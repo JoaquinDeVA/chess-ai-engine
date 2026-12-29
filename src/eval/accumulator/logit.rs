@@ -142,10 +142,12 @@ impl NetState<'_> {
     /// state is following. Both views read the same first layer: the mover's accumulator, with the
     /// dense inputs added in registers (they have no opponent view), and the rival's.
     pub(super) fn raw_output(&mut self, pos: &Position) -> i64 {
+        let turn = pos.turn();
+        let top = self.current_slot();
         let net = self.net;
         let width = self.width;
-        let own = (2 * self.top + slot(pos.turn())) * width;
-        let rival = (2 * self.top + slot(!pos.turn())) * width;
+        let own = (2 * top + slot(turn)) * width;
+        let rival = (2 * top + slot(!turn)) * width;
         let own = &self.stack[own..own + width];
         let rival = &self.stack[rival..rival + width];
         let pieces = pos.occupied().count();

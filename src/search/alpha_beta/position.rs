@@ -23,27 +23,23 @@ impl<'a, 'b> EvaluatedPosition<'a, 'b> {
         EvaluatedPosition { state, net }
     }
 
-    /// Play `m` in the game state and in the incremental evaluation without prefetching the TT
+    /// Play `m` in the game state and update the accumulator eagerly without prefetching the TT
     /// (for quiescence search, which never probes the table).
     #[inline(always)]
     pub(super) fn apply(&mut self, m: Move) -> Undo {
         let mover = self.state.turn();
-        let moved_role = self.state.pos().mover_role(m);
-        let captured = self.state.pos().captured_role(m);
-        self.state.apply(m);
+        let (moved_role, captured) = self.state.apply_detailed(m);
         self.net
             .apply(mover, m, moved_role, captured, self.state.pos());
         Undo(())
     }
 
-    /// Play `m` in the game state and in the incremental evaluation, prefetching the child TT
-    /// slot right after `state.apply(m)` computes the new key and before updating the accumulator.
+    /// Play `m` in the game state, prefetch the child TT slot right after `apply_detailed` updates
+    /// the key, and update the accumulator eagerly so the update overlaps with DRAM fetch.
     #[inline(always)]
     pub(super) fn apply_and_prefetch(&mut self, m: Move, table: &Table) -> Undo {
         let mover = self.state.turn();
-        let moved_role = self.state.pos().mover_role(m);
-        let captured = self.state.pos().captured_role(m);
-        self.state.apply(m);
+        let (moved_role, captured) = self.state.apply_detailed(m);
         table.prefetch(&self.state.key());
         self.net
             .apply(mover, m, moved_role, captured, self.state.pos());

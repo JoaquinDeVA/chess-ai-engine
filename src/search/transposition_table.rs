@@ -625,10 +625,7 @@ mod tests {
                         let probe = (round * 31 + thread) % 5000;
                         if let Some(entry) = table.probe(&key(probe)) {
                             assert_eq!(entry.value, expected(probe));
-                            assert_eq!(
-                                entry.best,
-                                Some(Move::from_raw((probe % 1000 + 1) as u16))
-                            );
+                            assert_eq!(entry.best, Some(Move::from_raw((probe % 1000 + 1) as u16)));
                         }
                     }
                 });

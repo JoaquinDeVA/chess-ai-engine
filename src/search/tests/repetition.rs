@@ -69,14 +69,9 @@ fn under_a_repetition_the_table_orders_the_node_and_does_not_cut_it() {
         .unwrap();
     let search = |state: &mut GameState| {
         let mut memory = Memory::new(1);
-        memory.table.store(
-            state.key(),
-            500,
-            Some(late),
-            6,
-            (-1000, 1000),
-            None,
-        );
+        memory
+            .table
+            .store(state.key(), 500, Some(late), 6, (-1000, 1000), None);
         alpha_beta(
             state,
             material(),

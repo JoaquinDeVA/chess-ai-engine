@@ -32,13 +32,28 @@ pub fn legal_moves_into(pos: &Position, out: &mut MoveList) {
 /// Append legal captures and promotions of a position NOT in check to `out`.
 pub fn noisy_moves(pos: &Position, out: &mut MoveList) {
     debug_assert!(!pos.is_check());
-    gen_non_check::<true, false>(pos, out);
+    gen_non_check_with_pinned::<true, false>(pos, pos.pinned(), out);
+}
+
+/// Append legal captures and promotions using a precomputed `pinned` bitboard.
+#[inline]
+pub fn noisy_moves_pinned(pos: &Position, pinned: Bitboard, out: &mut MoveList) {
+    debug_assert!(!pos.is_check());
+    gen_non_check_with_pinned::<true, false>(pos, pinned, out);
 }
 
 /// Append legal quiet moves (including castling) of a position NOT in check to `out`.
+#[cfg(test)]
 pub fn quiet_moves(pos: &Position, out: &mut MoveList) {
     debug_assert!(!pos.is_check());
-    gen_non_check::<false, true>(pos, out);
+    gen_non_check_with_pinned::<false, true>(pos, pos.pinned(), out);
+}
+
+/// Append legal quiet moves (including castling) using a precomputed `pinned` bitboard.
+#[inline]
+pub fn quiet_moves_pinned(pos: &Position, pinned: Bitboard, out: &mut MoveList) {
+    debug_assert!(!pos.is_check());
+    gen_non_check_with_pinned::<false, true>(pos, pinned, out);
 }
 
 /// Whether `pos` (which must not be in check) has at least one legal move, settled fast without
@@ -103,6 +118,14 @@ fn push_promotions(out: &mut MoveList, from: Square, to: Square, capture: bool) 
 }
 
 fn gen_non_check<const NOISY: bool, const QUIET: bool>(pos: &Position, out: &mut MoveList) {
+    gen_non_check_with_pinned::<NOISY, QUIET>(pos, pos.pinned(), out);
+}
+
+fn gen_non_check_with_pinned<const NOISY: bool, const QUIET: bool>(
+    pos: &Position,
+    pinned: Bitboard,
+    out: &mut MoveList,
+) {
     let us = pos.turn();
     let ours = pos.by_color(us);
     let them = pos.them();
@@ -111,9 +134,9 @@ fn gen_non_check<const NOISY: bool, const QUIET: bool>(pos: &Position, out: &mut
     let Some(king) = pos.king_of(us) else {
         return;
     };
-    let pinned = pos.pinned();
     let has_pins = pinned.any();
-    let safe = |from: Square, to: Square| !has_pins || !pinned.contains(from) || aligned(from, to, king);
+    let safe =
+        |from: Square, to: Square| !has_pins || !pinned.contains(from) || aligned(from, to, king);
 
     let pawns = pos.our(Role::Pawn);
     let (forward, double_rank, promo_from_rank): (i32, Bitboard, Bitboard) = match us {

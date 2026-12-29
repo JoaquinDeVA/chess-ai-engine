@@ -409,20 +409,28 @@ unsafe fn add_screlu_with_dense_avx2(
                 let r0 = row_ptr.add(i);
                 let w0_lo = _mm256_cvtepi16_epi32(_mm_loadu_si128(r0.cast()));
                 let w0_hi = _mm256_cvtepi16_epi32(_mm_loadu_si128(r0.add(8).cast()));
-                let d0_lo =
-                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w0_lo, v_q_vec), half), 7);
-                let d0_hi =
-                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w0_hi, v_q_vec), half), 7);
+                let d0_lo = _mm256_srai_epi32(
+                    _mm256_add_epi32(_mm256_mullo_epi32(w0_lo, v_q_vec), half),
+                    7,
+                );
+                let d0_hi = _mm256_srai_epi32(
+                    _mm256_add_epi32(_mm256_mullo_epi32(w0_hi, v_q_vec), half),
+                    7,
+                );
                 let delta0 = _mm256_permute4x64_epi64(_mm256_packs_epi32(d0_lo, d0_hi), 0xD8);
                 va0 = _mm256_adds_epi16(va0, delta0);
 
                 let r1 = row_ptr.add(j);
                 let w1_lo = _mm256_cvtepi16_epi32(_mm_loadu_si128(r1.cast()));
                 let w1_hi = _mm256_cvtepi16_epi32(_mm_loadu_si128(r1.add(8).cast()));
-                let d1_lo =
-                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w1_lo, v_q_vec), half), 7);
-                let d1_hi =
-                    _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(w1_hi, v_q_vec), half), 7);
+                let d1_lo = _mm256_srai_epi32(
+                    _mm256_add_epi32(_mm256_mullo_epi32(w1_lo, v_q_vec), half),
+                    7,
+                );
+                let d1_hi = _mm256_srai_epi32(
+                    _mm256_add_epi32(_mm256_mullo_epi32(w1_hi, v_q_vec), half),
+                    7,
+                );
                 let delta1 = _mm256_permute4x64_epi64(_mm256_packs_epi32(d1_lo, d1_hi), 0xD8);
                 va1 = _mm256_adds_epi16(va1, delta1);
             }

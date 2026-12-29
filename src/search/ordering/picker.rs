@@ -13,8 +13,8 @@ use arrayvec::ArrayVec;
 use super::keys::select;
 use super::{mvv_lva_score, piece_to, see_ge, ContinuationHistory, History, MAX_KILLERS_PER_PLY};
 use crate::board::{
-    gives_check, is_noisy, legal_moves_into, noisy_moves, quiet_moves, Color, Move, MoveList,
-    Position, Role, MAX_MOVES,
+    gives_check, is_noisy, legal_moves_into, noisy_moves_pinned, quiet_moves_pinned, Bitboard,
+    Color, Move, MoveList, Position, Role, MAX_MOVES,
 };
 
 /// Sentinel score marking a noisy move deferred to the losing-captures stage.
@@ -48,6 +48,8 @@ pub struct MovePicker {
     /// Killers stored newest-first (index 0 is most recent).
     killers: ArrayVec<Move, MAX_KILLERS_PER_PLY>,
     killer_idx: usize,
+    /// Lazily computed `pos.pinned()` shared across TT, killer, noisy, and quiet stages.
+    pinned: Option<Bitboard>,
     in_check: bool,
     skip_quiets: bool,
 }
@@ -65,6 +67,7 @@ impl MovePicker {
             table_move: None,
             killers: ArrayVec::new(),
             killer_idx: 0,
+            pinned: None,
             in_check: false,
             skip_quiets: false,
         }
@@ -81,6 +84,7 @@ impl MovePicker {
         self.table_move = None;
         self.killers.clear();
         self.killer_idx = 0;
+        self.pinned = None;
         self.in_check = false;
         self.skip_quiets = false;
     }
@@ -94,9 +98,21 @@ impl MovePicker {
         self.killers.clear();
         self.killers.extend(killers.iter().rev().copied());
         self.killer_idx = 0;
+        self.pinned = None;
         self.in_check = in_check;
         self.skip_quiets = false;
-        self.stage = Stage::TableMove;
+        self.stage = if table_move.is_some() {
+            Stage::TableMove
+        } else if in_check {
+            Stage::GenEvasions
+        } else {
+            Stage::GenNoisy
+        };
+    }
+
+    #[inline(always)]
+    fn pinned(&mut self, pos: &Position) -> Bitboard {
+        *self.pinned.get_or_insert_with(|| pos.pinned())
     }
 
     /// Hand out `list` verbatim (used by restricted or helper-rotated roots).
@@ -147,14 +163,18 @@ impl MovePicker {
                         Stage::GenNoisy
                     };
                     if let Some(tm) = self.table_move {
-                        if pos.is_legal(tm) {
+                        let cached = &mut self.pinned;
+                        if pos.is_legal_with_pinned(tm, || {
+                            *cached.get_or_insert_with(|| pos.pinned())
+                        }) {
                             return Some(tm);
                         }
                         self.table_move = None;
                     }
                 }
                 Stage::GenNoisy => {
-                    noisy_moves(pos, &mut self.moves);
+                    let pinned = self.pinned(pos);
+                    noisy_moves_pinned(pos, pinned, &mut self.moves);
                     let mut end = 0;
                     for i in 0..self.moves.len() {
                         let m = self.moves[i];
@@ -194,7 +214,10 @@ impl MovePicker {
                         if Some(k) == self.table_move || is_noisy(k) {
                             continue;
                         }
-                        if pos.is_legal(k) {
+                        let cached = &mut self.pinned;
+                        if pos
+                            .is_legal_with_pinned(k, || *cached.get_or_insert_with(|| pos.pinned()))
+                        {
                             return Some(k);
                         }
                     }
@@ -207,7 +230,8 @@ impl MovePicker {
                 }
                 Stage::GenQuiets => {
                     let start = self.captures_end;
-                    quiet_moves(pos, &mut self.moves);
+                    let pinned = self.pinned(pos);
+                    quiet_moves_pinned(pos, pinned, &mut self.moves);
                     let mut end = start;
                     for i in start..self.moves.len() {
                         let m = self.moves[i];
@@ -378,10 +402,7 @@ mod tests {
     fn table_move_as_underpromotion_comes_first_once() {
         let pos = position("7k/4P3/8/8/8/8/8/4K3 w - - 0 1");
         let moves = legal_moves(&pos);
-        let table = *moves
-            .iter()
-            .find(|&&m| uci_string(m) == "e7e8n")
-            .unwrap();
+        let table = *moves.iter().find(|&&m| uci_string(m) == "e7e8n").unwrap();
         let order = collect_all(&pos, &[], Some(table), &History::default());
         assert_eq!(order.len(), moves.len());
         assert_eq!(order[0], table);
@@ -392,10 +413,7 @@ mod tests {
     fn noisy_killer_is_ignored_in_killer_stage() {
         let pos = position("7k/4P3/8/8/8/8/8/4K3 w - - 0 1");
         let moves = legal_moves(&pos);
-        let queening = *moves
-            .iter()
-            .find(|&&m| uci_string(m) == "e7e8q")
-            .unwrap();
+        let queening = *moves.iter().find(|&&m| uci_string(m) == "e7e8q").unwrap();
         let history = History::default();
         let plain = collect_all(&pos, &[], None, &history);
         let killed = collect_all(&pos, &[queening], None, &history);

@@ -483,22 +483,23 @@ impl Position {
     /// `self`: origin holds our piece, flags match the piece/board geometry, target is valid, and
     /// for castling the king does not leave, cross, or land in check.
     pub fn is_pseudo_legal(&self, m: Move) -> bool {
-        if m.raw() == 0 {
-            return false;
-        }
         let from = m.from();
         let to = m.to();
-        if from == to {
+        if m.raw() == 0 || from == to {
             return false;
         }
         let us = self.turn;
-        let them = !us;
         let Some(piece) = self.mailbox[from.index()] else {
             return false;
         };
         if piece.color() != us {
             return false;
         }
+        let flags = m.flags();
+        if flags == Move::QUIET && self.mailbox[to.index()].is_some() {
+            return false;
+        }
+        let them = !us;
         let role = piece.role();
         let occupied = self.occupied();
         let forward: i32 = match us {
@@ -509,23 +510,17 @@ impl Position {
             Color::White => (Bitboard::RANK_2, Bitboard::RANK_7, Bitboard::RANK_8),
             Color::Black => (Bitboard::RANK_7, Bitboard::RANK_2, Bitboard::RANK_1),
         };
-        let flags = m.flags();
         match flags {
-            Move::QUIET => {
-                if self.mailbox[to.index()].is_some() {
-                    return false;
+            Move::QUIET => match role {
+                Role::Pawn => {
+                    !promo_from_rank.contains(from) && (to as i32) == (from as i32) + forward
                 }
-                match role {
-                    Role::Pawn => {
-                        !promo_from_rank.contains(from) && (to as i32) == (from as i32) + forward
-                    }
-                    Role::Knight => knight_attacks(from).contains(to),
-                    Role::Bishop => bishop_attacks(from, occupied).contains(to),
-                    Role::Rook => rook_attacks(from, occupied).contains(to),
-                    Role::Queen => queen_attacks(from, occupied).contains(to),
-                    Role::King => king_attacks(from).contains(to),
-                }
-            }
+                Role::Knight => knight_attacks(from).contains(to),
+                Role::Bishop => bishop_attacks(from, occupied).contains(to),
+                Role::Rook => rook_attacks(from, occupied).contains(to),
+                Role::Queen => queen_attacks(from, occupied).contains(to),
+                Role::King => king_attacks(from).contains(to),
+            },
             Move::DOUBLE_PAWN => {
                 if role != Role::Pawn || !start_rank.contains(from) {
                     return false;
@@ -598,7 +593,9 @@ impl Position {
                     return false;
                 }
                 match role {
-                    Role::Pawn => !promo_from_rank.contains(from) && pawn_attacks(us, from).contains(to),
+                    Role::Pawn => {
+                        !promo_from_rank.contains(from) && pawn_attacks(us, from).contains(to)
+                    }
                     Role::Knight => knight_attacks(from).contains(to),
                     Role::Bishop => bishop_attacks(from, occupied).contains(to),
                     Role::Rook => rook_attacks(from, occupied).contains(to),
@@ -636,7 +633,14 @@ impl Position {
     }
 
     /// Whether `m` is a strictly legal move in `self` without generating the full move list.
+    #[inline]
     pub fn is_legal(&self, m: Move) -> bool {
+        self.is_legal_with_pinned(m, || self.pinned())
+    }
+
+    /// Like [`Position::is_legal`], invoking `get_pinned` lazily only if pin information is needed.
+    #[inline]
+    pub fn is_legal_with_pinned(&self, m: Move, get_pinned: impl FnOnce() -> Bitboard) -> bool {
         if !self.is_pseudo_legal(m) {
             return false;
         }
@@ -666,9 +670,9 @@ impl Position {
         if self.checkers.any() {
             let checker = self.checkers.first().expect("single checker");
             let block_or_capture = self.checkers | between(king, checker);
-            return block_or_capture.contains(to) && !self.pinned().contains(from);
+            return block_or_capture.contains(to) && !get_pinned().contains(from);
         }
-        let pinned = self.pinned();
+        let pinned = get_pinned();
         !pinned.contains(from) || aligned(from, to, king)
     }
 

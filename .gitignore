@@ -20,9 +20,7 @@ desktop.ini
 *.key
 
 # Local agent notes and plans (never published)
-CLAUDE.md
 AGENTS.md
-.claude/
 .superpowers/
 .planes/
 vault/

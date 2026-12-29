@@ -14,6 +14,24 @@ mod notation;
 mod tactics;
 mod zobrist;
 
+// Phase 1 self-contained board core (switched over in Phase 2).
+#[allow(dead_code)]
+mod attacks;
+#[allow(dead_code)]
+mod fen;
+#[allow(dead_code)]
+mod gen;
+#[allow(dead_code)]
+mod mv;
+#[cfg(test)]
+mod oracle_tests;
+#[allow(dead_code)]
+mod position;
+#[allow(dead_code)]
+mod types;
+#[allow(dead_code)]
+mod zobrist_table;
+
 pub(crate) use game_state::FIFTY_MOVE_HALFMOVES;
 pub use game_state::{GameState, Outcome};
 pub use move_id::{move_id, MoveId};

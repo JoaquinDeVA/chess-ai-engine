@@ -13,7 +13,7 @@ use arrayvec::ArrayVec;
 
 use super::keys::{key, select};
 use super::{mvv_lva_score, see_ge, ContinuationHistory, History};
-use crate::board::{is_noisy, move_id, Color, Move, MoveId, MoveList, Position, Role, MAX_MOVES};
+use crate::board::{is_noisy, Color, Move, MoveList, Position, Role, MAX_MOVES};
 
 /// Key of a move deferred to the last stage, until it is handed out.
 const LOSING: i32 = i32::MIN;
@@ -81,13 +81,13 @@ impl MovePicker {
     pub fn new(
         pos: &Position,
         moves: &[Move],
-        killers: &[MoveId],
-        table_id: Option<MoveId>,
+        killers: &[Move],
+        table_move: Option<Move>,
         history: (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) -> MovePicker {
         let mut picker = MovePicker::empty();
-        picker.fill(pos, moves, killers, table_id, history, continuation_history);
+        picker.fill(pos, moves, killers, table_move, history, continuation_history);
         picker
     }
 
@@ -96,15 +96,15 @@ impl MovePicker {
         &mut self,
         pos: &Position,
         moves: &[Move],
-        killers: &[MoveId],
-        table_id: Option<MoveId>,
+        killers: &[Move],
+        table_move: Option<Move>,
         (history, color): (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) {
         debug_assert!(self.moves.is_empty());
         // Captures and promotions (killers only hold quiet moves), in incoming order.
         for &m in moves.iter().filter(|&&m| is_noisy(m)) {
-            if table_id.is_some_and(|id| id == move_id(m)) {
+            if table_move == Some(m) {
                 self.table_move = Some(m);
                 continue;
             }
@@ -116,7 +116,7 @@ impl MovePicker {
             pos,
             moves,
             killers,
-            table_id,
+            table_move,
             (history, color),
             continuation_history,
         );
@@ -128,8 +128,8 @@ impl MovePicker {
         &mut self,
         pos: &Position,
         moves: &[Move],
-        killers: &[MoveId],
-        table_id: Option<MoveId>,
+        killers: &[Move],
+        table_move: Option<Move>,
         (history, color): (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) {
@@ -138,12 +138,11 @@ impl MovePicker {
                 continue;
             }
             debug_assert!(!is_noisy(m));
-            let id = move_id(m);
-            if table_id == Some(id) {
+            if table_move == Some(m) {
                 self.table_move = Some(m);
                 continue;
             }
-            if killers.contains(&id) {
+            if killers.contains(&m) {
                 self.moves.push(m);
                 self.keys.push(0);
                 let last = self.moves.len() - 1;
@@ -154,7 +153,7 @@ impl MovePicker {
                 let continuation = continuation_history.map_or(0, |(cont, previous)| {
                     cont.score(color, previous, super::piece_to(pos, m))
                 });
-                self.push(m, history.score(color, id) + continuation);
+                self.push(m, history.score(color, m) + continuation);
             }
         }
     }
@@ -178,7 +177,7 @@ impl MovePicker {
         &mut self,
         pos: &Position,
         moves: &[Move],
-        killers: &[MoveId],
+        killers: &[Move],
         history: (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) {
@@ -300,7 +299,7 @@ mod tests {
     fn picker_of(
         pos: &Position,
         moves: &[Move],
-        killers: &[MoveId],
+        killers: &[Move],
         history: &History,
     ) -> MovePicker {
         MovePicker::new(pos, moves, killers, None, (history, Color::White), None)
@@ -315,7 +314,7 @@ mod tests {
         let mut history = History::default();
         history.reward(Color::White, c, 4);
         history.reward(Color::White, b, 2);
-        let picker = picker_of(&pos, &[a, b, c], &[move_id(a)], &history);
+        let picker = picker_of(&pos, &[a, b, c], &[a], &history);
         assert_eq!(all(picker, &pos), vec![a, c, b]);
     }
 
@@ -329,7 +328,7 @@ mod tests {
         let picker = picker_of(
             &pos,
             &[a, queen_takes_pawn, b, pawn_takes_queen],
-            &[move_id(b)],
+            &[b],
             &History::default(),
         );
         let order = all(picker, &pos);
@@ -399,7 +398,7 @@ mod tests {
             &pos,
             &moves,
             &[],
-            Some(move_id(table)),
+            Some(table),
             (&history, Color::White),
             None,
         );
@@ -417,7 +416,7 @@ mod tests {
         let history = History::default();
         let plain = all(picker_of(&pos, &moves, &[], &history), &pos);
         let killed = all(
-            picker_of(&pos, &moves, &[move_id(queening)], &history),
+            picker_of(&pos, &moves, &[queening], &history),
             &pos,
         );
         assert_eq!(killed.len(), moves.len());
@@ -459,7 +458,7 @@ mod tests {
         let moves: Vec<Move> = legal_moves(&pos).into_iter().collect();
         let noisy: Vec<Move> = moves.iter().copied().filter(|&m| is_noisy(m)).collect();
         let quiet = *moves.iter().rfind(|&&m| !is_noisy(m)).unwrap();
-        let killers = [move_id(quiet)];
+        let killers = [quiet];
         let history = History::default();
         let whole = all(picker_of(&pos, &moves, &killers, &history), &pos);
         let mut picker = picker_of(&pos, &noisy, &killers, &history);

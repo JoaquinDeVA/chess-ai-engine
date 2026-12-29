@@ -17,12 +17,12 @@ pub use see::see_ge;
 
 use scoring::mvv_lva_score;
 
-use crate::board::{move_id, Move, MoveId};
+use crate::board::Move;
 
-/// Put the move with the given identity first, if it is among `moves`.
-pub fn move_to_front(moves: &mut [Move], id: Option<MoveId>) {
-    if let Some(id) = id {
-        if let Some(position) = moves.iter().position(|&m| move_id(m) == id) {
+/// Put `best` first, if it is among `moves`.
+pub fn move_to_front(moves: &mut [Move], best: Option<Move>) {
+    if let Some(best) = best {
+        if let Some(position) = moves.iter().position(|&m| m == best) {
             moves[..=position].rotate_right(1);
         }
     }
@@ -53,9 +53,9 @@ mod tests {
         let b = quiet(Square::G1, Square::F3);
         let c = quiet(Square::A2, Square::A3);
         let mut moves = vec![a, b, c];
-        move_to_front(&mut moves, Some(move_id(c)));
+        move_to_front(&mut moves, Some(c));
         assert_eq!(moves, vec![c, a, b]);
-        move_to_front(&mut moves, Some(MoveId::MAX)); // not among the moves: nothing changes
+        move_to_front(&mut moves, Some(Move::from_raw(u16::MAX))); // not among the moves: nothing changes
         move_to_front(&mut moves, None);
         assert_eq!(moves, vec![c, a, b]);
     }

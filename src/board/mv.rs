@@ -22,6 +22,7 @@ pub struct Move(u16);
 const _: () = assert!(size_of::<Move>() == 2);
 
 impl Move {
+    pub const NONE: Move = Move(0);
     pub const QUIET: u16 = 0;
     pub const DOUBLE_PAWN: u16 = 1;
     pub const KING_CASTLE: u16 = 2;
@@ -165,49 +166,20 @@ impl Move {
     pub const fn raw(self) -> u16 {
         self.0
     }
-}
-
-/// Identity of a move by its squares and promotion, packed into 15 bits:
-/// `(from · 64 + to) · 8 + promotion` where square is `file * 8 + rank` and promotion is
-/// `None=0, B=1, N=2, Q=3, R=4` (matching UCI alphabetical order).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MoveId(u16);
-
-impl MoveId {
-    /// Largest value of the 15 bits of an id (32767).
-    pub(crate) const MAX: MoveId = MoveId(64 * 64 * 8 - 1);
 
     #[inline(always)]
-    pub(crate) const fn bits(self) -> u16 {
-        self.0
+    pub const fn from_raw(raw: u16) -> Move {
+        Move(raw)
     }
 
     #[inline(always)]
-    pub(crate) const fn from_bits(bits: u16) -> MoveId {
-        MoveId(bits)
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
     }
 
     /// Index of the pair `(from, to)` in `0..4096`.
     #[inline(always)]
-    pub(crate) const fn square_pair(self) -> usize {
-        (self.0 >> PROMOTION_BITS) as usize
+    pub const fn square_pair(self) -> usize {
+        (self.0 & 0x0FFF) as usize
     }
-}
-
-const PROMOTION_BITS: u32 = 3;
-
-#[inline(always)]
-pub fn move_id(m: Move) -> MoveId {
-    let from = m.from();
-    let to = m.to();
-    let promo = match m.promotion() {
-        None => 0,
-        Some(Role::Bishop) => 1,
-        Some(Role::Knight) => 2,
-        Some(Role::Queen) => 3,
-        Some(Role::Rook) => 4,
-        Some(_) => 5,
-    };
-    let sq = |s: Square| (s.file() as u16) * 8 + s.rank() as u16;
-    MoveId((((sq(from) * 64) + sq(to)) << PROMOTION_BITS) + promo)
 }

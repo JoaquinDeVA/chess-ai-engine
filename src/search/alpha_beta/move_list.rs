@@ -3,14 +3,14 @@
 use arrayvec::ArrayVec;
 
 use super::{NodeContext, Search};
-use crate::board::{move_id, quiet_moves, MoveId, MoveList};
+use crate::board::{quiet_moves, Move, MoveList};
 use crate::search::ordering::{move_to_front, MovePicker, MAX_KILLERS_PER_PLY};
 
 /// The moves of a node, handed out in the order they are tried, and the killers of its ply (they
 /// are not reduced or pruned).
 pub(super) struct NodeMoves {
     pub(super) picker: MovePicker,
-    pub(super) killers: ArrayVec<MoveId, MAX_KILLERS_PER_PLY>,
+    pub(super) killers: ArrayVec<Move, MAX_KILLERS_PER_PLY>,
 }
 
 impl NodeMoves {
@@ -73,14 +73,14 @@ impl Search<'_, '_> {
         picker: &mut MovePicker,
         restricted: bool,
         helper_root: bool,
-        table_move: Option<MoveId>,
+        table_move: Option<Move>,
     ) {
         let pos = self.position.pos();
         let mut ordered: MoveList = std::iter::from_fn(|| picker.next(pos)).collect();
         if let Some(allowed) = self.options.root_moves.as_ref().filter(|_| restricted) {
             let kept: MoveList = ordered
                 .iter()
-                .filter(|&&m| allowed.contains(&move_id(m)))
+                .filter(|&&m| allowed.contains(&m))
                 .copied()
                 .collect();
             // A list that matches no legal move is a mistake of the caller: search everything.
@@ -134,7 +134,7 @@ mod tests {
         picker: &mut MovePicker,
         root_rotation: usize,
         helper_root: bool,
-        table_move: Option<MoveId>,
+        table_move: Option<Move>,
     ) -> MoveList {
         let mut net_state = NetState::new(material(), game.pos());
         let mut memory = Memory::new(1);
@@ -187,11 +187,11 @@ mod tests {
         let table_move = baseline[3];
 
         let mut expected = baseline.clone();
-        move_to_front(&mut expected, Some(move_id(table_move)));
+        move_to_front(&mut expected, Some(table_move));
         let shift = 2 % (expected.len() - 1);
         expected[1..].rotate_left(shift);
 
-        let result = collect_listed(&mut game, &mut picker, 2, true, Some(move_id(table_move)));
+        let result = collect_listed(&mut game, &mut picker, 2, true, Some(table_move));
         assert_eq!(result[0], table_move);
         assert_eq!(result, expected);
     }
@@ -218,7 +218,7 @@ mod tests {
         let (mut picker, baseline) = base_picker(&two_moves);
         assert_eq!(baseline.len(), 2);
         let second = baseline[1];
-        let result = collect_listed(&mut two_moves, &mut picker, 3, true, Some(move_id(second)));
+        let result = collect_listed(&mut two_moves, &mut picker, 3, true, Some(second));
         assert_eq!(result.as_slice(), &[second, baseline[0]]);
 
         let (mut picker, _) = base_picker(&two_moves);

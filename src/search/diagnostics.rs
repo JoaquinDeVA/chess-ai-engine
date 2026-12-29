@@ -1,7 +1,7 @@
 //! The counters of the search beyond nodes and depth, recorded only with `search-diagnostics`.
 
 use super::ordering::MAX_KILLERS_PER_PLY;
-use crate::board::{is_noisy, move_id, Move, MoveId};
+use crate::board::{is_noisy, Move};
 
 /// Counters collected over every search made with one [`Memory`](super::Memory). Without the
 /// `search-diagnostics` feature they stay at zero and recording them costs nothing.
@@ -66,23 +66,22 @@ impl SearchDiagnostics {
         self.quiescence_nodes += ONE;
     }
 
-    /// A move (its id) cut a node; `killers` are those of the node, oldest first.
+    /// A move cut a node; `killers` are those of the node, oldest first.
     #[inline]
     pub(super) fn cutoff(
         &mut self,
         first_move: bool,
         m: Move,
-        table_move: Option<MoveId>,
-        killers: &[MoveId],
+        table_move: Option<Move>,
+        killers: &[Move],
     ) {
         if ONE == 0 {
             return;
         }
         self.cuts += 1;
         self.first_move_cuts += u64::from(first_move);
-        let id = move_id(m);
-        if !first_move && !is_noisy(m) && table_move != Some(id) {
-            if let Some(slot) = killers.iter().position(|&killer| killer == id) {
+        if !first_move && !is_noisy(m) && table_move != Some(m) {
+            if let Some(slot) = killers.iter().position(|&killer| killer == m) {
                 self.killer_cuts[slot] += 1;
             }
         }

@@ -53,7 +53,7 @@ fn a_repetition_the_opponent_would_not_choose_is_not_a_draw() {
 /// With a repetition in the history the table still gives its move to the node, but not its value.
 #[test]
 fn under_a_repetition_the_table_orders_the_node_and_does_not_cut_it() {
-    use crate::board::{legal_moves, move_id, uci_string};
+    use crate::board::{legal_moves, uci_string};
     use crate::search::Memory;
 
     // Four knight moves bring the game back to the start position: it has repeated.
@@ -72,7 +72,7 @@ fn under_a_repetition_the_table_orders_the_node_and_does_not_cut_it() {
         memory.table.store(
             state.key(),
             500,
-            Some(move_id(late)),
+            Some(late),
             6,
             (-1000, 1000),
             None,

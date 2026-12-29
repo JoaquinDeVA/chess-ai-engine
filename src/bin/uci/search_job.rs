@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use chess_core::board::{legal_moves, move_id, uci_string, MoveId};
+use chess_core::board::{legal_moves, uci_string, Move};
 use chess_core::eval::Net;
 use chess_core::search::{
     self, Control, Memory, Options, Progress, Stats, StopReason, TimeLimits, MATE, MATE_BOUND,
@@ -64,7 +64,7 @@ impl Signals {
 /// Per-search UCI settings passed from `UciEngine` to `RunningSearch`.
 pub struct SearchConfig {
     pub threads: usize,
-    pub root_moves: Option<Vec<MoveId>>,
+    pub root_moves: Option<Vec<Move>>,
     pub show_wdl: bool,
     pub contempt: i32,
 }
@@ -322,7 +322,7 @@ fn run_search(memory: &mut Memory, net: &Net, job: SearchJob) -> Result<BestMove
     let best_name = best.map(uci_string).unwrap_or_else(|| {
         let moves = legal_moves(state.pos());
         first_allowed
-            .and_then(|id| moves.iter().copied().find(|&m| move_id(m) == id))
+            .filter(|&m| state.pos().is_legal(m))
             .or_else(|| moves.first().copied())
             .map_or("0000".to_string(), uci_string)
     });

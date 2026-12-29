@@ -1,6 +1,6 @@
 //! History heuristics: how often quiet moves caused a cut-off, alone and after the opponent's move.
 
-use crate::board::{move_id, Color, Move, MoveId, Position};
+use crate::board::{Color, Move, Position};
 use crate::search::params;
 
 /// Origin and target squares: 64 by 64.
@@ -51,17 +51,17 @@ impl Default for History {
 }
 
 impl History {
-    fn slot(color: Color, id: MoveId) -> usize {
+    fn slot(color: Color, m: Move) -> usize {
         // The pair of squares, without the promotion: promotions are noisy, so history never sees them.
-        color.index() * SQUARE_PAIRS + id.square_pair()
+        color.index() * SQUARE_PAIRS + m.square_pair()
     }
 
     pub fn clear(&mut self) {
         self.scores.clear();
     }
 
-    pub fn score(&self, color: Color, id: MoveId) -> i32 {
-        i32::from(self.scores[History::slot(color, id)])
+    pub fn score(&self, color: Color, m: Move) -> i32 {
+        i32::from(self.scores[History::slot(color, m)])
     }
 
     /// A quiet move caused a cut-off with `depth` plies left.
@@ -77,7 +77,7 @@ impl History {
     /// Move the score towards the bonus, the more slowly the closer it is to `history_bound`
     /// (history gravity): the scores stay inside `±history_bound` with no halving of the table.
     fn add(&mut self, color: Color, m: Move, amount: i32) {
-        apply_gravity(&mut self.scores[History::slot(color, move_id(m))], amount);
+        apply_gravity(&mut self.scores[History::slot(color, m)], amount);
     }
 }
 
@@ -158,14 +158,14 @@ mod tests {
             2 * SQUARE_PAIRS * size_of::<i16>()
         );
         history.reward(Color::White, c, 4);
-        assert!(history.score(Color::White, move_id(c)) > 0);
+        assert!(history.score(Color::White, c) > 0);
         assert_eq!(
-            history.score(Color::Black, move_id(c)),
+            history.score(Color::Black, c),
             0,
             "the colors have their own scores"
         );
         history.clear();
-        assert_eq!(history.score(Color::White, move_id(c)), 0);
+        assert_eq!(history.score(Color::White, c), 0);
     }
 
     #[test]
@@ -175,9 +175,9 @@ mod tests {
         let bound = params::history_bound();
         let expected = bound.min(i32::from(i16::MAX));
         history.reward(Color::White, c, 200);
-        assert_eq!(history.score(Color::White, move_id(c)), expected);
+        assert_eq!(history.score(Color::White, c), expected);
         history.penalize(Color::White, c, 200);
-        assert_eq!(history.score(Color::White, move_id(c)), -expected);
+        assert_eq!(history.score(Color::White, c), -expected);
 
         let mut score = i16::MAX;
         apply_gravity(&mut score, i32::MAX);

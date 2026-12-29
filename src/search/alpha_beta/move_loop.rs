@@ -2,7 +2,7 @@
 
 use super::child_search::Reducible;
 use super::{NodeContext, NodeResult, PlyScratch, Search, Window};
-use crate::board::{gives_check, is_noisy, move_id, Move, MoveList};
+use crate::board::{gives_check, is_noisy, Move, MoveList};
 use crate::eval::EVAL_LIMIT;
 use crate::search::ordering::piece_to;
 use crate::search::params;
@@ -39,16 +39,15 @@ impl Search<'_, '_> {
             let killers = &node_moves.killers;
             let index = tried;
             tried += 1;
-            let id = move_id(m);
             let quiet = !is_noisy(m);
-            let ordinary = quiet && !killers.contains(&id);
+            let ordinary = quiet && !killers.contains(&m);
             // Reducible: a quiet move, not a killer, in a node that is not in check; it carries
             // whether the history says the move has cut before. The late move reduction reads
             // this thread's private history live: it sees what the subtrees of the earlier
             // siblings have written since the moves of this node were ordered.
             let reducible = if !context.in_check && ordinary {
                 Reducible::Yes {
-                    favorable_history: self.memory.history.score(mover, id)
+                    favorable_history: self.memory.history.score(mover, m)
                         > params::lmr_history_threshold(),
                 }
             } else {
@@ -81,17 +80,17 @@ impl Search<'_, '_> {
             }
             if ply == 0 {
                 if let Some(root_nodes) = self.root_nodes.as_mut() {
-                    root_nodes.push((id, self.budget.nodes - nodes_before));
+                    root_nodes.push((m, self.budget.nodes - nodes_before));
                 }
             }
             if child > best_value {
                 best_value = child;
-                best_move = Some(id);
+                best_move = Some(m);
                 // Only a move that improves on `alpha` in a full window is part of the line: the
                 // null windows ask a question, they do not find a line.
                 if child > window.alpha && !window.is_null() {
                     if let Some(pv) = self.pv.as_mut() {
-                        pv.set(ply, id);
+                        pv.set(ply, m);
                     }
                 }
             }
@@ -178,7 +177,7 @@ mod tests {
             *moves.iter().find(|&&m| uci_string(m) == name).unwrap()
         };
         state.apply(find(&state, "a1a2"));
-        let mate = move_id(find(&state, "e8e1"));
+        let mate = find(&state, "e8e1");
         memory
             .table
             .store(state.key(), 0, Some(mate), 0, (-INFINITE, INFINITE), None);

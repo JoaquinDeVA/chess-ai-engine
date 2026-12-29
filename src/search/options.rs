@@ -1,6 +1,6 @@
 //! Settings of a search that shape its tree (the limits are in `control`), and defaults.
 
-use crate::board::MoveId;
+use crate::board::Move;
 
 /// Megabytes of the transposition table by default (the `Hash` option of the protocol).
 pub const DEFAULT_HASH_MB: usize = 64;
@@ -11,9 +11,8 @@ const DEFAULT_QUIESCENCE_PLIES: u32 = 4;
 #[derive(Clone, Debug)]
 pub struct Options {
     pub(crate) quiescence_plies: u32,
-    /// Ids (`board::MoveId`) of the only moves the root may play (`None`: all of them), as
-    /// `go searchmoves` asks.
-    pub(crate) root_moves: Option<Vec<MoveId>>,
+    /// Only moves the root may play (`None`: all of them), as `go searchmoves` asks.
+    pub(crate) root_moves: Option<Vec<Move>>,
     /// Draw penalty in centipawns for the side to move at the root (positive avoids draws,
     /// negative seeks them; strictly zero-sum across plies).
     pub(crate) contempt: i32,
@@ -21,7 +20,7 @@ pub struct Options {
 
 impl Options {
     /// Restricts the root to `moves` (`None`: all of them).
-    pub fn with_root_moves(mut self, moves: Option<Vec<MoveId>>) -> Self {
+    pub fn with_root_moves(mut self, moves: Option<Vec<Move>>) -> Self {
         self.root_moves = moves;
         self
     }

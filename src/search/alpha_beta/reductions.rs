@@ -1,7 +1,7 @@
 //! Techniques that search less deep: late move reductions, internal iterative reduction and the
 //! reduction of the null move.
 
-use crate::board::MoveId;
+use crate::board::Move;
 use crate::search::params;
 
 /// Plies a late quiet move is searched less: `lmr_base + ln(depth)·ln(index) / lmr_divisor` (see
@@ -34,7 +34,7 @@ pub(super) fn null_move_reduction(depth_remaining: i32) -> i32 {
 pub(super) fn internal_iterative_reduction(
     depth_remaining: i32,
     ply: i32,
-    table_move: Option<MoveId>,
+    table_move: Option<Move>,
 ) -> i32 {
     if table_move.is_none() && ply > 0 && depth_remaining >= params::iir_from_depth() {
         depth_remaining - 1

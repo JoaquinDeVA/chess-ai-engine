@@ -23,7 +23,7 @@ pub(crate) use game_state::FIFTY_MOVE_HALFMOVES;
 pub use game_state::{GameState, Outcome};
 pub use movegen::legal_moves;
 pub(crate) use movegen::{has_legal_move, legal_moves_into, noisy_moves, quiet_moves};
-pub use mv::{move_id, Move, MoveId, MoveList, MAX_MOVES};
+pub use mv::{Move, MoveList, MAX_MOVES};
 pub use notation::{fen_key_of, fen_of, parse_move, position_from_fen, uci_string, START_FEN};
 pub use position::{Position, UndoInfo};
 pub(crate) use tactics::{gives_check, is_noisy, least_valuable_attacker, piece_value};

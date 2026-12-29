@@ -6,7 +6,7 @@ use super::diagnostics::SearchDiagnostics;
 use super::options::DEFAULT_HASH_MB;
 use super::ordering::{ContinuationHistory, History, Killers};
 use super::transposition_table::Table;
-use crate::board::{legal_moves, move_id, GameState, Move};
+use crate::board::{GameState, Move};
 
 /// Per-thread heuristic state persisted across searches of the same game without holding an
 /// `Arc<Table>` clone (so `Memory::clear` always uses `Table::clear_mut`).
@@ -120,11 +120,7 @@ impl Memory {
             .table
             .probe(&state.key())
             .and_then(|entry| entry.best)
-            .and_then(|id| {
-                legal_moves(state.pos())
-                    .into_iter()
-                    .find(|&reply| move_id(reply) == id)
-            });
+            .filter(|&reply| state.pos().is_legal(reply));
         state.undo();
         reply
     }
@@ -145,7 +141,6 @@ mod tests {
     fn helpers_share_table_persist_across_searches_and_clear_with_memory() {
         let quiet = Move::quiet(Square::G1, Square::F3);
         let previous = Role::Knight.index() * 64 + Square::C6.index();
-        let id = move_id(quiet);
 
         let mut memory = Memory::new(1);
         let mut helpers = memory.take_helpers(3);
@@ -157,13 +152,13 @@ mod tests {
             .continuation_history
             .reward(Color::White, previous, previous, 3);
         helpers[1].killers.record(2, quiet);
-        let saved_history = helpers[1].history.score(Color::White, id);
+        let saved_history = helpers[1].history.score(Color::White, quiet);
         let saved_cont = helpers[1]
             .continuation_history
             .score(Color::White, previous, previous);
         assert!(saved_history > 0);
         assert!(saved_cont > 0);
-        assert_eq!(helpers[1].killers.get(2), &[id]);
+        assert_eq!(helpers[1].killers.get(2), &[quiet]);
 
         // Enter/leave round-trip shares the table while active and drops the clone on exit.
         let entered = helpers[1].enter(Arc::clone(&memory.table));
@@ -175,14 +170,14 @@ mod tests {
         memory.restore_helpers(helpers);
 
         let helpers = memory.take_helpers(3);
-        assert_eq!(helpers[1].history.score(Color::White, id), saved_history);
+        assert_eq!(helpers[1].history.score(Color::White, quiet), saved_history);
         assert_eq!(
             helpers[1]
                 .continuation_history
                 .score(Color::White, previous, previous),
             saved_cont
         );
-        assert_eq!(helpers[1].killers.get(2), &[id]);
+        assert_eq!(helpers[1].killers.get(2), &[quiet]);
 
         memory.restore_helpers(helpers);
         assert_eq!(Arc::strong_count(&memory.table), 1);
@@ -191,7 +186,7 @@ mod tests {
         let helpers = memory.take_helpers(3);
         assert_eq!(helpers.len(), 3);
         for helper in &helpers {
-            assert_eq!(helper.history.score(Color::White, id), 0);
+            assert_eq!(helper.history.score(Color::White, quiet), 0);
             assert_eq!(
                 helper
                     .continuation_history

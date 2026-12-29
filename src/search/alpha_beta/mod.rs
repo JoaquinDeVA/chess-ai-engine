@@ -28,9 +28,7 @@ use super::options::Options;
 #[cfg(test)]
 use super::scores::INFINITE;
 use super::scores::MATE;
-use crate::board::{
-    legal_moves, move_id, Color, GameState, Move, MoveId, MoveList, Outcome, Position,
-};
+use crate::board::{Color, GameState, Move, MoveList, Outcome, Position};
 use crate::eval::{Net, NetState, EVAL_LIMIT};
 use move_list::NodeMoves;
 use position::EvaluatedPosition;
@@ -85,7 +83,7 @@ impl Window {
 }
 
 /// A value and the best move found for it (`None` when the node has none to give).
-type NodeResult = (i32, Option<MoveId>);
+type NodeResult = (i32, Option<Move>);
 
 /// What the stages of one node need to know about how it was reached and who moves.
 #[derive(Clone, Copy)]
@@ -100,7 +98,7 @@ struct NodeContext {
     /// Whether the node may try the null move (not twice in a row).
     allow_null: bool,
     /// The move the transposition table remembers for the node, once it has been asked.
-    table_move: Option<MoveId>,
+    table_move: Option<Move>,
     /// The static value of the node, evaluated at most once for all the techniques that ask for it.
     static_value: Option<i32>,
 }
@@ -180,8 +178,8 @@ struct Search<'a, 'b> {
     root_rotation: usize,
     /// Deepest ply reached in this search (including quiescence).
     seldepth: usize,
-    /// Nodes spent under each root move, by move id (`None` for helper threads).
-    root_nodes: Option<&'a mut Vec<(MoveId, u64)>>,
+    /// Nodes spent under each root move (`None` for helper threads).
+    root_nodes: Option<&'a mut Vec<(Move, u64)>>,
     /// The line each node found best, the one of the root being the answer (`None` for helpers).
     pv: Option<&'a mut PrincipalVariation>,
     /// Reusable off-stack per-ply move and picker buffers (boxed for cheap 8-byte pop/push).
@@ -284,7 +282,7 @@ impl PlyScratch {
 pub(in crate::search) struct SearchScratch<'a> {
     net: NetState<'a>,
     pv: Option<PrincipalVariation>,
-    root_nodes: Option<Vec<(MoveId, u64)>>,
+    root_nodes: Option<Vec<(Move, u64)>>,
     #[allow(clippy::vec_box)]
     ply_pool: Vec<Box<PlyScratch>>,
     q_pool: Vec<MoveList>,
@@ -397,7 +395,7 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
         Some(root_nodes) => {
             let best_nodes: u64 = root_nodes
                 .iter()
-                .filter(|&&(id, _)| Some(id) == best)
+                .filter(|&&(m, _)| Some(m) == best)
                 .map(|&(_, n)| n)
                 .sum();
             best_nodes as f64 / nodes.max(1) as f64
@@ -414,7 +412,7 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
         }
         None => Vec::new(),
     };
-    let best = best.and_then(|id| legal_moves(&root).into_iter().find(|&m| move_id(m) == id));
+    let best = best.filter(|&m| root.is_legal(m));
     SearchResult {
         value,
         best,
@@ -427,16 +425,13 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
 }
 
 /// The moves of `line` played from `root`, up to the first that is not legal there.
-fn playable_line(root: &Position, line: &[MoveId]) -> Vec<Move> {
+fn playable_line(root: &Position, line: &[Move]) -> Vec<Move> {
     let mut position = root.clone();
     let mut moves = Vec::with_capacity(line.len());
-    for &id in line {
-        let Some(m) = legal_moves(&position)
-            .into_iter()
-            .find(|&m| move_id(m) == id)
-        else {
+    for &m in line {
+        if !position.is_legal(m) {
             break;
-        };
+        }
         position.make_move(m);
         moves.push(m);
     }

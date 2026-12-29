@@ -10,13 +10,13 @@
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 
 use super::scores::INFINITE;
-use crate::board::{Key, MoveId};
+use crate::board::{Key, Move};
 use crate::eval::EVAL_LIMIT;
 
-// The data word, from the low bit: the best move as `id + 1` (0 is "none"), the depth, the bound,
-// the age, the value (a signed 16 bits), the static evaluation as `eval + EVAL_OFFSET` (0 is
-// "none"), one unused bit and the validity bit.
-const _: () = assert!(MoveId::MAX.bits() < u16::MAX);
+// The data word, from the low bit: the best move as raw 16-bit `Move` (`Move::NONE = 0` is "none"),
+// the depth, the bound, the age, the value (a signed 16 bits), the static evaluation as
+// `eval + EVAL_OFFSET` (0 is "none"), one unused bit and the validity bit.
+const _: () = assert!(size_of::<Move>() == 2);
 // Every score of the search is within `±INFINITE`.
 const _: () = assert!(INFINITE <= i16::MAX as i32);
 const BEST_BITS: u32 = 16;
@@ -90,8 +90,8 @@ impl Bound {
 pub struct Entry {
     /// Value for the side to move of the position.
     pub value: i32,
-    /// Identity of the best move (see `board::MoveId`), if any.
-    pub best: Option<MoveId>,
+    /// Best move encoded as a compact 16-bit [`Move`], if any.
+    pub best: Option<Move>,
     pub depth: i32,
     pub flag: Bound,
     /// Static evaluation of the position, if it was computed.
@@ -275,7 +275,7 @@ impl Table {
         &self,
         key: Key,
         value: i32,
-        best: Option<MoveId>,
+        best: Option<Move>,
         depth: i32,
         original_window: (i32, i32),
         static_eval: Option<i32>,
@@ -389,15 +389,16 @@ fn write_slot(
     slot: &Slot,
     key: Key,
     value: i32,
-    best: Option<MoveId>,
+    best: Option<Move>,
     depth: i32,
     flag: Bound,
     age: u8,
     static_eval: Option<i32>,
 ) {
     debug_assert!(i16::try_from(value).is_ok(), "{value}");
+    debug_assert!(best.is_none_or(|m| !m.is_none()));
     let data = VALID
-        | best.map_or(0, |id| u64::from(id.bits()) + 1)
+        | best.map_or(0, |m| u64::from(m.raw()))
         | ((depth.clamp(0, BYTE as i32) as u64) << DEPTH_SHIFT)
         | ((flag as u64) << BOUND_SHIFT)
         | ((age as u64) << AGE_SHIFT)
@@ -430,7 +431,7 @@ fn decode(data: u64) -> (Entry, u8) {
         best: if best == 0 {
             None
         } else {
-            Some(MoveId::from_bits(best - 1))
+            Some(Move::from_raw(best))
         },
         depth: ((data >> DEPTH_SHIFT) & BYTE) as i32,
         flag: Bound::from_bits(data >> BOUND_SHIFT),
@@ -454,7 +455,7 @@ mod tests {
         table.store(
             key(1),
             -30_995,
-            Some(MoveId::from_bits(1234)),
+            Some(Move::from_raw(1234)),
             5,
             (-32_000, 32_000),
             None,
@@ -462,7 +463,7 @@ mod tests {
         let entry = table.probe(&key(1)).unwrap();
         assert_eq!(
             (entry.value, entry.best, entry.depth, entry.flag),
-            (-30_995, Some(MoveId::from_bits(1234)), 5, Bound::Exact)
+            (-30_995, Some(Move::from_raw(1234)), 5, Bound::Exact)
         );
         table.store(key(2), 90, None, 3, (-100, 50), None);
         let entry = table.probe(&key(2)).unwrap();
@@ -474,7 +475,7 @@ mod tests {
     fn the_extreme_values_do_not_spill_into_the_other_fields() {
         let table = Table::with_slots(4096);
         for value in [-INFINITE, -MATE, -1, 0, MATE, INFINITE] {
-            let best = Some(MoveId::MAX);
+            let best = Some(Move::from_raw(u16::MAX));
             let window = (-INFINITE - 1, INFINITE + 1);
             table.store(key(1), value, best, 255, window, None);
             let entry = table.probe(&key(1)).unwrap();
@@ -488,7 +489,7 @@ mod tests {
     #[test]
     fn the_static_eval_round_trips_and_survives_an_overwrite_without_one() {
         let table = Table::with_slots(4096);
-        let best = Some(MoveId::MAX);
+        let best = Some(Move::from_raw(u16::MAX));
         let window = (-INFINITE - 1, INFINITE + 1);
         let evals = [-EVAL_LIMIT, -1, 0, 1, EVAL_LIMIT].map(Some);
         for (n, eval) in std::iter::once(None).chain(evals).enumerate() {
@@ -596,7 +597,7 @@ mod tests {
     fn same_key_without_best_preserves_prior_best() {
         let table = Table::with_slots(1024);
         let k = key(99);
-        let best = Some(MoveId::from_bits(77));
+        let best = Some(Move::from_raw(77));
         table.store(k, 10, best, 4, (-100, 100), None);
         table.store(k, 25, None, 6, (-100, 100), None);
         let entry = table.probe(&k).unwrap();
@@ -616,7 +617,7 @@ mod tests {
                         table.store(
                             key(n),
                             expected(n),
-                            Some(MoveId::from_bits((n % 1000) as u16)),
+                            Some(Move::from_raw((n % 1000 + 1) as u16)),
                             (n % 30) as i32,
                             (-1000, 1000),
                             None,
@@ -624,7 +625,10 @@ mod tests {
                         let probe = (round * 31 + thread) % 5000;
                         if let Some(entry) = table.probe(&key(probe)) {
                             assert_eq!(entry.value, expected(probe));
-                            assert_eq!(entry.best, Some(MoveId::from_bits((probe % 1000) as u16)));
+                            assert_eq!(
+                                entry.best,
+                                Some(Move::from_raw((probe % 1000 + 1) as u16))
+                            );
                         }
                     }
                 });

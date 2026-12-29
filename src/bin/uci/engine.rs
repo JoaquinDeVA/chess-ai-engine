@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use chess_core::board::{legal_moves, move_id, uci_string, Color, MoveId, START_FEN};
+use chess_core::board::{legal_moves, uci_string, Color, Move, START_FEN};
 use chess_core::eval::{resolve_model_path, Net, NetState};
 use chess_core::knowledge::book::OpeningBook;
 use chess_core::search::{Memory, DEFAULT_HASH_MB};
@@ -386,25 +386,24 @@ impl UciEngine {
 
     /// The legal moves `searchmoves` names; `None` if it names none or the position is invalid
     /// (the search then answers with its own error).
-    fn moves_asked(&self, names: &[String]) -> Result<Option<Vec<MoveId>>, String> {
+    fn moves_asked(&self, names: &[String]) -> Result<Option<Vec<Move>>, String> {
         let Ok(state) = self.position.state() else {
             return Ok(None);
         };
         if names.is_empty() {
             return Ok(None);
         }
-        let ids: Vec<MoveId> = legal_moves(state.pos())
+        let moves: Vec<Move> = legal_moves(state.pos())
             .into_iter()
             .filter(|m| names.contains(&uci_string(*m)))
-            .map(move_id)
             .collect();
-        if ids.is_empty() {
+        if moves.is_empty() {
             return Err(format!(
                 "go searchmoves names no legal move: {}",
                 names.join(" ")
             ));
         }
-        Ok(Some(ids))
+        Ok(Some(moves))
     }
 
     fn stop_search(&self) {

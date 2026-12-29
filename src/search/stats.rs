@@ -41,7 +41,6 @@ pub struct Stats {
     pub completed_depth: usize,
     /// Value of the last completed iteration for the side to move (see `SearchResult::value`),
     /// `None` if no iteration was completed.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) value: Option<i32>,
     pub iterations: Vec<IterationInfo>,
     pub stop_reason: StopReason,

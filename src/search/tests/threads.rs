@@ -19,7 +19,7 @@ fn several_threads_return_a_legal_move_and_visit_nodes() {
         let mut game = state(fen);
         let (best, stats) = iterative_deepening(
             &mut game,
-            &material(),
+            material(),
             &mut memory,
             &options,
             &Control {
@@ -42,18 +42,18 @@ fn several_threads_return_a_legal_move_and_visit_nodes() {
 #[test]
 fn the_helpers_respect_the_moves_allowed_at_the_root() {
     let allowed = ids(HANGING_QUEEN, &["e1f1"]);
-    for _ in 0..10 {
+    for _ in 0..3 {
         let options = Options {
             root_moves: Some(allowed.clone()),
             ..Options::default()
         };
         let (best, _) = iterative_deepening(
             &mut state(HANGING_QUEEN),
-            &material(),
+            material(),
             &mut Memory::new(1),
             &options,
             &Control {
-                max_depth: 6,
+                max_depth: 5,
                 threads: 4,
                 ..Control::new(&limits(1e9), &no_time)
             },

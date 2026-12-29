@@ -1,12 +1,12 @@
 //! The quiescence search: at the horizon, only captures and promotions that do not lose material.
 
-use shakmaty::{Move, MoveList, Position};
+use shakmaty::{Move, Position};
 
 use super::principal_variation::MAX_PLY;
 use super::{NodeContext, Search, Window};
 #[cfg(feature = "search-diagnostics")]
 use crate::board::has_legal_move;
-use crate::board::{legal_moves, noisy_moves};
+use crate::board::{legal_moves_into, noisy_moves};
 use crate::search::ordering::{see_ge, NoisyPicker};
 use crate::search::scores::INFINITE;
 
@@ -29,14 +29,19 @@ impl Search<'_, '_> {
             return self.static_value();
         }
         if context.in_check {
-            let mut evasions = legal_moves(self.position.pos());
-            if let Some(value) = self.finished_game_value(&evasions, context.ply) {
-                return value;
-            }
-            // Captures and promotions first; the quiet evasions keep their order.
-            let mut ordered = NoisyPicker::unscored(&mut evasions);
-            ordered.score();
-            return self.search_horizon(window, plies_left, context, &mut ordered, -INFINITE);
+            let mut evasions = self.q_pool.pop().unwrap_or_default();
+            evasions.clear();
+            legal_moves_into(self.position.pos(), &mut evasions);
+            let result = if let Some(value) = self.finished_game_value(&evasions, context.ply) {
+                value
+            } else {
+                // Captures and promotions first; the quiet evasions keep their order.
+                let mut ordered = NoisyPicker::unscored(&mut evasions);
+                ordered.score();
+                self.search_horizon(window, plies_left, context, &mut ordered, -INFINITE)
+            };
+            self.q_pool.push(evasions);
+            return result;
         }
         if self.position.is_drawn_out_of_check() {
             #[cfg(feature = "search-diagnostics")]
@@ -50,11 +55,14 @@ impl Search<'_, '_> {
         if plies_left == 0 || window.raise(value) {
             return value;
         }
-        let mut moves = MoveList::new();
+        let mut moves = self.q_pool.pop().unwrap_or_default();
+        moves.clear();
         noisy_moves(self.position.pos(), &mut moves);
         let mut noisy = NoisyPicker::unscored(&mut moves);
         noisy.score();
-        self.search_horizon(window, plies_left, context, &mut noisy, value)
+        let result = self.search_horizon(window, plies_left, context, &mut noisy, value);
+        self.q_pool.push(moves);
+        result
     }
 
     /// The best of `best_value` and the values of the `candidates`. They come by reference so a
@@ -78,6 +86,9 @@ impl Search<'_, '_> {
             let child = NodeContext::new(&self.position, context.ply + 1, in_check);
             let value = -self.quiescence(window.child(), plies_left.saturating_sub(1), &child);
             self.position.undo(undo);
+            if self.budget.truncated {
+                return best_value;
+            }
             best_value = best_value.max(value);
             if window.raise(best_value) {
                 break;

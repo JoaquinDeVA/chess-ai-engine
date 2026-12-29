@@ -98,13 +98,18 @@ impl Search<'_, '_> {
         picker.replace_with(ordered);
     }
 
-    /// Complete the moves of a node that listed its captures alone.
+    /// Complete the moves of a node that listed its captures alone, reusing `quiets`.
     #[inline(never)]
-    pub(super) fn add_quiet_moves(&self, context: &NodeContext, node_moves: &mut NodeMoves) {
-        let mut quiets = MoveList::new();
-        quiet_moves(self.position.pos(), &mut quiets);
+    pub(super) fn add_quiet_moves(
+        &self,
+        context: &NodeContext,
+        node_moves: &mut NodeMoves,
+        quiets: &mut MoveList,
+    ) {
+        quiets.clear();
+        quiet_moves(self.position.pos(), quiets);
         node_moves.picker.add_quiets(
-            &quiets,
+            quiets,
             &node_moves.killers,
             (&self.memory.history, context.mover),
             context
@@ -130,13 +135,13 @@ mod tests {
         helper_root: bool,
         table_move: Option<MoveId>,
     ) -> MoveList {
-        let net = material();
-        let mut net_state = NetState::new(&net, game.pos());
-        let mut memory = Memory::default();
+        let mut net_state = NetState::new(material(), game.pos());
+        let mut memory = Memory::new(1);
         let options = Options::default();
         let time = limits(f64::INFINITY);
         let control = Control::new(&time, &no_time);
         let mut ply_pool = Vec::new();
+        let mut q_pool = Vec::new();
         let root_turn = game.turn();
         let search = Search {
             position: EvaluatedPosition::from_net_state(game, &mut net_state),
@@ -154,6 +159,7 @@ mod tests {
             root_nodes: None,
             pv: None,
             ply_pool: &mut ply_pool,
+            q_pool: &mut q_pool,
         };
         search.apply_listed_root(picker, false, helper_root, table_move);
         let pos = search.position.pos();
@@ -162,7 +168,7 @@ mod tests {
 
     fn base_picker(game: &GameState) -> (MovePicker, MoveList) {
         let moves = legal_moves(game.pos());
-        let memory = Memory::default();
+        let memory = Memory::new(1);
         let mut picker = MovePicker::empty();
         picker.fill(&moves, &[], None, (&memory.history, game.turn()), None);
         let pos = game.pos();

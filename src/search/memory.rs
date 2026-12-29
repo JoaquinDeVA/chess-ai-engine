@@ -10,6 +10,53 @@ use super::ordering::{ContinuationHistory, History, Killers};
 use super::transposition_table::Table;
 use crate::board::{legal_moves, move_id, GameState};
 
+/// Per-thread heuristic state persisted across searches of the same game without holding an
+/// `Arc<Table>` clone (so `Memory::clear` always uses `Table::clear_mut`).
+pub(super) struct WorkerMemory {
+    pub(super) killers: Killers,
+    pub(super) history: History,
+    pub(super) continuation_history: ContinuationHistory,
+    pub(super) diagnostics: SearchDiagnostics,
+}
+
+impl WorkerMemory {
+    fn from_history(history: History) -> WorkerMemory {
+        WorkerMemory {
+            killers: Killers::default(),
+            history,
+            continuation_history: ContinuationHistory::default(),
+            diagnostics: SearchDiagnostics::default(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.killers.clear();
+        self.history.clear();
+        self.continuation_history.clear();
+    }
+
+    /// Build a temporary `Memory` sharing `table` for the duration of a single helper search,
+    /// moving this worker's heuristics in without cloning.
+    pub(super) fn enter(&mut self, table: Arc<Table>) -> Memory {
+        Memory {
+            table,
+            killers: std::mem::take(&mut self.killers),
+            history: std::mem::take(&mut self.history),
+            continuation_history: std::mem::take(&mut self.continuation_history),
+            diagnostics: std::mem::take(&mut self.diagnostics),
+            helpers: Vec::new(),
+        }
+    }
+
+    /// Move heuristics back from `memory` after a helper search finishes.
+    pub(super) fn leave(&mut self, memory: Memory) {
+        self.killers = memory.killers;
+        self.history = memory.history;
+        self.continuation_history = memory.continuation_history;
+        self.diagnostics = memory.diagnostics;
+    }
+}
+
 /// What a game keeps between two moves: the transposition table, the killer moves, the history
 /// and continuation history.
 pub struct Memory {
@@ -19,8 +66,8 @@ pub struct Memory {
     pub(super) history: History,
     pub(super) continuation_history: ContinuationHistory,
     pub(super) diagnostics: SearchDiagnostics,
-    /// Persistent memories of helper threads, kept flat and reused across searches.
-    helpers: Vec<Memory>,
+    /// Persistent heuristics of helper threads, kept flat without holding `Arc<Table>` clones.
+    helpers: Vec<WorkerMemory>,
 }
 
 impl Memory {
@@ -51,36 +98,20 @@ impl Memory {
         self.history.clear();
         self.continuation_history.clear();
         for helper in &mut self.helpers {
-            helper.killers.clear();
-            helper.history.clear();
-            helper.continuation_history.clear();
+            helper.clear();
         }
     }
 
-    /// The memory of a helper thread: the same table, a private copy of the history and fresh
-    /// continuation history, killers and counters (zero cross-core write contention on cutoffs).
-    pub(super) fn for_helper(&self) -> Memory {
-        Memory {
-            table: self.table.clone(),
-            killers: Killers::default(),
-            history: self.history.clone(),
-            continuation_history: ContinuationHistory::default(),
-            diagnostics: SearchDiagnostics::default(),
-            helpers: Vec::new(),
-        }
-    }
-
-    /// Takes `count` helper memories sharing `self.table`, keeping reused helpers' heuristics warm.
-    pub(super) fn take_helpers(&mut self, count: usize) -> Vec<Memory> {
+    /// Takes `count` helper heuristic stores, keeping reused helpers' heuristics warm.
+    pub(super) fn take_helpers(&mut self, count: usize) -> Vec<WorkerMemory> {
         let mut helpers = std::mem::take(&mut self.helpers);
-        helpers.retain(|helper| Arc::ptr_eq(&helper.table, &self.table));
         helpers.truncate(count);
-        helpers.resize_with(count, || self.for_helper());
+        helpers.resize_with(count, || WorkerMemory::from_history(self.history.clone()));
         helpers
     }
 
-    /// Stores helper memories for reuse on subsequent searches of the same game.
-    pub(super) fn restore_helpers(&mut self, helpers: Vec<Memory>) {
+    /// Stores helper heuristic stores for reuse on subsequent searches of the same game.
+    pub(super) fn restore_helpers(&mut self, helpers: Vec<WorkerMemory>) {
         self.helpers = helpers;
     }
 
@@ -134,10 +165,7 @@ mod tests {
         let mut memory = Memory::new(1);
         let mut helpers = memory.take_helpers(3);
         assert_eq!(helpers.len(), 3);
-        for helper in &helpers {
-            assert!(Arc::ptr_eq(&helper.table, &memory.table));
-            assert!(helper.helpers.is_empty());
-        }
+        assert_eq!(Arc::strong_count(&memory.table), 1);
 
         helpers[1].history.reward(Color::White, &quiet, 4);
         helpers[1]
@@ -152,6 +180,13 @@ mod tests {
         assert!(saved_cont > 0);
         assert_eq!(helpers[1].killers.get(2), &[id]);
 
+        // Enter/leave round-trip shares the table while active and drops the clone on exit.
+        let entered = helpers[1].enter(Arc::clone(&memory.table));
+        assert!(Arc::ptr_eq(&entered.table, &memory.table));
+        assert_eq!(Arc::strong_count(&memory.table), 2);
+        helpers[1].leave(entered);
+        assert_eq!(Arc::strong_count(&memory.table), 1);
+
         memory.restore_helpers(helpers);
 
         let helpers = memory.take_helpers(3);
@@ -165,12 +200,12 @@ mod tests {
         assert_eq!(helpers[1].killers.get(2), &[id]);
 
         memory.restore_helpers(helpers);
+        assert_eq!(Arc::strong_count(&memory.table), 1);
         memory.clear();
 
         let helpers = memory.take_helpers(3);
         assert_eq!(helpers.len(), 3);
         for helper in &helpers {
-            assert!(Arc::ptr_eq(&helper.table, &memory.table));
             assert_eq!(helper.history.score(Color::White, id), 0);
             assert_eq!(
                 helper

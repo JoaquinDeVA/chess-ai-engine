@@ -9,10 +9,10 @@ use crate::search::{alpha_beta, Control, Options};
 fn the_root_searches_when_a_move_can_repeat_a_third_time() {
     let shuffle = ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1"];
     let mut state = GameState::from_moves(START_FEN, &shuffle.map(String::from)).unwrap();
-    let mut memory = crate::search::Memory::default();
+    let mut memory = crate::search::Memory::new(1);
     let result = alpha_beta(
         &mut state,
-        &material(),
+        material(),
         &mut memory,
         &Options::default(),
         1,
@@ -37,10 +37,10 @@ fn a_repetition_the_opponent_would_not_choose_is_not_a_draw() {
         &shuffle.map(String::from),
     )
     .unwrap();
-    let mut memory = crate::search::Memory::default();
+    let mut memory = crate::search::Memory::new(1);
     let result = alpha_beta(
         &mut state,
-        &material(),
+        material(),
         &mut memory,
         &Options::default(),
         3,
@@ -68,7 +68,7 @@ fn under_a_repetition_the_table_orders_the_node_and_does_not_cut_it() {
         .find(|m| uci_string(m) == "h2h4")
         .unwrap();
     let search = |state: &mut GameState| {
-        let mut memory = Memory::default();
+        let mut memory = Memory::new(1);
         memory.table.store(
             state.key(),
             500,
@@ -79,7 +79,7 @@ fn under_a_repetition_the_table_orders_the_node_and_does_not_cut_it() {
         );
         alpha_beta(
             state,
-            &material(),
+            material(),
             &mut memory,
             &Options::default(),
             1,

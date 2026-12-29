@@ -6,6 +6,12 @@ mod lazy_smp;
 mod voting;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::Arc;
+
+/// Aligns a shared atomic to its own 64-byte cache line to avoid false sharing across Lazy SMP
+/// threads.
+#[repr(align(64))]
+struct CachePadded<T>(T);
 
 use shakmaty::Move;
 
@@ -45,40 +51,52 @@ pub fn iterative_deepening(
     // Helpers fill the shared table and vote on the main thread's move at the end, so the result
     // can depend on how the threads interleave. They stop when the main thread is done, also if it
     // panics; a helper that panics only loses its vote and its nodes.
-    let stop = AtomicBool::new(false);
-    let main_depth = AtomicUsize::new(0);
+    let stop = CachePadded(AtomicBool::new(false));
+    let main_depth = CachePadded(AtomicUsize::new(0));
     // Running count of the helpers' nodes, only for the progress reports.
-    let helper_nodes = AtomicU64::new(0);
+    let helper_nodes = CachePadded(AtomicU64::new(0));
     let mut helper_memories = memory.take_helpers(control.threads - 1);
+    let shared_table = Arc::clone(&memory.table);
     let (best, mut stats, helped) = std::thread::scope(|scope| {
         let helpers: Vec<_> = (1..control.threads)
             .zip(helper_memories.iter_mut())
-            .map(|(number, own_memory)| {
+            .map(|(number, own_worker)| {
                 let mut copy = state.clone();
+                let table = Arc::clone(&shared_table);
                 let helper_control = Control {
-                    stop: Some(&stop),
+                    stop: Some(&stop.0),
                     report: None,
                     ..*control
                 };
                 let role = Helper {
                     number,
-                    main_depth: &main_depth,
-                    helper_nodes: Some(&helper_nodes),
+                    main_depth: &main_depth.0,
+                    helper_nodes: &helper_nodes.0,
                 };
                 scope.spawn(move || {
-                    helper(&mut copy, net, own_memory, options, &helper_control, &role)
+                    let mut own_memory = own_worker.enter(table);
+                    let result = helper(
+                        &mut copy,
+                        net,
+                        &mut own_memory,
+                        options,
+                        &helper_control,
+                        &role,
+                    );
+                    own_worker.leave(own_memory);
+                    result
                 })
             })
             .collect();
-        let raise_stop = StopOnDrop(&stop);
+        let raise_stop = StopOnDrop(&stop.0);
         let (best, stats) = deepen(
             state,
             net,
             memory,
             options,
             control,
-            Some(&main_depth),
-            Some(&helper_nodes),
+            Some(&main_depth.0),
+            Some(&helper_nodes.0),
         );
         drop(raise_stop);
         let helped: Vec<_> = helpers

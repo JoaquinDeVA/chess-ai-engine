@@ -3,8 +3,7 @@
 use shakmaty::{Move, MoveList};
 
 use super::child_search::Reducible;
-use super::move_list::NodeMoves;
-use super::{NodeContext, NodeResult, Search, Window};
+use super::{NodeContext, NodeResult, PlyScratch, Search, Window};
 use crate::board::{gives_check, is_noisy, move_id};
 use crate::eval::EVAL_LIMIT;
 use crate::search::ordering::piece_to;
@@ -17,12 +16,16 @@ impl Search<'_, '_> {
     pub(super) fn search_moves(
         &mut self,
         context: &mut NodeContext,
-        node_moves: &mut NodeMoves,
-        failed: &mut MoveList,
+        buf: &mut PlyScratch,
         mut window: Window,
         depth_remaining: i32,
         allow_futility: bool,
     ) -> NodeResult {
+        let PlyScratch {
+            moves: scratch_moves,
+            node_moves,
+            failed,
+        } = buf;
         let (ply, mover) = (context.ply, context.mover);
         let mut best_value = -INFINITE;
         let mut best_move = None;
@@ -32,7 +35,7 @@ impl Search<'_, '_> {
                 if !node_moves.picker.awaits_quiets() {
                     break;
                 }
-                self.add_quiet_moves(context, node_moves);
+                self.add_quiet_moves(context, node_moves, scratch_moves);
                 continue;
             };
             let killers = &node_moves.killers;
@@ -125,20 +128,22 @@ impl Search<'_, '_> {
         if !is_noisy(m) {
             self.memory.killers.record(ply, *m);
             self.memory.history.reward(mover, m, depth_remaining);
-            for tried in failed {
-                self.memory.history.penalize(mover, tried, depth_remaining);
-            }
             if let Some(previous) = context.previous_piece_to {
                 self.memory
                     .continuation_history
                     .reward(mover, previous, m, depth_remaining);
                 for tried in failed {
+                    self.memory.history.penalize(mover, tried, depth_remaining);
                     self.memory.continuation_history.penalize(
                         mover,
                         previous,
                         tried,
                         depth_remaining,
                     );
+                }
+            } else {
+                for tried in failed {
+                    self.memory.history.penalize(mover, tried, depth_remaining);
                 }
             }
         }
@@ -160,7 +165,7 @@ mod tests {
         // Rxa2 allows Re1 mate; the quiet moves that avoid it must still be searched.
         let mut state = state("4r1k1/8/8/8/8/8/p4PPP/R5K1 w - - 0 1");
         let net = material();
-        let mut memory = Memory::default();
+        let mut memory = Memory::new(1);
         let options = Options {
             quiescence_plies: 0,
             ..Options::default()
@@ -179,9 +184,10 @@ mod tests {
             .store(state.key(), 0, Some(mate), 0, (-INFINITE, INFINITE), None);
         state.undo();
 
-        let mut net_state = crate::eval::NetState::new(&net, state.pos());
+        let mut net_state = crate::eval::NetState::new(net, state.pos());
         let mut pv = PrincipalVariation::new();
         let mut ply_pool = Vec::new();
+        let mut q_pool = Vec::new();
         let root_turn = state.turn();
         let mut search = Search {
             position: EvaluatedPosition::from_net_state(&mut state, &mut net_state),
@@ -199,6 +205,7 @@ mod tests {
             root_nodes: None,
             pv: Some(&mut pv),
             ply_pool: &mut ply_pool,
+            q_pool: &mut q_pool,
         };
         // A window far above any material value: every quiet move looks futile.
         let window = Window {

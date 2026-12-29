@@ -40,8 +40,8 @@ fn the_quiescence_sees_mate_and_stalemate_without_listing_the_moves_first() {
     };
     let stalemate = alpha_beta(
         &mut state(fen),
-        &material(),
-        &mut Memory::default(),
+        material(),
+        &mut Memory::new(1),
         &options,
         1,
         &Control::new(&limits(f64::INFINITY), &no_time),
@@ -54,10 +54,10 @@ fn an_entry_that_the_fifty_move_clock_could_change_is_not_stored() {
     let stored = |fen: &str| {
         let mut game = state(fen);
         let key = game.key();
-        let mut memory = Memory::default();
+        let mut memory = Memory::new(1);
         alpha_beta(
             &mut game,
-            &material(),
+            material(),
             &mut memory,
             &Options::default(),
             4,
@@ -80,8 +80,8 @@ fn the_state_is_restored_after_every_search() {
     };
     alpha_beta(
         &mut game,
-        &material(),
-        &mut Memory::default(),
+        material(),
+        &mut Memory::new(1),
         &options,
         3,
         &Control::new(&limits(f64::INFINITY), &no_time),
@@ -106,20 +106,32 @@ fn quiescence_sees_the_recapture_at_the_horizon() {
 #[test]
 fn a_table_filled_by_a_search_of_one_colour_serves_the_other() {
     // White is a queen up. Black searches first, then White searches the position after Black's
-    // move with the same table.
+    // move with the same table and must reuse the cached entry (fewer nodes than a cold table).
     let fen = "4k3/8/8/8/8/8/8/Q3K3 b - - 0 1";
-    let mut memory = Memory::default();
+    let mut memory = Memory::new(1);
     let mut game = state(fen);
-    let mut look = |game: &mut _, depth| {
+    let look = |game: &mut _, mem: &mut Memory, depth| {
         let options = Options::default();
         let limits = limits(f64::INFINITY);
         let control = Control::new(&limits, &no_time);
-        alpha_beta(game, &material(), &mut memory, &options, depth, &control)
+        alpha_beta(game, material(), mem, &options, depth, &control)
     };
-    let black = look(&mut game, 7);
+    let black = look(&mut game, &mut memory, 7);
     assert!(black.value < 0, "{}", black.value);
     let reply = uci_string(&black.best.unwrap());
     let mut next = GameState::from_moves(fen, &[reply]).unwrap();
-    let white = look(&mut next, 3);
+    assert!(
+        memory.table.probe(&next.key()).is_some(),
+        "black's search should populate the child position in the shared table"
+    );
+    let white = look(&mut next, &mut memory, 3);
+    let mut cold = Memory::new(1);
+    let white_cold = look(&mut next, &mut cold, 3);
     assert!(white.value > 0, "{}", white.value);
+    assert!(
+        white.nodes < white_cold.nodes,
+        "warm table ({}) should visit fewer nodes than cold ({})",
+        white.nodes,
+        white_cold.nodes
+    );
 }

@@ -43,6 +43,41 @@ impl Search<'_, '_> {
         context.table_move = probe.table_move;
         context.static_value = probe.static_eval;
         let repetitions_before = self.memory.diagnostics.repetition_draws;
+        // Inner nodes out of check with no repetition: settle draws, budget, RFP and NMP before
+        // borrowing a `PlyScratch`, so early cutoffs and horizon nodes never touch the pool.
+        let deferred = depth_remaining > 0 && ply > 0 && !in_check && !self.position.has_repeated();
+        if deferred {
+            let pos = self.position.pos();
+            if pos.is_insufficient_material() || pos.halfmoves() >= FIFTY_MOVE_HALFMOVES {
+                return (self.terminal_value(Outcome::Drawn, ply), None);
+            }
+            if self.budget.out_of_budget() {
+                self.budget.truncated = true;
+                return (self.static_value(), None);
+            }
+            if let Some(value) = self.reverse_futility_value(&mut context, depth_remaining, window)
+            {
+                return (value, None);
+            }
+            if let Some(cut) = self.null_move_cut(&mut context, depth_remaining, window.beta) {
+                self.store_null_move_cut(
+                    cut,
+                    depth_remaining,
+                    window.beta,
+                    ply,
+                    probe.fifty_move_safe,
+                    repetitions_before,
+                    context.static_value,
+                );
+                return cut;
+            }
+        } else if depth_remaining <= 0 && self.options.quiescence_plies > 0 {
+            return (
+                self.quiescence(window, self.options.quiescence_plies, &context),
+                None,
+            );
+        }
+
         let mut buf = self.ply_pool.pop().unwrap_or_else(PlyScratch::new_boxed);
         buf.clear();
         let result = self.node_with_scratch(
@@ -50,6 +85,7 @@ impl Search<'_, '_> {
             original_window,
             depth_remaining,
             context,
+            deferred,
             probe.fifty_move_safe,
             repetitions_before,
             &mut buf,
@@ -59,45 +95,74 @@ impl Search<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn store_null_move_cut(
+        &mut self,
+        cut: NodeResult,
+        depth_remaining: i32,
+        beta: i32,
+        ply: i32,
+        fifty_move_safe: bool,
+        repetitions_before: u64,
+        static_value: Option<i32>,
+    ) {
+        if !self.budget.truncated && fifty_move_safe && !self.is_restricted_root(ply) {
+            self.store_result(
+                cut,
+                depth_remaining,
+                Window {
+                    alpha: beta - NULL_WINDOW_WIDTH,
+                    beta,
+                },
+                ply,
+                repetitions_before,
+                static_value,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn node_with_scratch(
         &mut self,
         window: Window,
         original_window: Window,
         depth_remaining: i32,
         mut context: NodeContext,
+        deferred: bool,
         fifty_move_safe: bool,
         repetitions_before: u64,
         buf: &mut PlyScratch,
     ) -> NodeResult {
-        let (ply, in_check) = (context.ply, context.in_check);
-
-        // Inner nodes out of check with no repetition: the draws that need no moves now, the
-        // legal moves (and stalemate) only after reverse futility and the null move.
-        let deferred = depth_remaining > 0 && ply > 0 && !in_check && !self.position.has_repeated();
-        if let Some(value) =
-            self.value_before_moves(deferred, window, depth_remaining, &context, &mut buf.moves)
-        {
-            return (value, None);
-        }
-
-        if let Some(value) = self.reverse_futility_value(&mut context, depth_remaining, window) {
-            return (value, None);
-        }
-        if let Some(cut) = self.null_move_cut(&mut context, depth_remaining, window.beta) {
-            if !self.budget.truncated && fifty_move_safe && !self.is_restricted_root(ply) {
-                self.store_result(
+        let ply = context.ply;
+        if !deferred {
+            legal_moves_into(self.position.pos(), &mut buf.moves);
+            if let Some(value) = self.finished_game_value(&buf.moves, ply) {
+                return (value, None);
+            }
+            if depth_remaining <= 0 {
+                return (self.static_value(), None);
+            }
+            // Checked after the horizon test so a cut never hides a quiescence value, and before any
+            // move is searched so a cut node stores nothing in the table.
+            if self.budget.out_of_budget() {
+                self.budget.truncated = true;
+                return (self.static_value(), None);
+            }
+            if let Some(value) = self.reverse_futility_value(&mut context, depth_remaining, window)
+            {
+                return (value, None);
+            }
+            if let Some(cut) = self.null_move_cut(&mut context, depth_remaining, window.beta) {
+                self.store_null_move_cut(
                     cut,
                     depth_remaining,
-                    Window {
-                        alpha: window.beta - NULL_WINDOW_WIDTH,
-                        beta: window.beta,
-                    },
+                    window.beta,
                     ply,
+                    fifty_move_safe,
                     repetitions_before,
                     context.static_value,
                 );
+                return cut;
             }
-            return cut;
         }
         // One ply from the horizon most nodes cut on a capture, so the captures are listed
         // alone and the quiet moves only if none cuts. Only there: the children are quiescence
@@ -123,14 +188,7 @@ impl Search<'_, '_> {
         let depth_remaining =
             internal_iterative_reduction(depth_remaining, ply, context.table_move);
         let allow_futility = self.can_futility(&context, depth_remaining, window);
-        let result = self.search_moves(
-            &mut context,
-            &mut buf.node_moves,
-            &mut buf.failed,
-            window,
-            depth_remaining,
-            allow_futility,
-        );
+        let result = self.search_moves(&mut context, buf, window, depth_remaining, allow_futility);
         // A cut search has partial values, so it must not be stored as if it were exact; nor
         // does a restricted root, whose value is that of a subset of the moves.
         if !self.budget.truncated && fifty_move_safe && !self.is_restricted_root(ply) {
@@ -144,42 +202,6 @@ impl Search<'_, '_> {
             );
         }
         result
-    }
-
-    /// The value of a node that ends before its moves are searched: a finished game, the horizon,
-    /// or the clock. Unless `deferred`, an inner node that goes on has its legal moves in `moves`.
-    fn value_before_moves(
-        &mut self,
-        deferred: bool,
-        window: Window,
-        depth_remaining: i32,
-        context: &NodeContext,
-        moves: &mut MoveList,
-    ) -> Option<i32> {
-        if deferred {
-            let pos = self.position.pos();
-            if pos.is_insufficient_material() || pos.halfmoves() >= FIFTY_MOVE_HALFMOVES {
-                return Some(self.terminal_value(Outcome::Drawn, context.ply));
-            }
-        } else if depth_remaining <= 0 && self.options.quiescence_plies > 0 {
-            let plies = self.options.quiescence_plies;
-            return Some(self.quiescence(window, plies, context));
-        } else {
-            legal_moves_into(self.position.pos(), moves);
-            if let Some(value) = self.finished_game_value(moves, context.ply) {
-                return Some(value);
-            }
-            if depth_remaining <= 0 {
-                return Some(self.static_value());
-            }
-        }
-        // Checked after the horizon test so a cut never hides a quiescence value, and before any
-        // move is searched so a cut node stores nothing in the table.
-        if self.budget.out_of_budget() {
-            self.budget.truncated = true;
-            return Some(self.static_value());
-        }
-        None
     }
 
     /// Value of a node whose game is over (mate, stalemate, draw), `None` if it goes on.

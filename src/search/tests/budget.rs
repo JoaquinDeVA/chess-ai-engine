@@ -37,10 +37,10 @@ fn a_ponderhit_counts_a_long_ponder_as_part_of_the_move() {
 
 #[test]
 fn a_search_cut_by_the_clock_stores_nothing() {
-    let mut memory = Memory::default();
+    let mut memory = Memory::new(1);
     let result = alpha_beta(
         &mut state(START),
-        &material(),
+        material(),
         &mut memory,
         &Options::default(),
         3,

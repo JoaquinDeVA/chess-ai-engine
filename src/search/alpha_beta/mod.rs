@@ -186,6 +186,8 @@ struct Search<'a, 'b> {
     pv: Option<&'a mut PrincipalVariation>,
     /// Reusable off-stack per-ply move and picker buffers.
     ply_pool: &'a mut Vec<Box<PlyScratch>>,
+    /// Reusable off-stack move lists for quiescence nodes, indexed by recursion depth.
+    q_pool: &'a mut Vec<MoveList>,
 }
 
 impl Search<'_, '_> {
@@ -283,6 +285,7 @@ pub(in crate::search) struct SearchScratch<'a> {
     pv: Option<PrincipalVariation>,
     root_nodes: Option<Vec<(MoveId, u64)>>,
     ply_pool: Vec<Box<PlyScratch>>,
+    q_pool: Vec<MoveList>,
 }
 
 impl<'a> SearchScratch<'a> {
@@ -293,6 +296,7 @@ impl<'a> SearchScratch<'a> {
             pv: track_pv.then(PrincipalVariation::new),
             root_nodes: track_pv.then(Vec::new),
             ply_pool: (0..16).map(|_| PlyScratch::new_boxed()).collect(),
+            q_pool: (0..8).map(|_| MoveList::new()).collect(),
         }
     }
 }
@@ -364,6 +368,7 @@ pub(in crate::search) fn rotated_alpha_beta_with_scratch(
             root_nodes: scratch.root_nodes.as_mut(),
             pv: scratch.pv.as_mut(),
             ply_pool: &mut scratch.ply_pool,
+            q_pool: &mut scratch.q_pool,
         };
         let context = NodeContext::new(&search.position, 0, root.is_check());
         let outcome = search.node(
@@ -446,10 +451,9 @@ mod tests {
 
         for contempt in [0, 25, -15] {
             for max_depth in [0, 1] {
-                let mut memory = Memory::default();
+                let mut memory = Memory::new(1);
                 let options = Options::default().with_contempt(contempt);
-                let result =
-                    alpha_beta(&mut game, &net, &mut memory, &options, max_depth, &control);
+                let result = alpha_beta(&mut game, net, &mut memory, &options, max_depth, &control);
                 assert_eq!(
                     result.value, -contempt,
                     "contempt={contempt}, max_depth={max_depth}"
@@ -458,10 +462,11 @@ mod tests {
         }
 
         let mut game_black = state("4k3/8/8/8/8/8/8/4K3 b - - 0 1");
-        let mut net_state = NetState::new(&net, game_black.pos());
-        let mut memory = Memory::default();
+        let mut net_state = NetState::new(net, game_black.pos());
+        let mut memory = Memory::new(1);
         let options = Options::default().with_contempt(25);
         let mut ply_pool = Vec::new();
+        let mut q_pool = Vec::new();
         let search = Search {
             position: EvaluatedPosition::from_net_state(&mut game_black, &mut net_state),
             memory: &mut memory,
@@ -478,6 +483,7 @@ mod tests {
             root_nodes: None,
             pv: None,
             ply_pool: &mut ply_pool,
+            q_pool: &mut q_pool,
         };
         assert_eq!(search.draw_value(), 25);
     }

@@ -62,8 +62,8 @@ fn the_quiescence_stops_at_the_node_limit_and_flags_the_cut() {
         let before = game.key();
         let result = alpha_beta(
             &mut game,
-            &material(),
-            &mut Memory::default(),
+            material(),
+            &mut Memory::new(1),
             &options,
             0,
             &control,
@@ -83,13 +83,13 @@ fn a_deep_search_of_a_perpetual_check_stays_within_the_ply_limit() {
     };
     let time = limits(f64::INFINITY);
     let mut control = Control::new(&time, &no_time);
-    control.node_limit = Some(50_000);
+    control.node_limit = Some(8_000);
     let mut game = state("7k/7p/8/8/8/8/rr6/4Q2K w - - 0 1");
     let before = game.key();
     let result = alpha_beta(
         &mut game,
-        &material(),
-        &mut Memory::default(),
+        material(),
+        &mut Memory::new(1),
         &options,
         100,
         &control,

@@ -105,12 +105,13 @@ impl MovePicker {
         for m in moves.iter().filter(|m| is_noisy(m)) {
             if table_id.is_some_and(|id| id == move_id(m)) {
                 self.table_move = Some(*m);
+                continue;
             }
             self.push(*m, mvv_lva_score(m));
         }
         self.captures_end = self.moves.len();
         self.killers_end = self.captures_end;
-        self.push_quiets(
+        self.push_quiets::<true>(
             moves,
             killers,
             table_id,
@@ -121,7 +122,7 @@ impl MovePicker {
 
     /// The quiet moves of `moves`, in one pass: the few killers are swapped in front of the
     /// others, whose place in the list does not matter because their keys never tie.
-    fn push_quiets(
+    fn push_quiets<const FILTER_NOISY: bool>(
         &mut self,
         moves: &[Move],
         killers: &[MoveId],
@@ -129,10 +130,15 @@ impl MovePicker {
         (history, color): (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) {
-        for m in moves.iter().filter(|m| !is_noisy(m)) {
+        for m in moves {
+            if FILTER_NOISY && is_noisy(m) {
+                continue;
+            }
+            debug_assert!(!is_noisy(m));
             let id = move_id(m);
             if table_id == Some(id) {
                 self.table_move = Some(*m);
+                continue;
             }
             if killers.contains(&id) {
                 self.moves.push(*m);
@@ -161,7 +167,7 @@ impl MovePicker {
         matches!(self.stage, Stage::AwaitingQuiets)
     }
 
-    /// Add the quiet moves among `moves` (all the legal moves) to a picker filled without them and
+    /// Add the quiet moves (already filtered to non-noisy) to a picker filled without them and
     /// without a table move. The order is that of a picker filled with every move only if the
     /// history has not changed since.
     pub fn add_quiets(
@@ -171,7 +177,7 @@ impl MovePicker {
         history: (&History, Color),
         continuation_history: Option<(&ContinuationHistory, usize)>,
     ) {
-        self.push_quiets(moves, killers, None, history, continuation_history);
+        self.push_quiets::<false>(moves, killers, None, history, continuation_history);
         self.stage = Stage::QuietKillers;
     }
 
@@ -228,9 +234,6 @@ impl MovePicker {
                 Stage::GoodCaptures => {
                     while self.cursor < self.captures_end {
                         let m = self.select(self.captures_end);
-                        if Some(m) == self.table_move {
-                            continue;
-                        }
                         let under = m.promotion().is_some_and(|role| role != Role::Queen);
                         if (!under || m.is_capture()) && see_ge(pos, &m, 0) {
                             return Some(m);
@@ -245,31 +248,26 @@ impl MovePicker {
                 }
                 Stage::AwaitingQuiets => return None,
                 Stage::QuietKillers => {
-                    while self.cursor < self.killers_end {
+                    if self.cursor < self.killers_end {
+                        let m = self.moves[self.cursor];
                         self.cursor += 1;
-                        let m = self.moves[self.cursor - 1];
-                        if Some(m) != self.table_move {
-                            return Some(m);
-                        }
+                        return Some(m);
                     }
                     self.stage = Stage::Quiets;
                 }
                 Stage::Quiets => {
-                    while self.cursor < self.moves.len() {
-                        let m = self.select(self.moves.len());
-                        if Some(m) != self.table_move {
-                            return Some(m);
-                        }
+                    if self.cursor < self.moves.len() {
+                        return Some(self.select(self.moves.len()));
                     }
                     self.cursor = 0;
                     self.stage = Stage::LosingCaptures;
                 }
                 Stage::LosingCaptures => {
                     while self.cursor < self.captures_end {
+                        let i = self.cursor;
                         self.cursor += 1;
-                        let m = self.moves[self.cursor - 1];
-                        if self.keys[self.cursor - 1] == LOSING && Some(m) != self.table_move {
-                            return Some(m);
+                        if self.keys[i] == LOSING {
+                            return Some(self.moves[i]);
                         }
                     }
                     return None;
@@ -470,7 +468,8 @@ mod tests {
         picker.expect_quiets();
         let mut order: Vec<Move> = std::iter::from_fn(|| picker.next(&pos)).collect();
         assert!(picker.awaits_quiets() && !order.is_empty());
-        picker.add_quiets(&moves, &killers, (&history, Color::White), None);
+        let quiets: Vec<Move> = moves.iter().filter(|m| !is_noisy(m)).copied().collect();
+        picker.add_quiets(&quiets, &killers, (&history, Color::White), None);
         order.extend(all(picker, &pos));
         assert_eq!(order, whole);
     }

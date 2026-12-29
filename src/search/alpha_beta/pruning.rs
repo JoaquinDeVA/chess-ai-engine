@@ -137,12 +137,13 @@ mod tests {
         let net = material();
         // White is a queen up: passing the turn cuts any ordinary bound.
         let mut game = state("4k3/8/8/8/8/8/8/Q3K3 w - - 0 1");
-        let mut net_state = NetState::for_search(&net, game.pos());
-        let mut memory = Memory::default();
+        let mut net_state = NetState::for_search(net, game.pos());
+        let mut memory = Memory::new(1);
         let options = Options::default();
         let time = limits(f64::INFINITY);
         let control = Control::new(&time, &no_time);
         let mut ply_pool = Vec::new();
+        let mut q_pool = Vec::new();
         let root_turn = game.turn();
         let mut search = Search {
             position: EvaluatedPosition::from_net_state(&mut game, &mut net_state),
@@ -160,6 +161,7 @@ mod tests {
             root_nodes: None,
             pv: None,
             ply_pool: &mut ply_pool,
+            q_pool: &mut q_pool,
         };
         let depth = params::null_move_from_depth();
         let mut cut = |beta| {

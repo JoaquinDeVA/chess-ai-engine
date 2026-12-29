@@ -73,7 +73,6 @@ pub(super) fn deepen(
                 let mut alpha = (prev - delta).max(-INFINITE);
                 let mut beta = (prev + delta).min(INFINITE);
                 let mut iter_nodes = 0u64;
-                let mut fallback_best: Option<Move> = None;
                 loop {
                     let window_remaining = Control {
                         node_limit: control
@@ -85,7 +84,7 @@ pub(super) fn deepen(
                     if depth > 1 && window_remaining.node_limit == Some(0) {
                         break SearchResult {
                             value: prev,
-                            best: fallback_best,
+                            best: None,
                             nodes: iter_nodes,
                             seldepth: 0,
                             truncated: true,
@@ -105,15 +104,11 @@ pub(super) fn deepen(
                         (alpha, beta),
                     );
                     iter_nodes += res.nodes;
-                    fallback_best = res.best.or(fallback_best);
                     if res.truncated
                         || (res.value > alpha && res.value < beta)
                         || (alpha == -INFINITE && beta == INFINITE)
                     {
                         res.nodes = iter_nodes;
-                        if res.truncated {
-                            res.best = res.best.or(fallback_best);
-                        }
                         break res;
                     }
                     if res.value <= alpha {
@@ -206,12 +201,11 @@ mod tests {
 
         let mut s_id = state(fen);
         let mut m_id = Memory::default();
-        let (best_id, stats_id) =
-            deepen(&mut s_id, &net, &mut m_id, &options, &control, None, None);
+        let (best_id, stats_id) = deepen(&mut s_id, net, &mut m_id, &options, &control, None, None);
 
         let mut s_full = state(fen);
         let mut m_full = Memory::default();
-        let full = alpha_beta(&mut s_full, &net, &mut m_full, &options, 5, &control);
+        let full = alpha_beta(&mut s_full, net, &mut m_full, &options, 5, &control);
 
         assert_eq!(stats_id.completed_depth, 5);
         assert_eq!(stats_id.value, Some(full.value));

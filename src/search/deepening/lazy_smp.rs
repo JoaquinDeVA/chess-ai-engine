@@ -28,7 +28,7 @@ pub(super) struct Helper<'a> {
     /// The depth the main thread is searching.
     pub(super) main_depth: &'a AtomicUsize,
     /// Where the helpers add their nodes as each iteration ends, for the progress reports.
-    pub(super) helper_nodes: Option<&'a AtomicU64>,
+    pub(super) helper_nodes: &'a AtomicU64,
 }
 
 /// The work of a helper thread: its own iterative deepening on its own copy of the position,
@@ -74,9 +74,7 @@ pub(super) fn helper(
         );
         first = false;
         nodes += result.nodes;
-        if let Some(shared) = role.helper_nodes {
-            shared.fetch_add(result.nodes, Relaxed);
-        }
+        role.helper_nodes.fetch_add(result.nodes, Relaxed);
         if result.truncated {
             break;
         }

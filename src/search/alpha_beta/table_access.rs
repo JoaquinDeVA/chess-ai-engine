@@ -112,14 +112,15 @@ mod tests {
     fn non_cutting_upper_bound_does_not_cut_or_narrow_non_null_window() {
         let mut game = state("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
         let net = material();
-        let mut net_state = NetState::new(&net, game.pos());
-        let mut memory = Memory::default();
+        let mut net_state = NetState::new(net, game.pos());
+        let mut memory = Memory::new(1);
         // Store Upper=80 using a window with alpha=80 so Bound::classify yields Upper.
         memory.table.store(game.key(), 80, None, 6, (80, 120), None);
         let options = Options::default();
         let time = limits(f64::INFINITY);
         let control = Control::new(&time, &no_time);
         let mut ply_pool = Vec::new();
+        let mut q_pool = Vec::new();
         let root_turn = game.turn();
         let mut search = Search {
             position: EvaluatedPosition::from_net_state(&mut game, &mut net_state),
@@ -137,6 +138,7 @@ mod tests {
             root_nodes: None,
             pv: None,
             ply_pool: &mut ply_pool,
+            q_pool: &mut q_pool,
         };
         let window = Window {
             alpha: 50,

@@ -15,8 +15,8 @@ fn the_root_only_searches_the_moves_it_is_given() {
         };
         alpha_beta(
             &mut state(fen),
-            &material(),
-            &mut Memory::default(),
+            material(),
+            &mut Memory::new(1),
             &options,
             2,
             &Control::new(&limits(f64::INFINITY), &no_time),
@@ -41,7 +41,7 @@ fn the_root_only_searches_the_moves_it_is_given() {
 #[test]
 fn a_table_entry_does_not_bring_back_a_move_the_root_list_excludes() {
     let fen = MATE_IN_ONE;
-    let mut memory = Memory::default();
+    let mut memory = Memory::new(1);
     let run = |memory: &mut Memory, root_moves: Option<Vec<MoveId>>| {
         let options = Options {
             root_moves,
@@ -49,7 +49,7 @@ fn a_table_entry_does_not_bring_back_a_move_the_root_list_excludes() {
         };
         alpha_beta(
             &mut state(fen),
-            &material(),
+            material(),
             memory,
             &options,
             3,
@@ -68,7 +68,7 @@ fn a_table_entry_does_not_bring_back_a_move_the_root_list_excludes() {
 #[test]
 fn a_restricted_root_does_not_store_its_subset_result_in_the_table() {
     let fen = MATE_IN_ONE;
-    let mut memory = Memory::default();
+    let mut memory = Memory::new(1);
     let run = |memory: &mut Memory, root_moves: Option<Vec<MoveId>>| {
         let options = Options {
             root_moves,
@@ -76,7 +76,7 @@ fn a_restricted_root_does_not_store_its_subset_result_in_the_table() {
         };
         alpha_beta(
             &mut state(fen),
-            &material(),
+            material(),
             memory,
             &options,
             3,

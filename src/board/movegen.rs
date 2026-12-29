@@ -42,13 +42,6 @@ pub fn noisy_moves_pinned(pos: &Position, pinned: Bitboard, out: &mut MoveList) 
     gen_non_check_with_pinned::<true, false>(pos, pinned, out);
 }
 
-/// Append legal quiet moves (including castling) of a position NOT in check to `out`.
-#[cfg(test)]
-pub fn quiet_moves(pos: &Position, out: &mut MoveList) {
-    debug_assert!(!pos.is_check());
-    gen_non_check_with_pinned::<false, true>(pos, pos.pinned(), out);
-}
-
 /// Append legal quiet moves (including castling) using a precomputed `pinned` bitboard.
 #[inline]
 pub fn quiet_moves_pinned(pos: &Position, pinned: Bitboard, out: &mut MoveList) {
